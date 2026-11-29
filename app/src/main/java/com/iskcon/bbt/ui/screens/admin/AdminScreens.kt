@@ -125,7 +125,8 @@ private fun AdminHome(repo: BbtRepository, onLogout: () -> Unit, onMsg: (String)
     val stock by repo.stock.collectAsState()
     val transfers by repo.transfers.collectAsState()
     val scope = rememberCoroutineScope()
-    val stats = remember(sales, stock, transfers) { repo.dashboardStats() }
+    val stalls by repo.stallsState.collectAsState()
+    val stats = remember(sales, stock, transfers, stalls) { repo.dashboardStats() }
 
     LazyColumn(contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         item {
@@ -241,7 +242,7 @@ private fun AdminTransfers(repo: BbtRepository, onMsg: (String) -> Unit) {
 
 @Composable
 private fun AdminStalls(repo: BbtRepository) {
-    val stalls = remember { repo.stalls() }
+    val stalls by repo.stallsState.collectAsState()
     LazyColumn(contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
         item {
             TopBarBrand("Stalls")

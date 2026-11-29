@@ -28,6 +28,8 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
@@ -40,6 +42,7 @@ import java.util.UUID
 class BbtRepository private constructor(context: Context) {
     private val dao = BbtDatabase.get(context).bbtDao()
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val saleMutex = Mutex()
 
     private val seedBooks = listOf(
         Book("b1", "Bhagavad-gītā As It Is", "English", "BBT-BG-EN", 29900, "Scripture"),
@@ -74,6 +77,8 @@ class BbtRepository private constructor(context: Context) {
     val transfers: StateFlow<List<TransferRequest>> = _transfers.asStateFlow()
     val movements: StateFlow<List<InventoryMovement>> = _movements.asStateFlow()
     val ready: StateFlow<Boolean> = _ready.asStateFlow()
+    val catalogState: StateFlow<List<Book>> = _books.asStateFlow()
+    val stallsState: StateFlow<List<Stall>> = _stalls.asStateFlow()
 
     private val _role = MutableStateFlow<UserRole?>(null)
     val role: StateFlow<UserRole?> = _role.asStateFlow()
@@ -170,15 +175,15 @@ class BbtRepository private constructor(context: Context) {
         _cart.value = emptyList()
     }
 
-    suspend fun checkout(paymentMode: String): SaleRecord? {
+    suspend fun checkout(paymentMode: String): SaleRecord? = saleMutex.withLock {
         val lines = _cart.value
-        if (!_ready.value || lines.isEmpty() || paymentMode !in setOf("CASH", "UPI")) return null
+        if (!_ready.value || lines.isEmpty() || paymentMode !in setOf("CASH", "UPI")) return@withLock null
         val stallId = _activeStallId.value
         val now = System.currentTimeMillis()
         val saleId = UUID.randomUUID().toString()
         val sale = SaleRecord(saleId, stallId, lines, paymentMode, now, false)
 
-        return try {
+        try {
             dao.recordSale(
                 SaleEntity(saleId, stallId, paymentMode, now, false),
                 lines.map { line ->

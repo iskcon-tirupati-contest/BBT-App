@@ -112,7 +112,7 @@ private fun SellerPos(
     onMsg: (String) -> Unit
 ) {
     val cart by repo.cart.collectAsState()
-    val catalog = remember { repo.catalog() }
+    val catalog by repo.catalogState.collectAsState()
     val scope = rememberCoroutineScope()
     var filter by remember { mutableIntStateOf(0) }
     val filters = listOf("All", "Scripture", "Intro", "Philosophy", "Līlā")
