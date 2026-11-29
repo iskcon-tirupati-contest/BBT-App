@@ -263,7 +263,8 @@ class BbtRepository private constructor(context: Context) {
                     bookId,
                     "godown",
                     stallId,
-                    0
+                    0,
+                    now
                 ),
                 MovementEntity(
                     UUID.randomUUID().toString(),

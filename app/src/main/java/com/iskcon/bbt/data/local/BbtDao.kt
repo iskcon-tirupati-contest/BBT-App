@@ -31,7 +31,7 @@ abstract class BbtDao {
     @Query("SELECT * FROM sales ORDER BY createdAtEpochMs DESC")
     abstract suspend fun getSalesWithLines(): List<SaleWithLines>
 
-    @Query("SELECT * FROM transfers ORDER BY rowid DESC")
+    @Query("SELECT * FROM transfers ORDER BY createdAtEpochMs DESC")
     abstract suspend fun getTransfers(): List<TransferEntity>
 
     @Query("SELECT * FROM inventory_movements ORDER BY createdAtEpochMs DESC")
@@ -135,7 +135,8 @@ abstract class BbtDao {
                     transfer.toLocationId,
                     transfer.toLocation,
                     transfer.bookId,
-                    quantity
+                    quantity,
+                    System.currentTimeMillis()
                 )
             } else current.copy(qty = current.qty + quantity)
         )

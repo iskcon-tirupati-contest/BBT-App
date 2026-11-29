@@ -1,6 +1,7 @@
 package com.iskcon.bbt.data.local
 
 import androidx.room.Entity
+import androidx.room.Index
 import androidx.room.PrimaryKey
 
 @Entity(tableName = "books")
@@ -44,7 +45,8 @@ data class SaleEntity(
 
 @Entity(
     tableName = "sale_lines",
-    primaryKeys = ["saleId", "bookId"]
+    primaryKeys = ["saleId", "bookId"],
+    indices = [Index("saleId")]
 )
 data class SaleLineEntity(
     val saleId: String,
@@ -68,7 +70,8 @@ data class TransferEntity(
     val bookId: String,
     val fromLocationId: String,
     val toLocationId: String,
-    val receivedQty: Int
+    val receivedQty: Int,
+    val createdAtEpochMs: Long
 )
 
 @Entity(tableName = "inventory_movements")
