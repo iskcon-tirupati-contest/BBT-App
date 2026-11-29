@@ -3,7 +3,7 @@ package com.iskcon.bbt.domain
 enum class UserRole { ADMIN, SELLER }
 
 enum class MovementType {
-    RECEIVE, TRANSFER_OUT, TRANSFER_IN, SALE, RETURN, ADJUST
+    OPENING_BALANCE, RECEIVE, TRANSFER_OUT, TRANSFER_IN, SALE, RETURN, ADJUST
 }
 
 data class Book(
@@ -54,7 +54,24 @@ data class TransferRequest(
     val toLocation: String,
     val bookTitle: String,
     val qty: Int,
-    val status: String
+    val status: String,
+    val bookId: String,
+    val fromLocationId: String,
+    val toLocationId: String,
+    val receivedQty: Int = 0
+) {
+    val remainingQty: Int get() = qty - receivedQty
+}
+
+data class InventoryMovement(
+    val id: String,
+    val bookId: String,
+    val type: MovementType,
+    val quantity: Int,
+    val fromLocationId: String?,
+    val toLocationId: String?,
+    val referenceId: String?,
+    val createdAtEpochMs: Long
 )
 
 data class DashboardStats(
