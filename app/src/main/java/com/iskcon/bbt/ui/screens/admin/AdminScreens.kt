@@ -40,6 +40,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
 import com.iskcon.bbt.data.BbtRepository
 import com.iskcon.bbt.ui.components.BookRowCard
+import com.iskcon.bbt.ui.components.EmptyHint
 import com.iskcon.bbt.ui.components.GlowButton
 import com.iskcon.bbt.ui.components.HeroBackdrop
 import com.iskcon.bbt.ui.components.SectionTitle
@@ -81,9 +82,7 @@ fun AdminShell(repo: BbtRepository, onLogout: () -> Unit) {
                                 tint = if (tab == index) Gold else Color.White.copy(alpha = 0.65f)
                             )
                         },
-                        label = {
-                            Text(t.name, color = if (tab == index) Gold else Color.White.copy(alpha = 0.65f))
-                        }
+                        label = { Text(t.name, color = if (tab == index) Gold else Color.White.copy(alpha = 0.65f)) }
                     )
                 }
             }
@@ -92,8 +91,10 @@ fun AdminShell(repo: BbtRepository, onLogout: () -> Unit) {
             if (tabs[tab] == AdminTab.Stock) {
                 FloatingActionButton(
                     onClick = {
-                        repo.receiveToGodown("b1", 25)
-                        scope.launch { snack.showSnackbar("Received 25 Bhagavad-gītā into godown") }
+                        scope.launch {
+                            val accepted = repo.receiveToGodown("b1", 25)
+                            snack.showSnackbar(if (accepted) "Demo GRN: received 25 Bhagavad-gītā" else "GRN could not be recorded")
+                        }
                     },
                     containerColor = Gold,
                     contentColor = NavyDeep
@@ -101,17 +102,15 @@ fun AdminShell(repo: BbtRepository, onLogout: () -> Unit) {
             }
         }
     ) { padding ->
-        HeroBackdrop(
-            Modifier
-                .fillMaxSize()
-                .padding(padding)
-        ) {
+        HeroBackdrop(Modifier.fillMaxSize().padding(padding)) {
             AnimatedContent(targetState = tabs[tab], label = "adminTab") { current ->
                 when (current) {
-                    AdminTab.Home -> AdminHome(repo, onLogout)
+                    AdminTab.Home -> AdminHome(repo, onLogout) { message ->
+                        scope.launch { snack.showSnackbar(message) }
+                    }
                     AdminTab.Stock -> AdminStock(repo)
-                    AdminTab.Transfers -> AdminTransfers(repo) {
-                        scope.launch { snack.showSnackbar(it) }
+                    AdminTab.Transfers -> AdminTransfers(repo) { message ->
+                        scope.launch { snack.showSnackbar(message) }
                     }
                     AdminTab.Stalls -> AdminStalls(repo)
                 }
@@ -121,25 +120,18 @@ fun AdminShell(repo: BbtRepository, onLogout: () -> Unit) {
 }
 
 @Composable
-private fun AdminHome(repo: BbtRepository, onLogout: () -> Unit) {
+private fun AdminHome(repo: BbtRepository, onLogout: () -> Unit, onMsg: (String) -> Unit) {
     val sales by repo.sales.collectAsState()
     val stock by repo.stock.collectAsState()
     val transfers by repo.transfers.collectAsState()
+    val scope = rememberCoroutineScope()
     val stats = remember(sales, stock, transfers) { repo.dashboardStats() }
 
-    LazyColumn(
-        contentPadding = PaddingValues(16.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp)
-    ) {
+    LazyColumn(contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         item {
             TopBarBrand("Admin Console")
-            Spacer(Modifier.height(8.dp))
             Text("Central overview", color = Color.White, style = MaterialTheme.typography.headlineLarge)
-            Text(
-                BbtRepository.DATA_MODE_LABEL,
-                color = Color.White.copy(alpha = 0.7f),
-                style = MaterialTheme.typography.bodyMedium
-            )
+            Text(BbtRepository.DATA_MODE_LABEL, color = Saffron, style = MaterialTheme.typography.labelLarge)
         }
         item {
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
@@ -154,31 +146,29 @@ private fun AdminHome(repo: BbtRepository, onLogout: () -> Unit) {
             }
         }
         item {
-            SectionTitle("Quick actions", "Keep distribution flowing")
+            SectionTitle("Quick actions", "Create a dispatch from godown stock")
             GlowButton(
                 text = "Dispatch 10 Gītā → Temple Counter",
-                onClick = { repo.issueToStall("b1", "s1", 10) },
+                onClick = {
+                    scope.launch {
+                        val accepted = repo.issueToStall("b1", "s1", 10)
+                        onMsg(if (accepted) "Dispatch created and stock reserved in transit" else "Dispatch failed; check godown stock")
+                    }
+                },
                 modifier = Modifier.fillMaxWidth()
             )
             Spacer(Modifier.height(10.dp))
             GlowButton(
                 text = "Logout",
-                onClick = {
-                    repo.logout()
-                    onLogout()
-                },
+                onClick = { repo.logout(); onLogout() },
                 modifier = Modifier.fillMaxWidth(),
                 container = Color.White.copy(alpha = 0.14f),
                 contentColor = Color.White
             )
         }
-        item {
-            SectionTitle("Recent sales", "Local demo records · not synced")
-        }
+        item { SectionTitle("Recent sales", "Saved on this device · not synced") }
         if (sales.isEmpty()) {
-            item {
-                Text("No sales yet — open a stall POS and start seva distribution.", color = Color.White.copy(0.7f))
-            }
+            item { Text("No sales recorded on this device.", color = Color.White.copy(0.7f)) }
         } else {
             items(sales.take(8), key = { it.id }) { sale ->
                 BookRowCard(
@@ -188,7 +178,6 @@ private fun AdminHome(repo: BbtRepository, onLogout: () -> Unit) {
                 )
             }
         }
-        item { Spacer(Modifier.height(24.dp)) }
     }
 }
 
@@ -196,22 +185,14 @@ private fun AdminHome(repo: BbtRepository, onLogout: () -> Unit) {
 private fun AdminStock(repo: BbtRepository) {
     val stock by repo.stock.collectAsState()
     val rows = remember(stock) { repo.stockFor("godown") }
-
-    LazyColumn(
-        contentPadding = PaddingValues(16.dp),
-        verticalArrangement = Arrangement.spacedBy(10.dp)
-    ) {
+    LazyColumn(contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
         item {
             TopBarBrand("Godown Stock")
             SectionTitle("Central Godown", "Prototype GRN adds 25 units of the first catalogue book")
             Text(BbtRepository.DATA_MODE_LABEL, color = Saffron, style = MaterialTheme.typography.labelLarge)
         }
         items(rows, key = { it.first.id }) { (book, qty) ->
-            BookRowCard(
-                title = book.title,
-                meta = "${book.language} · ${book.sku}",
-                trailing = "%,d".format(qty)
-            )
+            BookRowCard(book.title, "${book.language} · ${book.sku}", "%,d".format(qty))
         }
         item { Spacer(Modifier.height(72.dp)) }
     }
@@ -220,34 +201,36 @@ private fun AdminStock(repo: BbtRepository) {
 @Composable
 private fun AdminTransfers(repo: BbtRepository, onMsg: (String) -> Unit) {
     val transfers by repo.transfers.collectAsState()
-    LazyColumn(
-        contentPadding = PaddingValues(16.dp),
-        verticalArrangement = Arrangement.spacedBy(10.dp)
-    ) {
+    val scope = rememberCoroutineScope()
+    LazyColumn(contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
         item {
             TopBarBrand("Transfers")
-            SectionTitle("Movement board", "Dispatch · transit · full receipt")
+            SectionTitle("Movement board", "Dispatch · transit · full or partial receipt")
             Text(BbtRepository.DATA_MODE_LABEL, color = Saffron, style = MaterialTheme.typography.labelLarge)
         }
-        items(transfers, key = { it.id }) { t ->
+        if (transfers.isEmpty()) {
+            item { EmptyHint("No transfers yet. Use the dispatch action from the admin dashboard.") }
+        }
+        items(transfers, key = { it.id }) { transfer ->
             Column(
-                Modifier
-                    .fillMaxWidth()
+                Modifier.fillMaxWidth()
                     .background(Color.White.copy(alpha = 0.08f), RoundedCornerShape(16.dp))
                     .padding(14.dp)
             ) {
-                Text(t.bookTitle, color = Color.White, style = MaterialTheme.typography.titleMedium)
+                Text(transfer.bookTitle, color = Color.White, style = MaterialTheme.typography.titleMedium)
                 Text(
-                    "${t.fromLocation} → ${t.toLocation} · dispatched ${t.qty} · received ${t.receivedQty}",
+                    "${transfer.fromLocation} → ${transfer.toLocation} · dispatched ${transfer.qty} · received ${transfer.receivedQty}",
                     color = Color.White.copy(0.7f)
                 )
                 Spacer(Modifier.height(8.dp))
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text(t.status, color = Gold)
-                    if (t.remainingQty > 0) {
-                        GlowButton("Receive remaining ${t.remainingQty}", onClick = {
-                            val received = repo.approveTransfer(t.id)
-                            onMsg(if (received) "Receipt recorded for ${t.id}" else "Receipt rejected; verify remaining quantity")
+                    Text(transfer.status, color = Gold)
+                    if (transfer.remainingQty > 0) {
+                        GlowButton("Receive remaining ${transfer.remainingQty}", onClick = {
+                            scope.launch {
+                                val received = repo.approveTransfer(transfer.id)
+                                onMsg(if (received) "Receipt recorded" else "Receipt rejected; verify remaining quantity")
+                            }
                         })
                     }
                 }
@@ -259,20 +242,17 @@ private fun AdminTransfers(repo: BbtRepository, onMsg: (String) -> Unit) {
 @Composable
 private fun AdminStalls(repo: BbtRepository) {
     val stalls = remember { repo.stalls() }
-    LazyColumn(
-        contentPadding = PaddingValues(16.dp),
-        verticalArrangement = Arrangement.spacedBy(10.dp)
-    ) {
+    LazyColumn(contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
         item {
             TopBarBrand("Stalls")
             SectionTitle("Field network", "Prototype catalogue currently contains 5 sample stalls")
             Text(BbtRepository.DATA_MODE_LABEL, color = Saffron, style = MaterialTheme.typography.labelLarge)
         }
-        items(stalls, key = { it.id }) { s ->
+        items(stalls, key = { it.id }) { stall ->
             BookRowCard(
-                title = s.name,
-                meta = "${s.area} · ${s.volunteer}",
-                trailing = if (s.isOnline) "Online" else "Offline"
+                title = stall.name,
+                meta = "${stall.area} · ${stall.volunteer}",
+                trailing = if (stall.isOnline) "Sample online" else "Sample offline"
             )
         }
     }

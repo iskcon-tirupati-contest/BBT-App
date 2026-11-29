@@ -113,6 +113,7 @@ private fun SellerPos(
 ) {
     val cart by repo.cart.collectAsState()
     val catalog = remember { repo.catalog() }
+    val scope = rememberCoroutineScope()
     var filter by remember { mutableIntStateOf(0) }
     val filters = listOf("All", "Scripture", "Intro", "Philosophy", "Līlā")
     val filtered = catalog.filter { filter == 0 || it.category == filters[filter] }
@@ -128,7 +129,6 @@ private fun SellerPos(
                 filters.forEachIndexed { i, f -> Chip(f, selected = filter == i, onClick = { filter = i }) }
             }
         }
-
         items(filtered, key = { it.id }) { book ->
             BookRowCard(
                 title = book.title,
@@ -140,7 +140,6 @@ private fun SellerPos(
                 }
             )
         }
-
         item {
             Column(
                 Modifier.fillMaxWidth().animateContentSize()
@@ -177,9 +176,11 @@ private fun SellerPos(
                         GlowButton(
                             "Cash",
                             onClick = {
-                                val sale = repo.checkout("CASH")
-                                if (sale != null) onMsg("Sale recorded in this demo · ${rupees(sale.totalPaise)}")
-                                else onMsg("Sale could not be completed; check stock")
+                                scope.launch {
+                                    val sale = repo.checkout("CASH")
+                                    if (sale != null) onMsg("Sale saved on this device · ${rupees(sale.totalPaise)}")
+                                    else onMsg("Sale could not be saved; check stock and try again")
+                                }
                             },
                             modifier = Modifier.weight(1f),
                             container = Success,
@@ -188,9 +189,11 @@ private fun SellerPos(
                         GlowButton(
                             "UPI",
                             onClick = {
-                                val sale = repo.checkout("UPI")
-                                if (sale != null) onMsg("UPI mode recorded in this demo · ${rupees(sale.totalPaise)}")
-                                else onMsg("Sale could not be completed; check stock")
+                                scope.launch {
+                                    val sale = repo.checkout("UPI")
+                                    if (sale != null) onMsg("UPI mode saved on this device · ${rupees(sale.totalPaise)}")
+                                    else onMsg("Sale could not be saved; check stock and try again")
+                                }
                             },
                             modifier = Modifier.weight(1f),
                             container = Saffron,
@@ -202,7 +205,6 @@ private fun SellerPos(
                 }
             }
         }
-
         item {
             GlowButton(
                 "Logout",
@@ -226,7 +228,7 @@ private fun SellerStock(repo: BbtRepository, stallId: String) {
     LazyColumn(contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
         item {
             TopBarBrand("My Stock")
-            SectionTitle("On-hand at this stall", "Quantities update when demo sales are recorded")
+            SectionTitle("On-hand at this stall", "Quantities update after saved sales and receipts")
             Text(BbtRepository.DATA_MODE_LABEL, color = Saffron, style = MaterialTheme.typography.labelLarge)
         }
         items(rows.filter { it.second > 0 }, key = { it.first.id }) { (book, qty) ->
@@ -245,7 +247,7 @@ private fun SellerDayClose(repo: BbtRepository, stallId: String) {
     LazyColumn(contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         item {
             TopBarBrand("Day Close")
-            SectionTitle("Settlement preview", "Prototype totals only — not submitted or reconciled")
+            SectionTitle("Settlement preview", "Device-saved totals only — not submitted or reconciled")
             Column(
                 Modifier.fillMaxWidth().background(Color.White.copy(0.1f), RoundedCornerShape(18.dp)).padding(16.dp)
             ) {

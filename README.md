@@ -2,26 +2,27 @@
 
 Bhaktivedanta Book Trust — Godown & Stall distribution platform for ISKCON.
 
-## Current status
+## Current development status
 
-The Android application is an early prototype, not a production inventory system.
+The Android application is an early local-first prototype.
 
-- Compose UI for admin/godown and stall seller workflows
-- Sample catalogue and five sample stalls
-- Local prototype stock, sales and transfer flows
-- Inventory safety checks: sales cannot exceed local sample stock
-- Transfer dispatch and receipt are separate; receipt can be partial in the domain layer
-- Unit tests for core inventory invariants
+- Jetpack Compose admin/godown and seller workflows
+- Room database for local catalogue, stalls, stock, sales, sale-line snapshots, transfers and inventory movements
+- Sale stock deduction and sale/movement inserts execute in one Room transaction
+- Godown dispatch and stall receipt are separate transactional operations
+- Partial receipts are supported and over-receipt is rejected
+- Unit tests cover core inventory invariants
 
-**Important:** the current repository still uses in-memory sample data. Data is lost when the process restarts. There is no authentication, Room persistence, backend API, multi-device synchronization, or production stock authority yet. Do not use this build to record actual business stock or sales.
+**Important:** local Room data is device-only. It is not synchronized to a central server, and demo stock/catalogue is sample data. Authentication, multi-device coordination, backend API, durable sync outbox, production catalogue imports, day-close submission and web management portal are not yet implemented. Do not use this build as the authoritative record for real operations.
 
 ## Architecture and roadmap
 
-See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for the platform architecture, inventory invariants, development milestones and production acceptance tests.
+See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for platform architecture, inventory invariants, milestones and production acceptance tests.
 
 ## Build & install
 
 ```bash
+./gradlew :app:testDebugUnitTest :app:assembleDebug
 ./gradlew :app:installDebug
 ```
 
