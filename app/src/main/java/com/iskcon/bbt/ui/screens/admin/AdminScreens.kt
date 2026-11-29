@@ -123,7 +123,9 @@ fun AdminShell(repo: BbtRepository, onLogout: () -> Unit) {
 @Composable
 private fun AdminHome(repo: BbtRepository, onLogout: () -> Unit) {
     val sales by repo.sales.collectAsState()
-    val stats = remember(sales) { repo.dashboardStats() }
+    val stock by repo.stock.collectAsState()
+    val transfers by repo.transfers.collectAsState()
+    val stats = remember(sales, stock, transfers) { repo.dashboardStats() }
 
     LazyColumn(
         contentPadding = PaddingValues(16.dp),
@@ -134,7 +136,7 @@ private fun AdminHome(repo: BbtRepository, onLogout: () -> Unit) {
             Spacer(Modifier.height(8.dp))
             Text("Central overview", color = Color.White, style = MaterialTheme.typography.headlineLarge)
             Text(
-                "Live godown + stall pulse",
+                BbtRepository.DATA_MODE_LABEL,
                 color = Color.White.copy(alpha = 0.7f),
                 style = MaterialTheme.typography.bodyMedium
             )
@@ -154,7 +156,7 @@ private fun AdminHome(repo: BbtRepository, onLogout: () -> Unit) {
         item {
             SectionTitle("Quick actions", "Keep distribution flowing")
             GlowButton(
-                text = "Issue 10 Gītā → Temple Counter",
+                text = "Dispatch 10 Gītā → Temple Counter",
                 onClick = { repo.issueToStall("b1", "s1", 10) },
                 modifier = Modifier.fillMaxWidth()
             )
@@ -201,7 +203,8 @@ private fun AdminStock(repo: BbtRepository) {
     ) {
         item {
             TopBarBrand("Godown Stock")
-            SectionTitle("Central Godown", "Tap +GRN to simulate Mumbai receipt")
+            SectionTitle("Central Godown", "Prototype GRN adds 25 units of the first catalogue book")
+            Text(BbtRepository.DATA_MODE_LABEL, color = Saffron, style = MaterialTheme.typography.labelLarge)
         }
         items(rows, key = { it.first.id }) { (book, qty) ->
             BookRowCard(
@@ -223,7 +226,8 @@ private fun AdminTransfers(repo: BbtRepository, onMsg: (String) -> Unit) {
     ) {
         item {
             TopBarBrand("Transfers")
-            SectionTitle("Movement board", "Issue · transit · receive")
+            SectionTitle("Movement board", "Dispatch · transit · full receipt")
+            Text(BbtRepository.DATA_MODE_LABEL, color = Saffron, style = MaterialTheme.typography.labelLarge)
         }
         items(transfers, key = { it.id }) { t ->
             Column(
@@ -234,16 +238,16 @@ private fun AdminTransfers(repo: BbtRepository, onMsg: (String) -> Unit) {
             ) {
                 Text(t.bookTitle, color = Color.White, style = MaterialTheme.typography.titleMedium)
                 Text(
-                    "${t.fromLocation} → ${t.toLocation} · qty ${t.qty}",
+                    "${t.fromLocation} → ${t.toLocation} · dispatched ${t.qty} · received ${t.receivedQty}",
                     color = Color.White.copy(0.7f)
                 )
                 Spacer(Modifier.height(8.dp))
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text(t.status, color = Gold)
-                    if (t.status == "Pending" || t.status == "In Transit") {
-                        GlowButton("Mark received", onClick = {
-                            repo.approveTransfer(t.id)
-                            onMsg("Transfer ${t.id} marked received")
+                    if (t.remainingQty > 0) {
+                        GlowButton("Receive remaining ${t.remainingQty}", onClick = {
+                            val received = repo.approveTransfer(t.id)
+                            onMsg(if (received) "Receipt recorded for ${t.id}" else "Receipt rejected; verify remaining quantity")
                         })
                     }
                 }
@@ -261,7 +265,8 @@ private fun AdminStalls(repo: BbtRepository) {
     ) {
         item {
             TopBarBrand("Stalls")
-            SectionTitle("Field network", "~30 stalls pattern — demo shows 5")
+            SectionTitle("Field network", "Prototype catalogue currently contains 5 sample stalls")
+            Text(BbtRepository.DATA_MODE_LABEL, color = Saffron, style = MaterialTheme.typography.labelLarge)
         }
         items(stalls, key = { it.id }) { s ->
             BookRowCard(
