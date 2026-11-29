@@ -135,8 +135,7 @@ abstract class BbtDao {
                     transfer.toLocationId,
                     transfer.toLocation,
                     transfer.bookId,
-                    quantity,
-                    System.currentTimeMillis()
+                    quantity
                 )
             } else current.copy(qty = current.qty + quantity)
         )

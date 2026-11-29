@@ -6,7 +6,7 @@ A single inventory platform for the central godown and approximately 30 field st
 
 ## Architecture decisions
 
-- Android: Kotlin, Jetpack Compose, MVVM, Room for durable local state, WorkManager for retryable sync, Retrofit/Kotlin serialization for the API, ML Kit for ISBN barcode scanning.
+- Android: Kotlin, Jetpack Compose, MVVM, Room for durable local state, WorkManager for retryable sync, Retrofit/kotlin serialization for the API, ML Kit for ISBN barcode scanning.
 - Backend: NestJS + TypeScript modular monolith, REST/OpenAPI, PostgreSQL as the authoritative ledger and balance store. Prisma for normal access/migrations; explicit transactions and row locks for stock-changing operations.
 - Web: Next.js + TypeScript management dashboard.
 - Hosting: AWS EC2 or a managed container service for API, RDS PostgreSQL, S3 for exports/backups, CloudWatch for logs/alarms, Secrets Manager/SSM for secrets. Staging and production must be isolated.
@@ -36,21 +36,25 @@ A single inventory platform for the central godown and approximately 30 field st
 - Seller shifts, stall day-close declarations and reconciliation
 - Audit log, reports and exports
 
-## First development milestones
+## Development milestones
 
-1. Stabilize domain rules and inventory safety in the Android prototype.
-2. Implement Room entities, DAOs, migrations and durable sale/outbox transactions.
-3. Define the API contract and create the NestJS/PostgreSQL service.
-4. Add authentication, server-side RBAC and registered-device management.
-5. Implement GRN, godown stock, transfer dispatch, partial receipt and ledger.
-6. Implement POS, returns, offline sync and device stock allocations.
-7. Build the Next.js management portal and operational reports.
-8. Add day close, cash/UPI declarations, discrepancy workflows and audit.
-9. Pilot one or two stalls, reconcile against physical stock, then expand.
+| Milestone | Status |
+|---|---|
+| Stabilize local inventory rules and stop prototype overselling | Implemented in foundation branch |
+| Room entities, local database and transactional stock/sale persistence | Implemented in foundation branch; build validation pending |
+| API contract and NestJS/PostgreSQL service | Next |
+| Authentication, server-side RBAC and registered-device management | Planned |
+| GRN, transfers, partial receipt and server ledger | Planned |
+| Offline sync outbox and device stock allocations | Planned |
+| Next.js management portal and operational reports | Planned |
+| Day close, cash/UPI declarations and reconciliation | Planned |
+| Pilot one or two stalls, reconcile, then expand | Planned |
 
 ## Current prototype boundary
 
-The current Android repository is still a UI prototype. Its repository uses in-memory data and sample catalogue/stall/stock values. The current foundation branch adds safer local domain rules, but it is **not production-ready** and does not yet persist sales across restarts, authenticate users, synchronize devices, or connect to a backend. Never enter real business stock or sales as authoritative records in this demo build.
+The Android foundation now stores its sample catalogue, stall list, stock, sales, sale-line price/name snapshots, transfers and inventory movements in a local Room database. Sale stock deduction, sale insertion, sale-line insertion and movement insertion run in one Room transaction. Dispatch and receipt are also transactional, and partial receipt is supported.
+
+This is still **device-local sample data**, not a production system. There is no server API, authentication, multi-device synchronization, durable network outbox, device stock allocation, production catalogue import, or real day-close reconciliation. The current role chooser is a demo-only screen. Never use this build as the authoritative record for actual business operations.
 
 ## Acceptance tests for the production system
 
