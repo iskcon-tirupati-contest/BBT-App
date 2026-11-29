@@ -41,7 +41,7 @@ A single inventory platform for the central godown and approximately 30 field st
 | Milestone | Status |
 |---|---|
 | Stabilize local inventory rules and stop prototype overselling | Implemented in foundation branch |
-| Room entities, local database and transactional stock/sale persistence | Implemented in foundation branch; build validation pending |
+| Room entities, local database, ISBN/barcode field and transactional stock/sale persistence | Implemented in foundation branch; build validation pending |
 | API contract and NestJS/PostgreSQL service | Next |
 | Authentication, server-side RBAC and registered-device management | Planned |
 | GRN, transfers, partial receipt and server ledger | Planned |

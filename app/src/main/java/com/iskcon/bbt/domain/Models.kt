@@ -12,7 +12,8 @@ data class Book(
     val language: String,
     val sku: String,
     val pricePaise: Int,
-    val category: String
+    val category: String,
+    val barcode: String? = null
 )
 
 data class LocationStock(

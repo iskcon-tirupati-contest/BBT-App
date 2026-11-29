@@ -29,6 +29,7 @@ class InventoryRulesTest {
     fun emptyOrNonPositiveSaleIsRejected() {
         assertFalse(InventoryRules.canFulfilSale(emptyMap(), emptyMap()))
         assertFalse(InventoryRules.canFulfilSale(mapOf("gita" to 0), mapOf("gita" to 5)))
+        assertFalse(InventoryRules.canFulfilSale(mapOf("gita" to -1), mapOf("gita" to 5)))
     }
 
     @Test

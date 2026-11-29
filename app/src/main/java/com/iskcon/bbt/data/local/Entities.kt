@@ -11,7 +11,8 @@ data class BookEntity(
     val language: String,
     val sku: String,
     val pricePaise: Int,
-    val category: String
+    val category: String,
+    val barcode: String? = null
 )
 
 @Entity(tableName = "stalls")
@@ -54,6 +55,7 @@ data class SaleLineEntity(
     val titleSnapshot: String,
     val languageSnapshot: String,
     val skuSnapshot: String,
+    val barcodeSnapshot: String?,
     val categorySnapshot: String,
     val unitPricePaise: Int,
     val qty: Int

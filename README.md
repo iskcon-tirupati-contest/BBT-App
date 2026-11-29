@@ -7,7 +7,7 @@ Bhaktivedanta Book Trust — Godown & Stall distribution platform for ISKCON.
 The Android application is an early local-first prototype.
 
 - Jetpack Compose admin/godown and seller workflows
-- Room database for local catalogue, stalls, stock, sales, sale-line snapshots, transfers and inventory movements
+- Room database for local catalogue (including ISBN/barcode field), stalls, stock, sales, sale-line snapshots, transfers and inventory movements
 - Sale stock deduction and sale/movement inserts execute in one Room transaction
 - Godown dispatch and stall receipt are separate transactional operations
 - Partial receipts are supported and over-receipt is rejected

@@ -97,10 +97,23 @@ class BbtRepository private constructor(context: Context) {
                     }
                 }
             }
+            val seedTime = System.currentTimeMillis()
             dao.seedIfEmpty(
                 seedBooks.map { it.toEntity() },
                 seedStalls.map { it.toEntity() },
-                initialStock
+                initialStock,
+                initialStock.map { row ->
+                    MovementEntity(
+                        "opening:${row.locationId}:${row.bookId}",
+                        row.bookId,
+                        MovementType.OPENING_BALANCE.name,
+                        row.qty,
+                        null,
+                        row.locationId,
+                        "sample-opening-balance",
+                        seedTime
+                    )
+                }
             )
             refreshFromDatabase()
             _ready.value = true
@@ -193,6 +206,7 @@ class BbtRepository private constructor(context: Context) {
                         line.book.title,
                         line.book.language,
                         line.book.sku,
+                        line.book.barcode,
                         line.book.category,
                         line.book.pricePaise,
                         line.qty
@@ -326,7 +340,8 @@ class BbtRepository private constructor(context: Context) {
                         line.languageSnapshot,
                         line.skuSnapshot,
                         line.unitPricePaise,
-                        line.categorySnapshot
+                        line.categorySnapshot,
+                        line.barcodeSnapshot
                     )
                     CartLine(book, line.qty)
                 },
@@ -357,8 +372,8 @@ class BbtRepository private constructor(context: Context) {
     }
 }
 
-private fun Book.toEntity() = BookEntity(id, title, language, sku, pricePaise, category)
-private fun BookEntity.toDomain() = Book(id, title, language, sku, pricePaise, category)
+private fun Book.toEntity() = BookEntity(id, title, language, sku, pricePaise, category, barcode)
+private fun BookEntity.toDomain() = Book(id, title, language, sku, pricePaise, category, barcode)
 private fun Stall.toEntity() = StallEntity(id, name, area, volunteer, isOnline)
 private fun StallEntity.toDomain() = Stall(id, name, area, volunteer, isOnline)
 private fun StockEntity.toDomain() = LocationStock(locationId, locationName, bookId, qty)

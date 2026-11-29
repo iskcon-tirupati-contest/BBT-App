@@ -84,6 +84,7 @@ abstract class BbtDao {
         movements: List<MovementEntity>
     ) {
         require(lines.isNotEmpty()) { "A sale must contain at least one line." }
+        require(lines.all { it.qty > 0 }) { "Sale quantities must be positive." }
         lines.forEach { line ->
             check(decrementStock(sale.stallId, line.bookId, line.qty) == 1) {
                 "Insufficient stock for ${line.titleSnapshot}."
@@ -163,12 +164,14 @@ abstract class BbtDao {
     open suspend fun seedIfEmpty(
         books: List<BookEntity>,
         stalls: List<StallEntity>,
-        stock: List<StockEntity>
+        stock: List<StockEntity>,
+        openingMovements: List<MovementEntity>
     ) {
         if (getBooks().isEmpty()) {
             insertBooks(books)
             insertStalls(stalls)
             insertStock(stock)
+            openingMovements.forEach { insertMovement(it) }
         }
     }
 }
