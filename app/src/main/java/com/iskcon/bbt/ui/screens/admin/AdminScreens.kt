@@ -173,7 +173,7 @@ private fun AdminHome(repo: BbtRepository, onLogout: () -> Unit) {
             )
         }
         item {
-            SectionTitle("Recent sales", "Synced when online")
+            SectionTitle("Recent sales", "Local demo records · not synced")
         }
         if (sales.isEmpty()) {
             item {

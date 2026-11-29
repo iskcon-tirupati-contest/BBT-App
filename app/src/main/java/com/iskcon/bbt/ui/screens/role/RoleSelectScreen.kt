@@ -76,13 +76,13 @@ fun RoleSelectScreen(
                     Text("Hare Kṛṣṇa 🙏", color = GoldSoft, style = MaterialTheme.typography.titleMedium)
                     Spacer(Modifier.height(6.dp))
                     Text(
-                        "Choose your seva mode",
+                        "Choose your demo mode",
                         color = Color.White,
                         style = MaterialTheme.typography.displayLarge
                     )
                     Spacer(Modifier.height(8.dp))
                     Text(
-                        "One app for godown administration and stall book distribution.",
+                        "Prototype preview only — sign-in and live data are not connected yet.",
                         color = Color.White.copy(alpha = 0.75f),
                         style = MaterialTheme.typography.bodyLarge
                     )
@@ -98,7 +98,7 @@ fun RoleSelectScreen(
                     Spacer(Modifier.height(12.dp))
                     RoleCard(
                         title = "Stall Seller",
-                        subtitle = "Offline POS · My stock · Day close",
+                        subtitle = "Sample POS · My stock · Day-close preview",
                         icon = Icons.Outlined.Storefront,
                         selected = selectedRole == UserRole.SELLER,
                         onClick = { selectedRole = UserRole.SELLER }
