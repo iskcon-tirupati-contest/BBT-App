@@ -167,6 +167,7 @@ private fun AdminHome(repo: BbtRepository, onLogout: () -> Unit, onMsg: (String)
                 contentColor = Color.White
             )
         }
+        item { AdminOperationsPanel(repo, onMsg) }
         item { SectionTitle("Recent sales", "Saved on this device · not synced") }
         if (sales.isEmpty()) {
             item { Text("No sales recorded on this device.", color = Color.White.copy(0.7f)) }
