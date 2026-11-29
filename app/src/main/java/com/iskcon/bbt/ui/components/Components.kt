@@ -18,6 +18,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -30,7 +31,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
-import androidx.compose.ui.Modifier.Modifier
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.scale
 import androidx.compose.ui.graphics.Brush
@@ -56,7 +57,7 @@ fun HeroBackdrop(modifier: Modifier = Modifier, content: @Composable () -> Unit)
         Box(
             Modifier
                 .align(Alignment.TopEnd)
-                .padding(top = 40.dp, end = (-20).dp)
+                .offset(x = 20.dp, y = 40.dp)
                 .size(160.dp)
                 .clip(CircleShape)
                 .background(Gold.copy(alpha = 0.12f))
@@ -64,7 +65,7 @@ fun HeroBackdrop(modifier: Modifier = Modifier, content: @Composable () -> Unit)
         Box(
             Modifier
                 .align(Alignment.BottomStart)
-                .padding(bottom = 80.dp, start = (-30).dp)
+                .offset(x = (-30).dp, y = (-80).dp)
                 .size(180.dp)
                 .clip(CircleShape)
                 .background(Saffron.copy(alpha = 0.10f))
