@@ -116,13 +116,15 @@ fun LiveScreen(){
                 val members=shift?.optJSONArray("member_ids")
                 val assigned=members!=null&&(0 until members.length()).any{members.optString(it)==actor}
                 Text(if(shift==null)"No open shift" else if(!assigned)"You are not assigned to this shift" else "Active shift • "+shift.optString("business_date"))
-                OutlinedTextField(search,{search=it},label={Text("Search title, language or SKU")},singleLine=true)
+                OutlinedTextField(search,{search=it;selected=""},label={Text("Search title, language or SKU")},singleLine=true,modifier=Modifier.fillMaxWidth())
+                if(search.isNotEmpty()) TextButton(onClick={search="";selected=""}){Text("Clear search / show all books")}
                 Text("Available stock",style=MaterialTheme.typography.titleMedium)
                 stock.filter{it.optString("location_id")==stall && (search.isBlank()||listOf("title","language","sku").any{k->it.optString(k).contains(search,true)})}.forEach{b->
                     val id=b.getString("book_id")
-                    OutlinedButton(enabled=!busy&&b.optInt("quantity")>0,onClick={selected=id}){Text((if(selected==id)"✓ " else "")+b.optString("title")+" • "+b.optString("language")+" • "+b.optInt("quantity")+" • ₹"+(b.optInt("price_paise")/100.0))}
+                    OutlinedButton(enabled=!busy&&b.optInt("quantity")>0,onClick={selected=id;amount="1"}){Text((if(selected==id)"✓ " else "")+b.optString("title")+" • "+b.optString("language")+" • "+b.optInt("quantity")+" • Base ₹"+(b.optInt("price_paise")/100.0))}
                 }
                 if(selected.isNotEmpty()&&assigned&&shift!=null&&role in listOf("seller","stall_manager")){
+                    Text("Selected: "+(stock.firstOrNull{it.optString("location_id")==stall&&it.optString("book_id")==selected}?.optString("title")?:""),style=MaterialTheme.typography.titleMedium)
                     OutlinedTextField(amount,{amount=it},label={Text("Quantity")},singleLine=true)
                     Row(horizontalArrangement=Arrangement.spacedBy(8.dp)){
                         FilterChip(selected=payment=="cash",onClick={payment="cash"},label={Text("Cash")})
@@ -141,6 +143,7 @@ fun LiveScreen(){
                             val body=JSONObject().put("requestId",UUID.randomUUID().toString()).put("locationId",stall).put("shiftId",shift.getString("id")).put("paymentMethod",payment).put("lines",JSONArray().put(JSONObject().put("bookId",selected).put("quantity",quantity)))
                             if(payment=="upi")body.put("qrCodeId",qr)
                             submit("/sales",body)
+                            selected="";search="";amount="1";qr=""
                         }}){Text("Confirm")}},dismissButton={TextButton(onClick={confirmSale=false}){Text("Cancel")}})
                     }
                 }
