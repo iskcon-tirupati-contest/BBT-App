@@ -147,14 +147,19 @@ def apply(conn, pkg, actor_id: str, dry_run: bool):
         )
         book_ids[c["sku"]] = str(cur.fetchone()["id"])
 
-    # Standard prices
-    cur.execute("SELECT id FROM price_lists WHERE name='STANDARD'")
+    # Standard / offer price lists (seeded by migration 003; recreate if absent)
+    cur.execute(
+        """INSERT INTO price_lists(name, active) VALUES ('STANDARD', true)
+           ON CONFLICT (name) DO UPDATE SET active=true
+           RETURNING id"""
+    )
     standard_list = str(cur.fetchone()["id"])
-    cur.execute("SELECT id, active FROM price_lists WHERE name='OFFER'")
-    offer_row = cur.fetchone()
-    offer_list = str(offer_row["id"])
-    if offer_row["active"]:
-        cur.execute("UPDATE price_lists SET active=false WHERE id=%s", (offer_list,))
+    cur.execute(
+        """INSERT INTO price_lists(name, active) VALUES ('OFFER', false)
+           ON CONFLICT (name) DO UPDATE SET active=false
+           RETURNING id"""
+    )
+    offer_list = str(cur.fetchone()["id"])
 
     std_count = 0
     for p in pkg["standard"]:
