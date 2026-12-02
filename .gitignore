@@ -11,3 +11,9 @@
 *.apk
 *.ap_
 *.aab
+
+# Local onboarding extracts — never commit business inventory
+data/
+*.jks
+*.keystore
+
