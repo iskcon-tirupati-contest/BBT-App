@@ -17,3 +17,4 @@ data/
 *.jks
 *.keystore
 
+keystore.properties
