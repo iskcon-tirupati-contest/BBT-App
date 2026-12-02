@@ -45,6 +45,11 @@ fun LiveScreen(){
     var stock by remember{mutableStateOf(emptyList<JSONObject>())}
     var transfers by remember{mutableStateOf(emptyList<JSONObject>())}
     var books by remember{mutableStateOf(emptyList<JSONObject>())}
+    var shifts by remember{mutableStateOf(emptyList<JSONObject>())}
+    var qrs by remember{mutableStateOf(emptyList<JSONObject>())}
+    var qr by remember{mutableStateOf("")}
+    var confirmSale by remember{mutableStateOf(false)}
+    var search by remember{mutableStateOf("")}
     var stall by remember{mutableStateOf("")}
     var selected by remember{mutableStateOf("")}
     var amount by remember{mutableStateOf("1")}
@@ -57,6 +62,8 @@ fun LiveScreen(){
         stock=rows(request("/stock",token))
         transfers=rows(request("/transfers",token))
         books=rows(request("/books",token))
+        shifts=rows(request("/shifts",token))
+        qrs=rows(request("/payment-qr-codes",token))
     }
     fun run(action:suspend ()->Unit){
         if(busy)return
@@ -70,7 +77,7 @@ fun LiveScreen(){
         pending=saved.toString()
         val result=request(path,token,body)
         if(!prefs.edit().remove("body").commit())throw IllegalStateException("Request accepted; retry safely")
-        pending="";message="Recorded successfully: "+JSONObject(result).optString("id")
+        pending="";val response=JSONObject(result);message="Recorded successfully: "+response.optString("id")+(if(response.has("totalPaise"))" • ₹"+(response.optLong("totalPaise")/100.0) else "")
         refresh()
     }
     Column(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding().imePadding().verticalScroll(rememberScrollState()).padding(16.dp),verticalArrangement=Arrangement.spacedBy(10.dp)){
@@ -102,24 +109,40 @@ fun LiveScreen(){
             }
             Text("Select stall",style=MaterialTheme.typography.titleMedium)
             locations.filter{it.optString("kind")=="stall"}.forEach{l->
-                OutlinedButton(enabled=!busy,onClick={stall=l.getString("id");selected=""}){Text((if(stall==l.optString("id"))"✓ " else "")+l.optString("name"))}
+                OutlinedButton(enabled=!busy,onClick={stall=l.getString("id");selected="";qr="";search=""}){Text((if(stall==l.optString("id"))"✓ " else "")+l.optString("name"))}
             }
             if(stall.isNotEmpty()){
+                val shift=shifts.firstOrNull{it.optString("location_id")==stall&&it.optString("status")=="open"}
+                val members=shift?.optJSONArray("member_ids")
+                val assigned=members!=null&&(0 until members.length()).any{members.optString(it)==actor}
+                Text(if(shift==null)"No open shift" else if(!assigned)"You are not assigned to this shift" else "Active shift • "+shift.optString("business_date"))
+                OutlinedTextField(search,{search=it},label={Text("Search title, language or SKU")},singleLine=true)
                 Text("Available stock",style=MaterialTheme.typography.titleMedium)
-                stock.filter{it.optString("location_id")==stall}.forEach{b->
+                stock.filter{it.optString("location_id")==stall && (search.isBlank()||listOf("title","language","sku").any{k->it.optString(k).contains(search,true)})}.forEach{b->
                     val id=b.getString("book_id")
                     OutlinedButton(enabled=!busy&&b.optInt("quantity")>0,onClick={selected=id}){Text((if(selected==id)"✓ " else "")+b.optString("title")+" • "+b.optString("language")+" • "+b.optInt("quantity")+" • ₹"+(b.optInt("price_paise")/100.0))}
                 }
-                if(selected.isNotEmpty()&&role in listOf("seller","stall_manager","super_admin")){
+                if(selected.isNotEmpty()&&assigned&&shift!=null&&role in listOf("seller","stall_manager")){
                     OutlinedTextField(amount,{amount=it},label={Text("Quantity")},singleLine=true)
                     Row(horizontalArrangement=Arrangement.spacedBy(8.dp)){
                         FilterChip(selected=payment=="cash",onClick={payment="cash"},label={Text("Cash")})
                         FilterChip(selected=payment=="upi",onClick={payment="upi"},label={Text("UPI")})
                     }
-                    Button(enabled=!busy&&pending.isEmpty(),onClick={run{
-                        val q=amount.toIntOrNull()?.takeIf{it>0}?:throw IllegalArgumentException("Enter positive quantity")
-                        submit("/sales",JSONObject().put("requestId",UUID.randomUUID().toString()).put("locationId",stall).put("paymentMethod",payment).put("lines",JSONArray().put(JSONObject().put("bookId",selected).put("quantity",q))))
-                    }}){Text("Record sale")}
+                    val validQrs=qrs.filter{it.optString("location_id")==stall&&it.optString("purpose")=="books"}
+                    if(payment=="upi"){
+                        Text("Select collection QR")
+                        validQrs.forEach{code->OutlinedButton(enabled=!busy,onClick={qr=code.optString("id")}){Text((if(qr==code.optString("id"))"✓ " else "")+code.optString("qr_identifier"))}}
+                    }
+                    val chosen=stock.firstOrNull{it.optString("location_id")==stall&&it.optString("book_id")==selected}
+                    val quantity=amount.toIntOrNull()?:0
+                    Button(enabled=!busy&&pending.isEmpty()&&quantity>0&&quantity<=(chosen?.optInt("quantity")?:0)&&(payment=="cash"||validQrs.any{it.optString("id")==qr}),onClick={confirmSale=true}){Text("Record sale")}
+                    if(confirmSale){
+                        AlertDialog(onDismissRequest={confirmSale=false},title={Text("Confirm sale")},text={Text((chosen?.optString("title")?:"")+" • "+quantity+" copies • "+payment.uppercase()+". Final price is calculated by server.")},confirmButton={Button(onClick={confirmSale=false;run{
+                            val body=JSONObject().put("requestId",UUID.randomUUID().toString()).put("locationId",stall).put("shiftId",shift.getString("id")).put("paymentMethod",payment).put("lines",JSONArray().put(JSONObject().put("bookId",selected).put("quantity",quantity)))
+                            if(payment=="upi")body.put("qrCodeId",qr)
+                            submit("/sales",body)
+                        }}){Text("Confirm")}},dismissButton={TextButton(onClick={confirmSale=false}){Text("Cancel")}})
+                    }
                 }
                 Text("Incoming transfers",style=MaterialTheme.typography.titleMedium)
                 transfers.filter{it.optString("destination_id")==stall&&it.optInt("dispatched")>it.optInt("received")}.forEach{t->
