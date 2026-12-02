@@ -1,21 +1,40 @@
 import 'reflect-metadata';
-import { Controller, Get, Module, ServiceUnavailableException } from '@nestjs/common';
+import { Body, Controller, Get, Post, Headers, Module, HttpException, BadRequestException, UnauthorizedException, ForbiddenException, ConflictException, ServiceUnavailableException } from '@nestjs/common';
 import { NestFactory } from '@nestjs/core';
-import { Pool } from 'pg';
-const pool = new Pool({connectionString: process.env.DATABASE_URL, connectionTimeoutMillis: 3000});
+import { Pool, PoolClient } from 'pg';
+import { randomBytes, scryptSync, timingSafeEqual, createHash, randomUUID } from 'node:crypto';
+const pool=new Pool({connectionString:process.env.DATABASE_URL,connectionTimeoutMillis:3000});
+const hash=(s:string)=>createHash('sha256').update(s).digest('hex');
+const uuid=(v:any):string=>{if(typeof v!=='string'||!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(v))throw new BadRequestException('Invalid UUID');return v;};
+const str=(v:any,max=200):string=>{if(typeof v!=='string'||!v.trim()||v.length>max)throw new BadRequestException('Invalid text');return v.trim();};
+const qty=(v:any,min=1):number=>{if(!Number.isInteger(v)||v<min||v>1000000)throw new BadRequestException('Invalid quantity or price');return v;};
+const password=(p:string)=>{const salt=randomBytes(16).toString('hex');return salt+':'+scryptSync(p,salt,64).toString('hex');};
+function verify(p:string,h:string){const [salt,key]=h.split(':');if(!salt||!key||key.length!==128)return false;return timingSafeEqual(scryptSync(p,salt,64),Buffer.from(key,'hex'));}
+type Actor={id:string,role:string};
+async function auth(header:string):Promise<Actor>{if(!header?.startsWith('Bearer '))throw new UnauthorizedException();const r=await pool.query('SELECT s.id,s.role FROM sessions t JOIN staff s ON s.id=t.staff_id WHERE t.token_hash=$1 AND t.expires_at>now() AND s.active',[hash(header.slice(7))]);if(!r.rowCount)throw new UnauthorizedException();return r.rows[0];}
+function admin(a:Actor){if(a.role!=='super_admin')throw new ForbiddenException();}
+async function access(c:PoolClient,a:Actor,l:string,roles:string[]){if(a.role==='super_admin')return;if(!roles.includes(a.role)||!(await c.query('SELECT 1 FROM staff_locations WHERE staff_id=$1 AND location_id=$2',[a.id,l])).rowCount)throw new ForbiddenException();}
+async function tx<T>(f:(c:PoolClient)=>Promise<T>):Promise<T>{const c=await pool.connect();try{await c.query('BEGIN');const r=await f(c);await c.query('COMMIT');return r;}catch(e:any){await c.query('ROLLBACK');if(e instanceof HttpException)throw e;if(['23505','23503','23514','22003','40P01','40001'].includes(e.code))throw new ConflictException('Database conflict; verify request and retry');throw e;}finally{c.release();}}
+async function operation(a:Actor,b:any,name:string,f:(c:PoolClient,id:string)=>Promise<any>){const id=uuid(b.requestId);const digest=hash(JSON.stringify(b));return tx(async c=>{await c.query('SELECT pg_advisory_xact_lock(hashtextextended($1,0))',[id]);const old=(await c.query('SELECT * FROM operation_requests WHERE id=$1',[id])).rows[0];if(old){if(old.actor_id!==a.id||old.operation!==name||old.payload_hash!==digest)throw new ConflictException('Request ID reused');return old.response;}const response=await f(c,id);await c.query('INSERT INTO operation_requests(id,actor_id,operation,payload_hash,response) VALUES($1,$2,$3,$4,$5)',[id,a.id,name,digest,JSON.stringify(response)]);return response;});}
+async function location(c:PoolClient,id:string,kind:string){if(!(await c.query('SELECT 1 FROM locations WHERE id=$1 AND kind=$2 AND active',[id,kind])).rowCount)throw new BadRequestException('Invalid location');}
+async function move(c:PoolClient,a:Actor,l:string,b:string,d:number,k:string,ref:string){if(d>0)await c.query('INSERT INTO stock(location_id,book_id,quantity) VALUES($1,$2,$3) ON CONFLICT(location_id,book_id) DO UPDATE SET quantity=stock.quantity+EXCLUDED.quantity',[l,b,d]);else if(!(await c.query('UPDATE stock SET quantity=quantity+$3 WHERE location_id=$1 AND book_id=$2 AND quantity>=-$3',[l,b,d])).rowCount)throw new ConflictException('Insufficient stock');await c.query('INSERT INTO inventory_movements(location_id,book_id,delta,kind,reference_id,actor_id) VALUES($1,$2,$3,$4,$5,$6)',[l,b,d,k,ref,a.id]);}
 @Controller()
-class HealthController {
- @Get('health') async health() {
-  try { await pool.query('SELECT 1'); return {status:'ok',database:'ok'}; }
-  catch { throw new ServiceUnavailableException('Database unavailable'); }
- }
+class Api {
+ @Get('health') async health(){try{await pool.query('SELECT 1');return {status:'ok',database:'ok'};}catch{throw new ServiceUnavailableException();}}
+ @Post('auth/login') async login(@Body() b:any){const u=str(b.username,100),p=str(b.password,256);const r=(await pool.query('SELECT * FROM staff WHERE username=$1 AND active',[u])).rows[0];if(!r||!verify(p,r.password_hash))throw new UnauthorizedException('Invalid credentials');const token=randomBytes(32).toString('hex');await pool.query("INSERT INTO sessions(token_hash,staff_id,expires_at) VALUES($1,$2,now()+interval '12 hours')",[hash(token),r.id]);return {token,id:r.id,role:r.role};}
+ @Post('auth/logout') async logout(@Headers('authorization') h:string){await auth(h);await pool.query('DELETE FROM sessions WHERE token_hash=$1',[hash(h.slice(7))]);return {ok:true};}
+ @Get('locations') async locations(@Headers('authorization') h:string){const a=await auth(h);return (await pool.query("SELECT l.* FROM locations l WHERE l.active AND ($2 IN ('super_admin','auditor') OR EXISTS(SELECT 1 FROM staff_locations x WHERE x.location_id=l.id AND x.staff_id=$1)) ORDER BY name",[a.id,a.role])).rows;}
+ @Post('locations') async addLocation(@Headers('authorization') h:string,@Body() b:any){admin(await auth(h));if(!['godown','stall'].includes(b.kind))throw new BadRequestException();return (await pool.query('INSERT INTO locations(name,kind) VALUES($1,$2) RETURNING *',[str(b.name),b.kind])).rows[0];}
+ @Get('books') async books(@Headers('authorization') h:string){await auth(h);return (await pool.query('SELECT * FROM books WHERE active ORDER BY title')).rows;}
+ @Post('books') async addBook(@Headers('authorization') h:string,@Body() b:any){admin(await auth(h));return (await pool.query('INSERT INTO books(sku,isbn,title,language,price_paise) VALUES($1,$2,$3,$4,$5) RETURNING *',[str(b.sku),b.isbn?str(b.isbn):null,str(b.title),str(b.language),qty(b.pricePaise,0)])).rows[0];}
+ @Post('staff') async staff(@Headers('authorization') h:string,@Body() b:any){admin(await auth(h));const p=str(b.password,256);if(p.length<12||!['godown_manager','stall_manager','seller','auditor'].includes(b.role)||!Array.isArray(b.locationIds))throw new BadRequestException();return tx(async c=>{const r=(await c.query('INSERT INTO staff(username,password_hash,role) VALUES($1,$2,$3) RETURNING id,username,role',[str(b.username,100),password(p),b.role])).rows[0];for(const l of new Set(b.locationIds.map(uuid)))await c.query('INSERT INTO staff_locations VALUES($1,$2)',[r.id,l]);return r;});}
+ @Get('stock') async stock(@Headers('authorization') h:string){const a=await auth(h);return (await pool.query("SELECT s.*,b.title,b.language,b.sku,b.price_paise FROM stock s JOIN books b ON b.id=s.book_id WHERE $2 IN ('super_admin','auditor') OR EXISTS(SELECT 1 FROM staff_locations x WHERE x.location_id=s.location_id AND x.staff_id=$1)",[a.id,a.role])).rows;}
+ @Post('receipts') async receipt(@Headers('authorization') h:string,@Body() b:any){const a=await auth(h),l=uuid(b.locationId),book=uuid(b.bookId),q=qty(b.quantity);return operation(a,b,'receipt',async(c,id)=>{await access(c,a,l,['godown_manager']);await location(c,l,'godown');await move(c,a,l,book,q,'receipt',id);return {id};});}
+ @Post('transfers') async dispatch(@Headers('authorization') h:string,@Body() b:any){const a=await auth(h),s=uuid(b.sourceId),d=uuid(b.destinationId),book=uuid(b.bookId),q=qty(b.quantity);return operation(a,b,'dispatch',async(c,id)=>{await access(c,a,s,['godown_manager']);await location(c,s,'godown');await location(c,d,'stall');await c.query('INSERT INTO transfers(id,source_id,destination_id,created_by) VALUES($1,$2,$3,$4)',[id,s,d,a.id]);await c.query('INSERT INTO transfer_lines(transfer_id,book_id,dispatched) VALUES($1,$2,$3)',[id,book,q]);await move(c,a,s,book,-q,'dispatch',id);return {id};});}
+ @Get('transfers') async transfers(@Headers('authorization') h:string){const a=await auth(h);return (await pool.query("SELECT t.*,l.book_id,l.dispatched,l.received FROM transfers t JOIN transfer_lines l ON l.transfer_id=t.id WHERE $2 IN ('super_admin','auditor') OR EXISTS(SELECT 1 FROM staff_locations x WHERE x.staff_id=$1 AND x.location_id IN (t.source_id,t.destination_id)) ORDER BY t.created_at DESC",[a.id,a.role])).rows;}
+ @Post('transfers/receive') async receive(@Headers('authorization') h:string,@Body() b:any){const a=await auth(h),t=uuid(b.transferId),book=uuid(b.bookId),q=qty(b.quantity);return operation(a,b,'receive',async(c,id)=>{const r=(await c.query('SELECT destination_id FROM transfers WHERE id=$1',[t])).rows[0];if(!r)throw new BadRequestException();await access(c,a,r.destination_id,['stall_manager','seller']);if(!(await c.query('UPDATE transfer_lines SET received=received+$3 WHERE transfer_id=$1 AND book_id=$2 AND received+$3<=dispatched',[t,book,q])).rowCount)throw new ConflictException('Receipt exceeds dispatch');await move(c,a,r.destination_id,book,q,'transfer_receipt',id);return {id};});}
+ @Post('sales') async sale(@Headers('authorization') h:string,@Body() b:any){const a=await auth(h),l=uuid(b.locationId);if(!['cash','upi'].includes(b.paymentMethod)||!Array.isArray(b.lines)||!b.lines.length||b.lines.length>100)throw new BadRequestException();const lines=b.lines.map((x:any)=>({book:uuid(x.bookId),q:qty(x.quantity)})).sort((x:any,y:any)=>x.book.localeCompare(y.book));if(new Set(lines.map((x:any)=>x.book)).size!==lines.length)throw new BadRequestException('Duplicate book');return operation(a,b,'sale',async(c,id)=>{await access(c,a,l,['seller','stall_manager']);await location(c,l,'stall');await c.query('INSERT INTO sales(id,location_id,seller_id,payment_method) VALUES($1,$2,$3,$4)',[id,l,a.id,b.paymentMethod]);let total=0;for(const x of lines){const book=(await c.query('SELECT title,price_paise FROM books WHERE id=$1 AND active',[x.book])).rows[0];if(!book)throw new BadRequestException('Invalid book');await move(c,a,l,x.book,-x.q,'sale',id);await c.query('INSERT INTO sale_lines VALUES($1,$2,$3,$4,$5)',[id,x.book,x.q,book.price_paise,book.title]);total+=x.q*book.price_paise;}return {id,totalPaise:total};});}
 }
-@Module({controllers:[HealthController]})
-class AppModule {}
-async function bootstrap() {
- if (!process.env.DATABASE_URL) throw new Error('DATABASE_URL required');
- const app = await NestFactory.create(AppModule);
- app.enableShutdownHooks();
- await app.listen(Number(process.env.PORT || 4000), '127.0.0.1');
-}
+@Module({controllers:[Api]}) class AppModule{}
+async function bootstrap(){if(!process.env.DATABASE_URL)throw new Error('DATABASE_URL required');const app=await NestFactory.create(AppModule);app.enableShutdownHooks();await app.listen(Number(process.env.PORT||4000),'127.0.0.1');}
 bootstrap().catch(e=>{console.error(e.message);process.exit(1);});
