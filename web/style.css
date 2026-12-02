@@ -1,0 +1,35 @@
+*{box-sizing:border-box}
+body{margin:0;font:15px/1.45 "Source Sans 3",Segoe UI,sans-serif;background:#eef2f6;color:#142238}
+header{background:#142238;color:#f2cb86;padding:18px 24px;font-size:24px;font-weight:700}
+header small{font-size:14px;color:#fff;margin-left:12px;font-weight:500}
+main{max-width:1200px;margin:auto;padding:20px}
+section{background:#fff;border:1px solid #d5dde8;border-radius:10px;padding:18px}
+#login{max-width:420px;margin:48px auto}
+.topbar{display:flex;gap:12px;align-items:flex-start;justify-content:space-between;margin-bottom:8px}
+nav{display:flex;flex-wrap:wrap;gap:8px}
+button,.btn{background:#173b62;color:#fff;border:0;border-radius:6px;padding:9px 13px;cursor:pointer;font:inherit}
+button.secondary{background:#5b6b7c}
+button:disabled{opacity:.5;cursor:not-allowed}
+label{display:block;margin:10px 0 6px;font-weight:600}
+input,select,textarea{display:block;width:100%;padding:9px;border:1px solid #aab8c7;border-radius:5px;font:inherit;background:#fff}
+.row{display:grid;grid-template-columns:1fr 1fr;gap:12px}
+@media (max-width:720px){.row{grid-template-columns:1fr}.topbar{flex-direction:column}}
+.checks{display:grid;grid-template-columns:repeat(auto-fill,minmax(180px,1fr));gap:6px;margin:8px 0 14px;max-height:220px;overflow:auto;border:1px solid #d5dde8;border-radius:6px;padding:8px}
+.checks label{font-weight:500;margin:0;display:flex;gap:8px;align-items:center}
+.checks input{width:auto}
+.toolbar{display:flex;flex-wrap:wrap;gap:10px;align-items:end;margin:0 0 14px}
+.toolbar label{margin:0;flex:1;min-width:160px}
+.toolbar input,.toolbar select{margin-top:4px}
+table{border-collapse:collapse;width:100%;font-size:13px}
+td,th{text-align:left;padding:8px;border-bottom:1px solid #dde3eb;vertical-align:top}
+th{background:#eef2f7;position:sticky;top:0}
+.scroll{overflow:auto;max-height:62vh;border:1px solid #e1e7ef;border-radius:6px}
+.muted{color:#5b6b7c;font-weight:500}
+.badge{display:inline-block;padding:2px 8px;border-radius:999px;background:#fde7c7;color:#7a4b00;font-size:12px;font-weight:700}
+.badge.ok{background:#d9f2e3;color:#0f5b32}
+.price-input{width:110px;min-width:110px}
+#status{white-space:pre-wrap;margin-top:12px}
+h1{font-size:22px;margin:8px 0 14px}
+h2{font-size:16px;margin:18px 0 8px}
+.card{border:1px solid #d5dde8;border-radius:8px;padding:12px;margin-bottom:14px;background:#fafbfd}
+.help{font-size:13px;color:#5b6b7c;margin:0 0 10px}

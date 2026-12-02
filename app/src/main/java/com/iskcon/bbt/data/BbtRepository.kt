@@ -1,26 +1,50 @@
 package com.iskcon.bbt.data
 
+import android.content.Context
+import com.iskcon.bbt.data.local.BbtDatabase
+import com.iskcon.bbt.data.local.BookEntity
+import com.iskcon.bbt.data.local.MovementEntity
+import com.iskcon.bbt.data.local.SaleEntity
+import com.iskcon.bbt.data.local.SaleLineEntity
+import com.iskcon.bbt.data.local.StallEntity
+import com.iskcon.bbt.data.local.StockEntity
+import com.iskcon.bbt.data.local.TransferEntity
 import com.iskcon.bbt.domain.Book
 import com.iskcon.bbt.domain.CartLine
 import com.iskcon.bbt.domain.DashboardStats
+import com.iskcon.bbt.domain.InventoryMovement
+import com.iskcon.bbt.domain.InventoryRules
 import com.iskcon.bbt.domain.LocationStock
+import com.iskcon.bbt.domain.MovementType
 import com.iskcon.bbt.domain.SaleRecord
 import com.iskcon.bbt.domain.Stall
 import com.iskcon.bbt.domain.TransferRequest
 import com.iskcon.bbt.domain.UserRole
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import java.time.Instant
+import java.time.LocalDate
+import java.time.ZoneId
 import java.util.UUID
 
 /**
- * Offline-first style repository (local source of truth).
- * Replace with Room + sync engine when backend is ready — domain API stays the same.
+ * Local-first repository. Room is the durable source for device-local prototype
+ * records. The server API and outbox will be introduced in the next milestone.
  */
-class BbtRepository private constructor() {
+class BbtRepository private constructor(context: Context) {
+    private val dao = BbtDatabase.get(context).bbtDao()
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val saleMutex = Mutex()
 
-    private val books = listOf(
+    private val seedBooks = listOf(
         Book("b1", "Bhagavad-gītā As It Is", "English", "BBT-BG-EN", 29900, "Scripture"),
         Book("b2", "Śrīmad-Bhāgavatam Set", "English", "BBT-SB-EN", 450000, "Scripture"),
         Book("b3", "Kṛṣṇa Book", "English", "BBT-KB-EN", 35000, "Līlā"),
@@ -30,57 +54,79 @@ class BbtRepository private constructor() {
         Book("b7", "Śrīmad-Bhāgavatam", "Telugu", "BBT-SB-TE", 18000, "Scripture"),
         Book("b8", "Chant and Be Happy", "English", "BBT-CBH-EN", 9900, "Intro"),
         Book("b9", "Perfect Questions Perfect Answers", "English", "BBT-PQPA-EN", 12000, "Intro"),
-        Book("b10", "Beyond Birth & Death", "English", "BBT-BBD-EN", 8000, "Intro"),
+        Book("b10", "Beyond Birth & Death", "English", "BBT-BBD-EN", 8000, "Intro")
     )
-
-    private val stalls = listOf(
+    private val seedStalls = listOf(
         Stall("s1", "Temple Counter", "Main Complex", "Rādhā Dāsa", true),
         Stall("s2", "Railway Stall", "Tirupati Station", "Gopāl Dāsa", true),
         Stall("s3", "Alipiri Gate", "Alipiri", "Yaśodā Devī", false),
         Stall("s4", "Kapila Tīrtha", "Kapila Area", "Nanda Dāsa", true),
-        Stall("s5", "SV University", "Campus", "Bhadra Devī", true),
+        Stall("s5", "SV University", "Campus", "Bhadra Devī", true)
     )
 
-    private val _stock = MutableStateFlow(
-        buildList {
-            books.forEach { book ->
-                add(LocationStock("godown", "Central Godown", book.id, (80..420).random()))
-                stalls.forEach { stall ->
-                    add(LocationStock(stall.id, stall.name, book.id, (0..45).random()))
-                }
-            }
-        }
-    )
-    val stock: StateFlow<List<LocationStock>> = _stock.asStateFlow()
-
+    private val _books = MutableStateFlow<List<Book>>(emptyList())
+    private val _stalls = MutableStateFlow<List<Stall>>(emptyList())
+    private val _stock = MutableStateFlow<List<LocationStock>>(emptyList())
     private val _sales = MutableStateFlow<List<SaleRecord>>(emptyList())
-    val sales: StateFlow<List<SaleRecord>> = _sales.asStateFlow()
+    private val _transfers = MutableStateFlow<List<TransferRequest>>(emptyList())
+    private val _movements = MutableStateFlow<List<InventoryMovement>>(emptyList())
+    private val _ready = MutableStateFlow(false)
 
-    private val _transfers = MutableStateFlow(
-        listOf(
-            TransferRequest("t1", "Central Godown", "Railway Stall", "Bhagavad-gītā As It Is", 20, "Pending"),
-            TransferRequest("t2", "Central Godown", "SV University", "Chant and Be Happy", 40, "In Transit"),
-            TransferRequest("t3", "Temple Counter", "Central Godown", "Kṛṣṇa Book", 5, "Returned"),
-        )
-    )
+    val stock: StateFlow<List<LocationStock>> = _stock.asStateFlow()
+    val sales: StateFlow<List<SaleRecord>> = _sales.asStateFlow()
     val transfers: StateFlow<List<TransferRequest>> = _transfers.asStateFlow()
+    val movements: StateFlow<List<InventoryMovement>> = _movements.asStateFlow()
+    val ready: StateFlow<Boolean> = _ready.asStateFlow()
+    val catalogState: StateFlow<List<Book>> = _books.asStateFlow()
+    val stallsState: StateFlow<List<Stall>> = _stalls.asStateFlow()
 
     private val _role = MutableStateFlow<UserRole?>(null)
     val role: StateFlow<UserRole?> = _role.asStateFlow()
-
     private val _activeStallId = MutableStateFlow("s1")
     val activeStallId: StateFlow<String> = _activeStallId.asStateFlow()
-
     private val _cart = MutableStateFlow<List<CartLine>>(emptyList())
     val cart: StateFlow<List<CartLine>> = _cart.asStateFlow()
 
-    fun catalog(): List<Book> = books
-    fun stalls(): List<Stall> = stalls
-    fun book(id: String): Book? = books.find { it.id == id }
+    init {
+        scope.launch {
+            val initialStock = buildList {
+                seedBooks.forEachIndexed { index, book ->
+                    add(StockEntity("godown", "Central Godown", book.id, 100 + index * 10))
+                    seedStalls.forEachIndexed { stallIndex, stall ->
+                        add(StockEntity(stall.id, stall.name, book.id, 20 + ((index + stallIndex) % 6) * 5))
+                    }
+                }
+            }
+            val seedTime = System.currentTimeMillis()
+            dao.seedIfEmpty(
+                seedBooks.map { it.toEntity() },
+                seedStalls.map { it.toEntity() },
+                initialStock,
+                initialStock.map { row ->
+                    MovementEntity(
+                        "opening:${row.locationId}:${row.bookId}",
+                        row.bookId,
+                        MovementType.OPENING_BALANCE.name,
+                        row.qty,
+                        null,
+                        row.locationId,
+                        "sample-opening-balance",
+                        seedTime
+                    )
+                }
+            )
+            refreshFromDatabase()
+            _ready.value = true
+        }
+    }
+
+    fun catalog(): List<Book> = _books.value
+    fun stalls(): List<Stall> = _stalls.value
+    fun book(id: String): Book? = _books.value.find { it.id == id }
 
     fun login(role: UserRole, stallId: String = "s1") {
         _role.value = role
-        _activeStallId.value = stallId
+        _activeStallId.value = if (_stalls.value.any { it.id == stallId }) stallId else "s1"
         _cart.value = emptyList()
     }
 
@@ -91,123 +137,251 @@ class BbtRepository private constructor() {
 
     fun dashboardStats(): DashboardStats {
         val stockNow = _stock.value
-        val godown = stockNow.filter { it.locationId == "godown" }.sumOf { it.qty }
-        val stallBooks = stockNow.filter { it.locationId != "godown" }.sumOf { it.qty }
-        val today = _sales.value.sumOf { it.totalPaise }
+        val today = LocalDate.now()
+        val zone = ZoneId.systemDefault()
+        val todaySales = _sales.value.filter {
+            Instant.ofEpochMilli(it.createdAtEpochMs).atZone(zone).toLocalDate() == today
+        }
         return DashboardStats(
-            godownBooks = godown,
-            stallBooks = stallBooks,
-            todaySalesPaise = today,
-            activeStalls = stalls.count { it.isOnline },
-            pendingTransfers = _transfers.value.count { it.status == "Pending" || it.status == "In Transit" },
+            godownBooks = stockNow.filter { it.locationId == "godown" }.sumOf { it.qty },
+            stallBooks = stockNow.filter { it.locationId != "godown" }.sumOf { it.qty },
+            todaySalesPaise = todaySales.sumOf { it.totalPaise },
+            activeStalls = _stalls.value.count { it.isOnline },
+            pendingTransfers = _transfers.value.count { it.status != "Received" },
             offlineSales = _sales.value.count { !it.synced }
         )
     }
 
-    fun stockFor(locationId: String): List<Pair<Book, Int>> {
-        return _stock.value
-            .filter { it.locationId == locationId }
+    fun stockFor(locationId: String): List<Pair<Book, Int>> =
+        _stock.value.filter { it.locationId == locationId }
             .mapNotNull { row -> book(row.bookId)?.let { it to row.qty } }
             .sortedBy { it.first.title }
-    }
 
-    fun addToCart(bookId: String) {
-        val book = book(bookId) ?: return
+    fun availableQty(locationId: String, bookId: String): Int =
+        _stock.value.firstOrNull { it.locationId == locationId && it.bookId == bookId }?.qty ?: 0
+
+    @Synchronized
+    fun addToCart(bookId: String): Boolean {
+        if (!_ready.value) return false
+        val selectedBook = book(bookId) ?: return false
+        val currentQty = _cart.value.firstOrNull { it.book.id == bookId }?.qty ?: 0
+        if (currentQty + 1 > availableQty(_activeStallId.value, bookId)) return false
         _cart.update { current ->
             val existing = current.find { it.book.id == bookId }
-            if (existing == null) current + CartLine(book, 1)
-            else current.map {
-                if (it.book.id == bookId) it.copy(qty = it.qty + 1) else it
-            }
+            if (existing == null) current + CartLine(selectedBook, 1)
+            else current.map { if (it.book.id == bookId) it.copy(qty = it.qty + 1) else it }
         }
+        return true
     }
 
-    fun changeCartQty(bookId: String, qty: Int) {
+    @Synchronized
+    fun changeCartQty(bookId: String, qty: Int): Boolean {
+        if (qty > availableQty(_activeStallId.value, bookId)) return false
         _cart.update { current ->
             if (qty <= 0) current.filterNot { it.book.id == bookId }
             else current.map { if (it.book.id == bookId) it.copy(qty = qty) else it }
         }
+        return true
     }
 
     fun clearCart() {
         _cart.value = emptyList()
     }
 
-    fun checkout(paymentMode: String): SaleRecord? {
+    suspend fun checkout(paymentMode: String): SaleRecord? = saleMutex.withLock {
         val lines = _cart.value
-        if (lines.isEmpty()) return null
+        if (!_ready.value || lines.isEmpty() || paymentMode !in setOf("CASH", "UPI")) return@withLock null
         val stallId = _activeStallId.value
+        val now = System.currentTimeMillis()
+        val saleId = UUID.randomUUID().toString()
+        val sale = SaleRecord(saleId, stallId, lines, paymentMode, now, false)
 
-        // Local stock reservation (offline ledger style)
-        _stock.update { rows ->
-            rows.map { row ->
-                if (row.locationId != stallId) return@map row
-                val sold = lines.find { it.book.id == row.bookId }?.qty ?: 0
-                row.copy(qty = (row.qty - sold).coerceAtLeast(0))
-            }
-        }
-
-        val sale = SaleRecord(
-            id = UUID.randomUUID().toString(),
-            stallId = stallId,
-            lines = lines,
-            paymentMode = paymentMode,
-            createdAtEpochMs = System.currentTimeMillis(),
-            synced = false
-        )
-        _sales.update { listOf(sale) + it }
-        _cart.value = emptyList()
-        return sale
-    }
-
-    fun approveTransfer(id: String) {
-        _transfers.update { list ->
-            list.map { if (it.id == id) it.copy(status = "Received") else it }
-        }
-    }
-
-    fun receiveToGodown(bookId: String, qty: Int) {
-        _stock.update { rows ->
-            rows.map {
-                if (it.locationId == "godown" && it.bookId == bookId) it.copy(qty = it.qty + qty)
-                else it
-            }
-        }
-    }
-
-    fun issueToStall(bookId: String, stallId: String, qty: Int) {
-        _stock.update { rows ->
-            rows.map { row ->
-                when {
-                    row.locationId == "godown" && row.bookId == bookId ->
-                        row.copy(qty = (row.qty - qty).coerceAtLeast(0))
-                    row.locationId == stallId && row.bookId == bookId ->
-                        row.copy(qty = row.qty + qty)
-                    else -> row
+        try {
+            dao.recordSale(
+                SaleEntity(saleId, stallId, paymentMode, now, false),
+                lines.map { line ->
+                    SaleLineEntity(
+                        saleId,
+                        line.book.id,
+                        line.book.title,
+                        line.book.language,
+                        line.book.sku,
+                        line.book.barcode,
+                        line.book.category,
+                        line.book.pricePaise,
+                        line.qty
+                    )
+                },
+                lines.map { line ->
+                    MovementEntity(
+                        UUID.randomUUID().toString(),
+                        line.book.id,
+                        MovementType.SALE.name,
+                        line.qty,
+                        stallId,
+                        null,
+                        saleId,
+                        now
+                    )
                 }
-            }
+            )
+            _cart.value = emptyList()
+            refreshFromDatabase()
+            sale
+        } catch (_: Exception) {
+            null
         }
-        val bookTitle = book(bookId)?.title ?: bookId
-        val stallName = stalls.find { it.id == stallId }?.name ?: stallId
-        _transfers.update {
-            listOf(
-                TransferRequest(
-                    id = UUID.randomUUID().toString().take(8),
-                    fromLocation = "Central Godown",
-                    toLocation = stallName,
-                    bookTitle = bookTitle,
-                    qty = qty,
-                    status = "In Transit"
+    }
+
+    suspend fun receiveToGodown(bookId: String, qty: Int): Boolean {
+        if (!_ready.value || book(bookId) == null || qty <= 0) return false
+        return try {
+            dao.receiveIntoLocation(
+                "godown",
+                "Central Godown",
+                bookId,
+                qty,
+                MovementEntity(
+                    UUID.randomUUID().toString(),
+                    bookId,
+                    MovementType.RECEIVE.name,
+                    qty,
+                    null,
+                    "godown",
+                    null,
+                    System.currentTimeMillis()
                 )
-            ) + it
+            )
+            refreshFromDatabase()
+            true
+        } catch (_: Exception) {
+            false
         }
+    }
+
+    suspend fun issueToStall(bookId: String, stallId: String, qty: Int): Boolean {
+        if (!_ready.value || book(bookId) == null) return false
+        val stall = _stalls.value.firstOrNull { it.id == stallId } ?: return false
+        if (qty <= 0) return false
+        val id = UUID.randomUUID().toString()
+        val now = System.currentTimeMillis()
+        return try {
+            dao.dispatchTransfer(
+                TransferEntity(
+                    id,
+                    "Central Godown",
+                    stall.name,
+                    book(bookId)!!.title,
+                    qty,
+                    "In Transit",
+                    bookId,
+                    "godown",
+                    stallId,
+                    0,
+                    now
+                ),
+                MovementEntity(
+                    UUID.randomUUID().toString(),
+                    bookId,
+                    MovementType.TRANSFER_OUT.name,
+                    qty,
+                    "godown",
+                    "transit:$id",
+                    id,
+                    now
+                )
+            )
+            refreshFromDatabase()
+            true
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    suspend fun approveTransfer(id: String, receivedNow: Int? = null): Boolean {
+        if (!_ready.value) return false
+        val transfer = _transfers.value.firstOrNull { it.id == id } ?: return false
+        val quantity = receivedNow ?: transfer.remainingQty
+        if (!InventoryRules.canReceiveTransfer(transfer.qty, transfer.receivedQty, quantity)) return false
+        return try {
+            dao.receiveTransfer(
+                id,
+                quantity,
+                MovementEntity(
+                    UUID.randomUUID().toString(),
+                    transfer.bookId,
+                    MovementType.TRANSFER_IN.name,
+                    quantity,
+                    "transit:$id",
+                    transfer.toLocationId,
+                    id,
+                    System.currentTimeMillis()
+                )
+            )
+            refreshFromDatabase()
+            true
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    private suspend fun refreshFromDatabase() {
+        _books.value = dao.getBooks().map { it.toDomain() }
+        _stalls.value = dao.getStalls().map { it.toDomain() }
+        _stock.value = dao.getStock().map { it.toDomain() }
+        _sales.value = dao.getSalesWithLines().map { row ->
+            SaleRecord(
+                row.sale.id,
+                row.sale.stallId,
+                row.lines.map { line ->
+                    val book = Book(
+                        line.bookId,
+                        line.titleSnapshot,
+                        line.languageSnapshot,
+                        line.skuSnapshot,
+                        line.unitPricePaise,
+                        line.categorySnapshot,
+                        line.barcodeSnapshot
+                    )
+                    CartLine(book, line.qty)
+                },
+                row.sale.paymentMode,
+                row.sale.createdAtEpochMs,
+                row.sale.synced
+            )
+        }
+        _transfers.value = dao.getTransfers().map { it.toDomain() }
+        _movements.value = dao.getMovements().map { it.toDomain() }
     }
 
     companion object {
+        const val DATA_MODE_LABEL = "LOCAL DATABASE · device-only · not synced"
         @Volatile private var instance: BbtRepository? = null
-        fun get(): BbtRepository =
-            instance ?: synchronized(this) {
-                instance ?: BbtRepository().also { instance = it }
+
+        fun initialize(context: Context) {
+            if (instance == null) {
+                synchronized(this) {
+                    if (instance == null) instance = BbtRepository(context.applicationContext)
+                }
             }
+        }
+
+        fun get(): BbtRepository = checkNotNull(instance) {
+            "BbtRepository must be initialized from BbtApp before the UI starts."
+        }
     }
 }
+
+private fun Book.toEntity() = BookEntity(id, title, language, sku, pricePaise, category, barcode)
+private fun BookEntity.toDomain() = Book(id, title, language, sku, pricePaise, category, barcode)
+private fun Stall.toEntity() = StallEntity(id, name, area, volunteer, isOnline)
+private fun StallEntity.toDomain() = Stall(id, name, area, volunteer, isOnline)
+private fun StockEntity.toDomain() = LocationStock(locationId, locationName, bookId, qty)
+private fun TransferEntity.toDomain() = TransferRequest(
+    id, fromLocation, toLocation, bookTitle, qty, status,
+    bookId, fromLocationId, toLocationId, receivedQty
+)
+private fun MovementEntity.toDomain() = InventoryMovement(
+    id, bookId, MovementType.valueOf(type), quantity,
+    fromLocationId, toLocationId, referenceId, createdAtEpochMs
+)

@@ -1,0 +1,2 @@
+# BBT backend foundation
+Development only. Requires Node 24 and PostgreSQL 16. Supply DATABASE_URL securely outside Git. Run npm install, npm run build, npm run migrate, npm start from backend/. Migration is transactional and versioned. Health endpoint binds localhost:4000. No public proxy or real inventory use yet. Authentication, transactional inventory APIs, web and Android integration remain pending. Do not seed real data until those controls are implemented.

@@ -84,9 +84,7 @@ fun SellerShell(repo: BbtRepository, onLogout: () -> Unit) {
                                 tint = if (tab == index) Gold else Color.White.copy(0.65f)
                             )
                         },
-                        label = {
-                            Text(t.name, color = if (tab == index) Gold else Color.White.copy(0.65f))
-                        }
+                        label = { Text(t.name, color = if (tab == index) Gold else Color.White.copy(0.65f)) }
                     )
                 }
             }
@@ -114,45 +112,37 @@ private fun SellerPos(
     onMsg: (String) -> Unit
 ) {
     val cart by repo.cart.collectAsState()
-    val catalog = remember { repo.catalog() }
+    val catalog by repo.catalogState.collectAsState()
+    val scope = rememberCoroutineScope()
     var filter by remember { mutableIntStateOf(0) }
     val filters = listOf("All", "Scripture", "Intro", "Philosophy", "Līlā")
     val filtered = catalog.filter { filter == 0 || it.category == filters[filter] }
     val total = cart.sumOf { it.lineTotalPaise }
 
-    LazyColumn(
-        contentPadding = PaddingValues(16.dp),
-        verticalArrangement = Arrangement.spacedBy(10.dp)
-    ) {
+    LazyColumn(contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
         item {
             TopBarBrand("Stall POS")
             Text(stallName, color = Gold, style = MaterialTheme.typography.headlineMedium)
-            Text("Offline-ready · syncs when network returns", color = Color.White.copy(0.7f))
+            Text(BbtRepository.DATA_MODE_LABEL, color = Saffron, style = MaterialTheme.typography.labelLarge)
             Spacer(Modifier.height(10.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                filters.forEachIndexed { i, f ->
-                    Chip(f, selected = filter == i, onClick = { filter = i })
-                }
+                filters.forEachIndexed { i, f -> Chip(f, selected = filter == i, onClick = { filter = i }) }
             }
         }
-
         items(filtered, key = { it.id }) { book ->
             BookRowCard(
                 title = book.title,
-                meta = "${book.language} · ${book.category}",
+                meta = "${book.language} · ${book.category} · stock ${repo.availableQty(repo.activeStallId.value, book.id)}",
                 trailing = rupees(book.pricePaise),
                 onClick = {
-                    repo.addToCart(book.id)
-                    onMsg("Added ${book.title}")
+                    if (repo.addToCart(book.id)) onMsg("Added ${book.title}")
+                    else onMsg("Not enough stock for ${book.title}")
                 }
             )
         }
-
         item {
             Column(
-                Modifier
-                    .fillMaxWidth()
-                    .animateContentSize()
+                Modifier.fillMaxWidth().animateContentSize()
                     .background(Color.White.copy(alpha = 0.1f), RoundedCornerShape(20.dp))
                     .padding(16.dp)
             ) {
@@ -173,7 +163,9 @@ private fun SellerPos(
                             Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                                 GlowButton("−", onClick = { repo.changeCartQty(line.book.id, line.qty - 1) }, container = Color.White.copy(0.15f), contentColor = Color.White)
                                 Text("${line.qty}", color = Color.White, fontWeight = FontWeight.Bold)
-                                GlowButton("+", onClick = { repo.changeCartQty(line.book.id, line.qty + 1) })
+                                GlowButton("+", onClick = {
+                                    if (!repo.changeCartQty(line.book.id, line.qty + 1)) onMsg("No more stock available")
+                                })
                             }
                         }
                     }
@@ -184,8 +176,11 @@ private fun SellerPos(
                         GlowButton(
                             "Cash",
                             onClick = {
-                                val sale = repo.checkout("CASH")
-                                if (sale != null) onMsg("Sale saved offline · ${rupees(sale.totalPaise)}")
+                                scope.launch {
+                                    val sale = repo.checkout("CASH")
+                                    if (sale != null) onMsg("Sale saved on this device · ${rupees(sale.totalPaise)}")
+                                    else onMsg("Sale could not be saved; check stock and try again")
+                                }
                             },
                             modifier = Modifier.weight(1f),
                             container = Success,
@@ -194,8 +189,11 @@ private fun SellerPos(
                         GlowButton(
                             "UPI",
                             onClick = {
-                                val sale = repo.checkout("UPI")
-                                if (sale != null) onMsg("UPI sale queued · ${rupees(sale.totalPaise)}")
+                                scope.launch {
+                                    val sale = repo.checkout("UPI")
+                                    if (sale != null) onMsg("UPI mode saved on this device · ${rupees(sale.totalPaise)}")
+                                    else onMsg("Sale could not be saved; check stock and try again")
+                                }
                             },
                             modifier = Modifier.weight(1f),
                             container = Saffron,
@@ -207,7 +205,6 @@ private fun SellerPos(
                 }
             }
         }
-
         item {
             GlowButton(
                 "Logout",
@@ -228,13 +225,11 @@ private fun SellerPos(
 private fun SellerStock(repo: BbtRepository, stallId: String) {
     val stock by repo.stock.collectAsState()
     val rows = remember(stock, stallId) { repo.stockFor(stallId) }
-    LazyColumn(
-        contentPadding = PaddingValues(16.dp),
-        verticalArrangement = Arrangement.spacedBy(10.dp)
-    ) {
+    LazyColumn(contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
         item {
             TopBarBrand("My Stock")
-            SectionTitle("On-hand at this stall", "Reduced automatically on sale")
+            SectionTitle("On-hand at this stall", "Quantities update after saved sales and receipts")
+            Text(BbtRepository.DATA_MODE_LABEL, color = Saffron, style = MaterialTheme.typography.labelLarge)
         }
         items(rows.filter { it.second > 0 }, key = { it.first.id }) { (book, qty) ->
             BookRowCard(book.title, "${book.language} · ${book.sku}", "%,d".format(qty))
@@ -249,24 +244,18 @@ private fun SellerDayClose(repo: BbtRepository, stallId: String) {
     val cash = mine.filter { it.paymentMode == "CASH" }.sumOf { it.totalPaise }
     val upi = mine.filter { it.paymentMode == "UPI" }.sumOf { it.totalPaise }
 
-    LazyColumn(
-        contentPadding = PaddingValues(16.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp)
-    ) {
+    LazyColumn(contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         item {
             TopBarBrand("Day Close")
-            SectionTitle("Settlement", "Declare cash & reconcile")
+            SectionTitle("Settlement preview", "Device-saved totals only — not submitted or reconciled")
             Column(
-                Modifier
-                    .fillMaxWidth()
-                    .background(Color.White.copy(0.1f), RoundedCornerShape(18.dp))
-                    .padding(16.dp)
+                Modifier.fillMaxWidth().background(Color.White.copy(0.1f), RoundedCornerShape(18.dp)).padding(16.dp)
             ) {
-                Text("Cash collected: ${rupees(cash)}", color = Color.White, style = MaterialTheme.typography.titleLarge)
-                Text("UPI collected: ${rupees(upi)}", color = Color.White, style = MaterialTheme.typography.titleLarge)
+                Text("Cash recorded: ${rupees(cash)}", color = Color.White, style = MaterialTheme.typography.titleLarge)
+                Text("UPI mode recorded: ${rupees(upi)}", color = Color.White, style = MaterialTheme.typography.titleLarge)
                 Text("Bills: ${mine.size}", color = Gold)
                 Spacer(Modifier.height(12.dp))
-                GlowButton("Submit day close", onClick = {}, modifier = Modifier.fillMaxWidth())
+                EmptyHint("Day-close submission, declared cash/UPI and reconciliation are part of the next workflow milestone.")
             }
         }
         items(mine, key = { it.id }) { sale ->

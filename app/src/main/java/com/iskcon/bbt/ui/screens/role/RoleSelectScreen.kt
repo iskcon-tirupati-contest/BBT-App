@@ -27,6 +27,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -56,7 +57,9 @@ fun RoleSelectScreen(
     var selectedRole by remember { mutableStateOf(UserRole.SELLER) }
     var stallId by remember { mutableStateOf("s1") }
     var stallMenu by remember { mutableStateOf(false) }
-    val stalls = remember { repo.stalls() }
+    val stalls by repo.stallsState.collectAsState()
+    val ready by repo.ready.collectAsState()
+    val selectedStall = stalls.firstOrNull { it.id == stallId } ?: stalls.firstOrNull()
 
     LaunchedEffect(Unit) {
         delay(80)
@@ -76,13 +79,13 @@ fun RoleSelectScreen(
                     Text("Hare Kṛṣṇa 🙏", color = GoldSoft, style = MaterialTheme.typography.titleMedium)
                     Spacer(Modifier.height(6.dp))
                     Text(
-                        "Choose your seva mode",
+                        "Choose your demo mode",
                         color = Color.White,
                         style = MaterialTheme.typography.displayLarge
                     )
                     Spacer(Modifier.height(8.dp))
                     Text(
-                        "One app for godown administration and stall book distribution.",
+                        "Prototype preview only — sign-in and live data are not connected yet.",
                         color = Color.White.copy(alpha = 0.75f),
                         style = MaterialTheme.typography.bodyLarge
                     )
@@ -98,7 +101,7 @@ fun RoleSelectScreen(
                     Spacer(Modifier.height(12.dp))
                     RoleCard(
                         title = "Stall Seller",
-                        subtitle = "Offline POS · My stock · Day close",
+                        subtitle = "Sample POS · My stock · Day-close preview",
                         icon = Icons.Outlined.Storefront,
                         selected = selectedRole == UserRole.SELLER,
                         onClick = { selectedRole = UserRole.SELLER }
@@ -116,7 +119,7 @@ fun RoleSelectScreen(
                                 .clickable { stallMenu = true }
                         ) {
                             Text(
-                                stalls.first { it.id == stallId }.let { "${it.name} · ${it.area}" },
+                                selectedStall?.let { "${it.name} · ${it.area}" } ?: "Loading stall list…",
                                 color = Color.White,
                                 modifier = Modifier.padding(16.dp)
                             )
@@ -135,10 +138,12 @@ fun RoleSelectScreen(
                     }
 
                     Spacer(Modifier.height(28.dp))
-                    GlowButton(
+                    if (!ready) {
+                        Text("Preparing the local database…", color = GoldSoft, style = MaterialTheme.typography.bodyLarge)
+                    } else GlowButton(
                         text = if (selectedRole == UserRole.ADMIN) "Enter Admin Console" else "Open Stall POS",
                         onClick = {
-                            repo.login(selectedRole, stallId)
+                            repo.login(selectedRole, selectedStall?.id ?: "s1")
                             onContinue(selectedRole)
                         },
                         modifier = Modifier.fillMaxWidth()
