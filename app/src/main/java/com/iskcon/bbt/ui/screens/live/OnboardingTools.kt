@@ -115,6 +115,7 @@ fun BarcodesSection(
     var note by remember { mutableStateOf<Pair<Boolean, String>?>(null) }
     var paste by remember { mutableStateOf("") }
     var importResult by remember { mutableStateOf<JSONObject?>(null) }
+    var linkedHit by remember { mutableStateOf<JSONObject?>(null) } // scanned code that is already linked
 
     suspend fun loadCoverage() { coverage = JSONObject(request("/barcodes/coverage", session.token)) }
     LaunchedEffect(Unit) { run { loadCoverage() } }
@@ -130,13 +131,17 @@ fun BarcodesSection(
     fun onScan(raw: String) {
         val code = raw.uppercase().filter { it.isLetterOrDigit() }
         scan = ""
+        linkedHit = null
         if (code.length < 4) { note = false to "Too short for a barcode"; return }
         run {
             val existing = runCatching { JSONObject(request("/barcodes/$code", session.token)) }
                 .recoverCatching { if (it is ApiError && it.status == 404) null else throw it }.getOrThrow()
             val t = target
             when {
-                existing != null -> note = false to "$code is already ${existing.optString("title")} (${existing.optString("language")})"
+                existing != null -> {
+                    note = false to "$code is already ${existing.optString("title")} (${existing.optString("language")})"
+                    linkedHit = existing
+                }
                 t != null -> linkNow(t.optString("book_id"), t.optString("title"), code)
                 else -> { pendingCode = code; note = true to "New barcode $code: pick its title below" }
             }
@@ -160,6 +165,16 @@ fun BarcodesSection(
         target?.let { Text("Next scan links to: ${it.optString("title")} (${it.optString("language")})", fontWeight = FontWeight.Medium) }
         ScanInput(scan, { scan = it }, { onScan(it) }, "Scan a book's barcode", onCameraError = { note = false to it }, modifier = Modifier.fillMaxWidth())
         note?.let { (good, text) -> Text(text, color = if (good) Success else Danger) }
+        linkedHit?.let { hit ->
+            TextButton(enabled = !session.busy && session.pending.isEmpty(), onClick = {
+                run {
+                    submit("/barcodes/unlink", JSONObject().put("requestId", newRequestId()).put("code", hit.optString("code")))
+                    note = true to "Unlinked ${hit.optString("code")} from ${hit.optString("title")}"
+                    linkedHit = null
+                    loadCoverage()
+                }
+            }) { Text("Wrong book? Unlink this barcode") }
+        }
         if (target != null || pendingCode != null) TextButton(onClick = { target = null; pendingCode = null }) { Text("Clear selection") }
 
         pendingCode?.let { code ->

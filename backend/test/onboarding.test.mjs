@@ -35,6 +35,15 @@ test('barcode import links good rows and reports the rest', async () => {
   assert.equal((await ok(get('/barcodes/OB2CODE', S.seller))).book_id, S.b2);
 });
 
+test('wrong links can be removed by admin or godown keeper', async () => {
+  await ok(post('/barcodes', { requestId: rid(), bookId: S.b3, code: 'WRONG-777' }, S.gm));
+  await status(post('/barcodes/unlink', { requestId: rid(), code: 'WRONG-777' }, S.seller), 403);
+  const r = await ok(post('/barcodes/unlink', { requestId: rid(), code: 'wrong777' }, S.gm));
+  assert.deepEqual([r.removed, r.bookId], [['WRONG777'], S.b3]);
+  await status(get('/barcodes/WRONG777', S.seller), 404);
+  await status(post('/barcodes/unlink', { requestId: rid(), code: 'WRONG777' }, S.admin), 404);
+});
+
 test('coverage lists stocked titles that still need a barcode', async () => {
   await status(get('/barcodes/coverage', S.seller), 403);
   const c = await ok(get('/barcodes/coverage', S.gm));

@@ -1,5 +1,5 @@
 // Onboarding at scale: bulk barcode linking (catalogue has no ISBNs), barcode coverage, and bulk staff creation.
-import { Body, Controller, Get, Post, Headers, BadRequestException, ForbiddenException } from '@nestjs/common';
+import { Body, Controller, Get, Post, Headers, BadRequestException, ForbiddenException, NotFoundException } from '@nestjs/common';
 import { pool, auth, admin, operation, password } from './core';
 import { BOOK_BY_CODE, barcodeCandidates, normalizeCode } from './checkout';
 
@@ -38,6 +38,19 @@ export class OnboardingApi {
         linked++;
       }
       return { id, linked, already, skipped };
+    });
+  }
+
+  /** Remove a wrongly linked barcode (admin or godown keeper). Catalogue ISBNs are not affected. */
+  @Post('barcodes/unlink')
+  async unlink(@Headers('authorization') h: string, @Body() b: any) {
+    const a = await auth(h);
+    if (!['super_admin', 'godown_manager'].includes(a.role)) throw new ForbiddenException();
+    const code = normalizeCode(b.code);
+    return operation(a, b, 'barcodeUnlink', async (c, id) => {
+      const r = (await c.query('DELETE FROM book_barcodes WHERE code = ANY($1::text[]) RETURNING code, book_id', [barcodeCandidates(code)])).rows;
+      if (!r.length) throw new NotFoundException('Barcode is not linked (or comes from the catalogue ISBN)');
+      return { id, removed: r.map((x: any) => x.code), bookId: r[0].book_id };
     });
   }
 
