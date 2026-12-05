@@ -92,7 +92,7 @@ export function barcodeCandidates(code: string): string[] {
 }
 
 /** Books matching any candidate code: linked barcodes, or the catalogue ISBN itself (books added after seeding). */
-const BOOK_BY_CODE = `SELECT * FROM (
+export const BOOK_BY_CODE = `SELECT * FROM (
   SELECT bc.code, b.id AS book_id, b.title, b.language, b.sku FROM book_barcodes bc JOIN books b ON b.id=bc.book_id WHERE bc.code = ANY($1::text[]) AND b.active
   UNION
   SELECT upper(regexp_replace(b.isbn,'[^0-9A-Za-z]','','g')), b.id, b.title, b.language, b.sku FROM books b

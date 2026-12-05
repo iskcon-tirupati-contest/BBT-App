@@ -6,6 +6,7 @@ import { randomBytes, scryptSync, timingSafeEqual, createHash, randomUUID } from
 import { InventoryApi } from './inventory';
 import { SalesApi } from './sales';
 import { CheckoutApi, insertSale, parseSaleLines } from './checkout';
+import { OnboardingApi } from './onboarding';
 import { pool, hash, uuid, str, qty, day, password, verify, auth, admin, access, assertLocationAccess, tx, operation, location, move, money, lockedShift, equalCredit, num } from './core';
 import type { Actor } from './core';
 function asDay(v:any):string{if(!v)return '';if(v instanceof Date){const y=v.getFullYear(),m=String(v.getMonth()+1).padStart(2,'0'),d=String(v.getDate()).padStart(2,'0');return `${y}-${m}-${d}`;}const s=String(v);return /^\d{4}-\d{2}-\d{2}/.test(s)?s.slice(0,10):s;}
@@ -138,7 +139,7 @@ class Api {
  @Post('imports/apply') async applyImport(@Headers('authorization') h:string,@Body() b:any){const a=await auth(h);admin(a);const batch=uuid(b.batchId);return operation(a,b,'importApply',async(c,id)=>{const x=(await c.query('SELECT * FROM import_batches WHERE id=$1 FOR UPDATE',[batch])).rows[0];if(!x||x.status!=='approved')throw new ConflictException('Approved batch required');const rows=(await c.query('SELECT normalized_data FROM import_rows WHERE batch_id=$1 ORDER BY row_number',[batch])).rows;const items=rows.flatMap(r=>r.normalized_data.items||[]);if(x.kind.endsWith('_stock')){await c.query('LOCK TABLE inventory_movements,stock IN SHARE ROW EXCLUSIVE MODE');for(const v of items){await location(c,v.locationId,x.kind==='godown_stock'?'godown':'stall');if((await c.query('SELECT 1 FROM inventory_movements WHERE location_id=$1 AND book_id=$2 UNION ALL SELECT 1 FROM stock WHERE location_id=$1 AND book_id=$2',[v.locationId,v.bookId])).rowCount)throw new ConflictException('Opening stock already exists or has movement');if(v.quantity>0)await move(c,a,v.locationId,v.bookId,v.quantity,'adjustment',batch);}}else if(x.kind==='qr_codes'){for(const v of items)await c.query('INSERT INTO payment_qr_codes(qr_identifier,location_id,purpose,upi_id) VALUES($1,$2,$3,$4)',[v.qrIdentifier,v.locationId,v.purpose,v.upiId]);}else{const list=x.kind==='standard_prices'?'STANDARD':'OFFER';for(const v of items)await c.query('INSERT INTO product_prices(price_list_id,book_id,price_paise,effective_from) SELECT id,$2,$3,$4 FROM price_lists WHERE name=$1',[list,v.bookId,v.pricePaise,v.effectiveFrom]);}await c.query("UPDATE import_batches SET status='applied' WHERE id=$1",[batch]);return {id,batchId:batch,itemCount:items.length};});}
 
 }
-@Module({controllers:[Api,InventoryApi,SalesApi,CheckoutApi]}) class AppModule{}
+@Module({controllers:[Api,InventoryApi,SalesApi,OnboardingApi,CheckoutApi]}) class AppModule{}
 const loginLimits=new Map<string,{count:number,until:number}>();
 const LOGIN_LIMIT_MAX_KEYS=5000;
 function clientIp(req:any):string{

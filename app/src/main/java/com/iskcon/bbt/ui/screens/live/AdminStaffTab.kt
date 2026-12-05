@@ -146,6 +146,8 @@ fun AdminStaffTab(
             modifier = Modifier.fillMaxWidth()
         ) { Text("Create staff") }
 
+        StaffBulkImport(session = session, run = run, submit = submit, refreshAll = refreshAll)
+
         Text("Directory", style = MaterialTheme.typography.titleMedium)
         if (session.staff.isEmpty()) {
             Text("No staff loaded", color = MaterialTheme.colorScheme.onSurfaceVariant)

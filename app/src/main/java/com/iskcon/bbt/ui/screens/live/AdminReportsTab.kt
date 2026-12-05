@@ -31,7 +31,7 @@ import java.time.LocalDate
 import java.time.ZoneId
 
 private enum class AdminReport(val label: String) {
-    Sales("Sales"), StockValue("Stock value"), LowStock("Low stock"), Cash("Cash differences")
+    Sales("Sales"), StockValue("Stock value"), LowStock("Low stock"), Cash("Cash differences"), UpiReview("UPI review")
 }
 
 private fun JSONArray?.objects(): List<JSONObject> =
@@ -65,12 +65,14 @@ fun AdminReportsTab(session: LiveSession, run: (suspend () -> Unit) -> Unit) {
             AdminReport.Sales -> queryPath("/reports/sales-summary", mapOf("from" to from, "to" to to, "locationId" to loc))
             AdminReport.StockValue -> "/reports/stock-value"
             AdminReport.LowStock -> queryPath("/reports/low-stock", mapOf("locationId" to loc, "threshold" to threshold.trim()))
+            AdminReport.UpiReview -> "/payments/razorpay/review"
             AdminReport.Cash -> queryPath(
                 "/reports/cash-differences",
                 mapOf("from" to from, "to" to to, "locationId" to loc, "onlyMismatch" to onlyMismatch.toString())
             )
         }
-        result = JSONObject(request(path, session.token))
+        result = if (report == AdminReport.UpiReview) JSONObject().put("rows", JSONArray(request(path, session.token)))
+        else JSONObject(request(path, session.token))
     }
 
     Column(
@@ -96,7 +98,8 @@ fun AdminReportsTab(session: LiveSession, run: (suspend () -> Unit) -> Unit) {
             }
             Muted("Up to 92 days. Dates are IST.")
         }
-        if (report != AdminReport.StockValue) LocationChips(stallFilter, locationId) { locationId = it }
+        if (report == AdminReport.UpiReview) Muted("UPI payments that reached Razorpay but couldn't become a sale. Refund in the Razorpay dashboard, or record the sale another way.")
+        if (report != AdminReport.StockValue && report != AdminReport.UpiReview) LocationChips(stallFilter, locationId) { locationId = it }
         if (report == AdminReport.LowStock) {
             OutlinedTextField(
                 threshold, { v -> threshold = v.filter { it.isDigit() }.take(4) },
@@ -118,6 +121,7 @@ fun AdminReportsTab(session: LiveSession, run: (suspend () -> Unit) -> Unit) {
                 AdminReport.StockValue -> StockValue(r)
                 AdminReport.LowStock -> LowStock(r)
                 AdminReport.Cash -> CashDifferences(r)
+                AdminReport.UpiReview -> UpiReview(r)
             }
         }
     }
@@ -213,6 +217,19 @@ private fun CashDifferences(r: JSONObject) {
                     "closed by ${s.optString("closed_by")}" + (if (s.optBoolean("approved")) " • approved" else " • not approved") +
                     s.optString("notes").takeIf { it.isNotBlank() && it != "null" }?.let { " • $it" }.orEmpty()
             )
+        }
+    }
+}
+
+@Composable
+private fun UpiReview(r: JSONObject) {
+    val rows = r.optJSONArray("rows").objects()
+    SectionTitle("${rows.size} payments need review")
+    if (rows.isEmpty()) Muted("Nothing to review")
+    rows.forEach { o ->
+        Column {
+            Text("${istTime(o.optString("createdAt"))} • ${o.optString("locationName")} • paid ${formatRupees(o.optLong("paidAmountPaise"))}", style = MaterialTheme.typography.bodyMedium)
+            Muted("Cart ${formatRupees(o.optLong("amountPaise"))} • seller ${o.optString("seller")} • ${o.optString("paymentId")} • ${o.optString("reviewReason")}")
         }
     }
 }

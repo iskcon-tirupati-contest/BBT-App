@@ -12,18 +12,13 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.CameraAlt
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.FilledTonalButton
-import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -37,20 +32,11 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.focus.FocusRequester
-import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.asImageBitmap
-import androidx.compose.ui.input.key.Key
-import androidx.compose.ui.input.key.KeyEventType
-import androidx.compose.ui.input.key.key
-import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
-import com.google.mlkit.vision.codescanner.GmsBarcodeScanning
 import com.iskcon.bbt.ui.theme.Danger
 import com.iskcon.bbt.ui.theme.Success
 import kotlinx.coroutines.Dispatchers
@@ -99,8 +85,6 @@ fun SellTab(
     var flash by remember { mutableStateOf<Pair<Boolean, String>?>(null) }
     var unknownCode by remember { mutableStateOf<String?>(null) }
     var lastChange by remember { mutableStateOf(0L) }
-    val focus = remember { FocusRequester() }
-    val context = LocalContext.current
 
     val reason = session.shiftUnavailableReason
     val canLink = session.role == "stall_manager" || session.isSuperAdmin
@@ -190,29 +174,14 @@ fun SellTab(
                 }
             }
             PayMode.None -> {
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedTextField(
-                        value = query,
-                        onValueChange = { v -> if (v.contains('\n')) handleCode(v.replace("\n", "")) else query = v },
-                        label = { Text("Scan barcode or type title") },
-                        singleLine = true,
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Text, imeAction = ImeAction.Search),
-                        keyboardActions = KeyboardActions(onSearch = { handleCode(query) }),
-                        modifier = Modifier.weight(1f).focusRequester(focus).onPreviewKeyEvent { e ->
-                            // Hardware scanners type the code and press Enter.
-                            if (e.key == Key.Enter || e.key == Key.NumPadEnter) {
-                                if (e.type == KeyEventType.KeyUp) handleCode(query)
-                                true
-                            } else false
-                        }
-                    )
-                    IconButton(onClick = {
-                        GmsBarcodeScanning.getClient(context).startScan()
-                            .addOnSuccessListener { b -> b.rawValue?.let { handleCode(it) } }
-                            .addOnFailureListener { flash = false to "Camera scan unavailable: ${it.message}" }
-                    }) { Icon(Icons.Filled.CameraAlt, contentDescription = "Scan with camera") }
-                }
-                LaunchedEffect(Unit) { runCatching { focus.requestFocus() } }
+                ScanInput(
+                    value = query,
+                    onValueChange = { query = it },
+                    onSubmit = { handleCode(it) },
+                    label = "Scan barcode or type title",
+                    onCameraError = { flash = false to it },
+                    modifier = Modifier.fillMaxWidth()
+                )
 
                 flash?.let { (good, text) -> Text(text, color = if (good) Success else Danger, style = MaterialTheme.typography.bodyMedium) }
 
