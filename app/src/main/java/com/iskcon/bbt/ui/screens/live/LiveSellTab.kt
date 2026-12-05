@@ -1,5 +1,20 @@
 package com.iskcon.bbt.ui.screens.live
 
+import com.iskcon.bbt.ui.theme.Maroon
+import com.iskcon.bbt.ui.theme.GoldSoft
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.draw.scale
+import androidx.compose.material.icons.filled.AddCircle
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.AnimatedVisibility
 import com.iskcon.bbt.ui.theme.Gold
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.material3.Surface
@@ -202,7 +217,11 @@ fun SellTab(
                     modifier = Modifier.fillMaxWidth()
                 )
 
-                flash?.let { (good, text) ->
+                LaunchedEffect(flash) { if (flash != null) { delay(2500); flash = null } }
+                val lastFlash = remember { mutableStateOf(true to "") }
+                flash?.let { lastFlash.value = it }
+                AnimatedVisibility(visible = flash != null, enter = fadeIn(), exit = fadeOut()) {
+                    val (good, text) = lastFlash.value
                     Surface(color = (if (good) Success else Danger).copy(alpha = 0.12f), shape = MaterialTheme.shapes.medium, modifier = Modifier.fillMaxWidth()) {
                         Row(Modifier.padding(10.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             Icon(if (good) Icons.Filled.CheckCircle else Icons.Filled.Error, contentDescription = null, tint = if (good) Success else Danger)
@@ -238,7 +257,11 @@ fun SellTab(
             }
         }
     }
-    if (mode == PayMode.None && session.cart.isNotEmpty() && session.stallId.isNotEmpty()) {
+    AnimatedVisibility(
+        visible = mode == PayMode.None && session.cart.isNotEmpty() && session.stallId.isNotEmpty(),
+        enter = slideInVertically { it } + fadeIn(),
+        exit = slideOutVertically { it } + fadeOut()
+    ) {
         val ready = session.canRecordSale && !session.busy && session.cart.all { it.quantity in 1..it.stockQty && it.pricePaise > 0 }
         CheckoutBar(
             books = session.cart.sumOf { it.quantity },
@@ -254,7 +277,12 @@ fun SellTab(
     LiveSellBridge.lastSaleResponse?.let { saleOk ->
         AlertDialog(
             onDismissRequest = { LiveSellBridge.lastSaleResponse = null },
-            icon = { Icon(Icons.Filled.CheckCircle, contentDescription = null, tint = Success, modifier = Modifier.size(56.dp)) },
+            icon = {
+                var shown by remember { mutableStateOf(false) }
+                LaunchedEffect(Unit) { shown = true }
+                val scale by animateFloatAsState(if (shown) 1f else 0.4f, animationSpec = spring(dampingRatio = 0.45f), label = "tick")
+                Icon(Icons.Filled.CheckCircle, contentDescription = null, tint = Success, modifier = Modifier.size(56.dp).scale(scale))
+            },
             title = { Text("Sale recorded") },
             text = {
                 Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.fillMaxWidth()) {
@@ -292,17 +320,34 @@ private fun SearchResults(
     hits.forEach { row ->
         val price = effectivePricePaise(row)
         val stock = row.optInt("quantity")
-        Card(Modifier.fillMaxWidth(), colors = CardDefaults.cardColors()) {
-            Row(Modifier.padding(10.dp), verticalAlignment = Alignment.CenterVertically) {
+        val sellable = price > 0 && stock > 0
+        val title = row.optString("title")
+        Card(
+            Modifier.fillMaxWidth().clickable(enabled = linkCode != null || sellable) { if (linkCode != null) onLink(row, linkCode) else onAdd(row) },
+            colors = CardDefaults.cardColors(containerColor = if (sellable || linkCode != null) Color.White else MaterialTheme.colorScheme.surfaceVariant),
+            border = BorderStroke(0.5.dp, GoldSoft)
+        ) {
+            Row(Modifier.padding(10.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                BookTile(title, row.optString("language"), dimmed = !sellable)
                 Column(Modifier.weight(1f)) {
-                    Text(row.optString("title"), fontWeight = FontWeight.Medium)
-                    Muted("${row.optString("language")} • stock $stock • " + if (price > 0) formatRupees(price) else "no price")
+                    Text(title, fontWeight = FontWeight.Medium, maxLines = 2)
+                    Muted(row.optString("language"))
+                }
+                if (price <= 0) {
+                    Muted("Price not set")
+                } else {
+                    Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.width(52.dp)) {
+                        Muted("Stock")
+                        Text("$stock", color = if (stock > 0) Maroon else Danger, style = MaterialTheme.typography.titleMedium)
+                    }
+                    Column(horizontalAlignment = Alignment.End, modifier = Modifier.width(64.dp)) {
+                        Muted("Price")
+                        Text(formatRupees(price), style = MaterialTheme.typography.titleMedium)
+                    }
                 }
                 when {
                     linkCode != null -> FilledTonalButton(onClick = { onLink(row, linkCode) }) { Text("Link") }
-                    price <= 0 -> Muted("Can't sell")
-                    stock <= 0 -> Muted("Out of stock")
-                    else -> FilledTonalButton(onClick = { onAdd(row) }) { Text("Add") }
+                    sellable -> Icon(Icons.Filled.AddCircle, contentDescription = "Add", tint = Maroon, modifier = Modifier.size(32.dp))
                 }
             }
         }
@@ -316,14 +361,15 @@ private fun CartList(session: LiveSession) {
         return
     }
     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-        Text("Cart", style = MaterialTheme.typography.titleMedium)
+        Text("Cart (${session.cart.size})", style = MaterialTheme.typography.titleMedium, color = Maroon)
         TextButton(onClick = { session.cart.clear() }) { Text("Clear") }
     }
     session.cart.toList().forEachIndexed { index, line ->
-        Card(Modifier.fillMaxWidth()) {
-            Row(Modifier.padding(10.dp), verticalAlignment = Alignment.CenterVertically) {
+        Card(Modifier.fillMaxWidth().animateContentSize(), colors = CardDefaults.cardColors(containerColor = Color.White), border = BorderStroke(0.5.dp, GoldSoft)) {
+            Row(Modifier.padding(10.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                BookTile(line.title, line.language, size = 40.dp)
                 Column(Modifier.weight(1f)) {
-                    Text(line.title, fontWeight = FontWeight.Medium)
+                    Text(line.title, fontWeight = FontWeight.Medium, maxLines = 2)
                     Muted("${line.language} • ${formatRupees(line.pricePaise)} each")
                     Text(formatRupees(line.pricePaise.toLong() * line.quantity), fontWeight = FontWeight.Bold)
                 }

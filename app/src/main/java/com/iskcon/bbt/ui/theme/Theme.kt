@@ -23,7 +23,8 @@ val Saffron = Color(0xFFE07A2F)
 val Cream = Color(0xFFFBF6EE)
 val Ink = Color(0xFF101828)
 val Success = Color(0xFF1F8A5B)
-val Danger = Color(0xFFC0392B)
+/** Deep orange: deliberately unlike the maroon brand so problems never look like decoration. */
+val Danger = Color(0xFFD84315)
 
 /** Kept for legacy screens; maps to maroon brand. */
 val NavyDeep = Maroon
@@ -64,22 +65,26 @@ private val LightColors = lightColorScheme(
 
 private val BbtTypography = Typography(
     displayLarge = TextStyle(
+        fontFeatureSettings = "tnum",
         fontFamily = FontFamily.Serif,
         fontWeight = FontWeight.Bold,
         fontSize = 40.sp,
         lineHeight = 44.sp
     ),
     headlineLarge = TextStyle(
+        fontFeatureSettings = "tnum",
         fontFamily = FontFamily.Serif,
         fontWeight = FontWeight.SemiBold,
         fontSize = 28.sp
     ),
     headlineMedium = TextStyle(
+        fontFeatureSettings = "tnum",
         fontFamily = FontFamily.Serif,
         fontWeight = FontWeight.SemiBold,
         fontSize = 22.sp
     ),
     titleLarge = TextStyle(
+        fontFeatureSettings = "tnum",
         fontFamily = FontFamily.SansSerif,
         fontWeight = FontWeight.Bold,
         fontSize = 20.sp
@@ -99,6 +104,18 @@ private val BbtTypography = Typography(
         fontFamily = FontFamily.SansSerif,
         fontWeight = FontWeight.Normal,
         fontSize = 14.sp
+    ),
+    headlineSmall = TextStyle(
+        fontFeatureSettings = "tnum",
+        fontFamily = FontFamily.SansSerif,
+        fontWeight = FontWeight.Bold,
+        fontSize = 24.sp
+    ),
+    displaySmall = TextStyle(
+        fontFeatureSettings = "tnum",
+        fontFamily = FontFamily.SansSerif,
+        fontWeight = FontWeight.Bold,
+        fontSize = 34.sp
     ),
     labelLarge = TextStyle(
         fontFamily = FontFamily.SansSerif,

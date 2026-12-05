@@ -1,5 +1,7 @@
 package com.iskcon.bbt.ui.screens.live
 
+import androidx.compose.animation.Crossfade
+
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -358,7 +360,8 @@ fun LiveScreen() {
                 .padding(padding)
         ) {
             if (session.busy) LinearProgressIndicator(Modifier.fillMaxWidth())
-            when (session.selectedTab) {
+            Crossfade(targetState = session.selectedTab, modifier = Modifier.weight(1f), label = "sellerTab") { tab ->
+            when (tab) {
                 LiveTab.Me -> MeTab(
                     session = session,
                     onSelectStall = { id ->
@@ -401,6 +404,7 @@ fun LiveScreen() {
                     submit = { path, body -> submit(path, body) },
                     refreshAll = { refreshAll() }
                 )
+            }
             }
             if (session.message.isNotEmpty()) {
                 Text(

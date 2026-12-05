@@ -1,19 +1,43 @@
 package com.iskcon.bbt.ui.screens.live
 
+import androidx.compose.animation.animateContentSize
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.MenuBook
+import androidx.compose.material.icons.automirrored.filled.ReceiptLong
+import androidx.compose.material.icons.filled.CardGiftcard
+import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.Groups
+import androidx.compose.material.icons.filled.Payments
+import androidx.compose.material.icons.filled.Percent
+import androidx.compose.material.icons.filled.PieChart
+import androidx.compose.material.icons.filled.QrCode2
+import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Schedule
+import androidx.compose.material.icons.filled.ShoppingBag
 import androidx.compose.material3.Button
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -25,17 +49,31 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.unit.dp
+import com.iskcon.bbt.ui.theme.Danger
+import com.iskcon.bbt.ui.theme.Gold
+import com.iskcon.bbt.ui.theme.GoldSoft
 import com.iskcon.bbt.ui.theme.Maroon
-import com.iskcon.bbt.ui.theme.Saffron
 import org.json.JSONArray
 import org.json.JSONObject
 import java.time.LocalDate
-import java.time.format.DateTimeFormatter
+import java.time.ZoneId
 
+private enum class Period(val label: String) { Today("Today"), Yesterday("Yesterday"), Week("7 days"), Month("This month"), Custom("Custom") }
+
+private fun JSONArray?.objects(): List<JSONObject> = if (this == null) emptyList() else (0 until length()).map { getJSONObject(it) }
+
+/** Seller "Sales" tab: my sales (with void), my performance and my incentives, all for a chosen period (IST). */
 @Composable
 fun ReportsTab(
     session: LiveSession,
@@ -44,331 +82,234 @@ fun ReportsTab(
     refreshAll: suspend () -> Unit
 ) {
     var section by remember { mutableStateOf(LiveReportsBridge.initialSection) }
-    LaunchedEffect(LiveReportsBridge.navTick) {
-        section = LiveReportsBridge.initialSection
+    LaunchedEffect(LiveReportsBridge.navTick) { section = LiveReportsBridge.initialSection }
+
+    val today = remember { LocalDate.now(ZoneId.of("Asia/Kolkata")) }
+    var period by remember { mutableStateOf(Period.Today) }
+    var from by remember { mutableStateOf(today.toString()) }
+    var to by remember { mutableStateOf(today.toString()) }
+    fun pick(p: Period) {
+        period = p
+        when (p) {
+            Period.Today -> { from = today.toString(); to = from }
+            Period.Yesterday -> { from = today.minusDays(1).toString(); to = from }
+            Period.Week -> { from = today.minusDays(6).toString(); to = today.toString() }
+            Period.Month -> { from = today.withDayOfMonth(1).toString(); to = today.toString() }
+            Period.Custom -> Unit
+        }
     }
 
-    val today = remember { LocalDate.now().format(DateTimeFormatter.ISO_LOCAL_DATE) }
-    var from by remember { mutableStateOf(today) }
-    var to by remember { mutableStateOf(today) }
-    var perfPreset by remember { mutableStateOf("Today") }
-
-    Column(
-        Modifier
-            .fillMaxSize()
-            .verticalScroll(rememberScrollState())
-            .padding(16.dp),
-        verticalArrangement = Arrangement.spacedBy(10.dp)
-    ) {
-        Text("Reports", style = MaterialTheme.typography.headlineMedium)
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            FilterChip(
-                selected = section == ReportsSection.SalesHistory,
-                onClick = { section = ReportsSection.SalesHistory },
-                label = { Text("Sales history") }
-            )
-            FilterChip(
-                selected = section == ReportsSection.Performance,
-                onClick = { section = ReportsSection.Performance },
-                label = { Text("My performance") }
-            )
-            FilterChip(
-                selected = section == ReportsSection.Incentives,
-                onClick = { section = ReportsSection.Incentives },
-                label = { Text("My incentives") }
-            )
-        }
-
+    fun load() = run {
         when (section) {
-            ReportsSection.SalesHistory -> SalesHistorySection(
-                session = session,
-                from = from,
-                to = to,
-                onFrom = { from = it },
-                onTo = { to = it },
-                onToday = { from = today; to = today },
-                run = run,
-                submit = submit,
-                refreshAll = refreshAll
-            )
-            ReportsSection.Performance -> PerformanceSection(
-                session = session,
-                from = from,
-                to = to,
-                onFrom = { from = it },
-                onTo = { to = it },
-                preset = perfPreset,
-                onPreset = { label, f, t ->
-                    perfPreset = label
-                    from = f
-                    to = t
-                },
-                today = today,
-                run = run
-            )
-            ReportsSection.Incentives -> IncentivesSection(session = session, run = run)
+            ReportsSection.SalesHistory -> {
+                session.mySales = rows(request(queryPath("/sales/mine", mapOf("from" to from, "to" to to, "locationId" to session.stallId.ifBlank { null })), session.token))
+                session.saleDetail = null
+            }
+            ReportsSection.Performance ->
+                session.performance = JSONObject(request(queryPath("/reports/seller-performance", mapOf("from" to from, "to" to to)), session.token))
+            ReportsSection.Incentives -> session.incentives = rows(request("/incentives", session.token))
+        }
+    }
+    LaunchedEffect(section, from, to) { if (period != Period.Custom || (from.length == 10 && to.length == 10)) load() }
+
+    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Box(Modifier.weight(1f)) { OrnamentTitle("Sales") }
+            IconButton(enabled = !session.busy, onClick = { load() }) { Icon(Icons.Filled.Refresh, contentDescription = "Refresh", tint = Maroon) }
+        }
+        Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            listOf(ReportsSection.SalesHistory to "My sales", ReportsSection.Performance to "Performance", ReportsSection.Incentives to "Incentives")
+                .forEach { (s, label) -> FilterChip(selected = section == s, onClick = { section = s }, label = { Text(label) }) }
+        }
+        if (section != ReportsSection.Incentives) {
+            Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Period.values().forEach { p -> FilterChip(selected = period == p, onClick = { pick(p) }, label = { Text(p.label) }) }
+            }
+            if (period == Period.Custom) {
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedTextField(from, { from = it.take(10) }, label = { Text("From (YYYY-MM-DD)") }, singleLine = true, modifier = Modifier.weight(1f))
+                    OutlinedTextField(to, { to = it.take(10) }, label = { Text("To") }, singleLine = true, modifier = Modifier.weight(1f))
+                }
+            }
+        }
+        when (section) {
+            ReportsSection.SalesHistory -> SalesHistory(session, run, submit, refreshAll, onReload = { load() })
+            ReportsSection.Performance -> Performance(session.performance)
+            ReportsSection.Incentives -> Incentives(session)
         }
     }
 }
 
 @Composable
-private fun SalesHistorySection(
+private fun SalesHistory(
     session: LiveSession,
-    from: String,
-    to: String,
-    onFrom: (String) -> Unit,
-    onTo: (String) -> Unit,
-    onToday: () -> Unit,
     run: (suspend () -> Unit) -> Unit,
     submit: suspend (String, JSONObject) -> JSONObject,
-    refreshAll: suspend () -> Unit
+    refreshAll: suspend () -> Unit,
+    onReload: () -> Unit
 ) {
     var voidReason by remember { mutableStateOf("") }
     var confirmVoid by remember { mutableStateOf(false) }
-    suspend fun reloadSales() {
-        session.mySales = rows(
-            request(
-                queryPath("/sales/mine", mapOf("from" to from, "to" to to, "locationId" to session.stallId.ifBlank { null })),
-                session.token
-            )
-        )
-    }
-    Text("Sales history", style = MaterialTheme.typography.titleMedium)
-    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        OutlinedButton(onClick = onToday) { Text("Today") }
-    }
-    OutlinedTextField(from, onFrom, label = { Text("From (YYYY-MM-DD)") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-    OutlinedTextField(to, onTo, label = { Text("To (YYYY-MM-DD)") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-    Button(
-        enabled = !session.busy,
-        onClick = {
-            run {
-                reloadSales()
-                session.saleDetail = null
-            }
-        }
-    ) { Text("Load sales") }
+    val live = session.mySales.filter { it.isNull("voidedAt") }
+    Muted("${live.size} sales • ${formatRupees(live.sumOf { it.optLong("totalPaise") })}" +
+        (session.mySales.size - live.size).let { if (it > 0) " • $it voided" else "" })
+    if (session.mySales.isEmpty()) Muted("No sales in this period.")
 
-    if (session.mySales.isEmpty()) {
-        Text("No sales loaded", color = MaterialTheme.colorScheme.onSurfaceVariant)
-    }
     session.mySales.forEach { sale ->
-        Column(
-            Modifier
-                .fillMaxWidth()
-                .clickable {
-                    run {
-                        session.saleDetail = JSONObject(request("/sales/${sale.getString("id")}", session.token))
-                        confirmVoid = false
-                        voidReason = ""
-                    }
-                }
-                .padding(vertical = 6.dp)
+        val id = sale.optString("id")
+        val voided = !sale.isNull("voidedAt")
+        val upi = sale.optString("paymentMethod") == "upi"
+        val open = session.saleDetail?.optString("id") == id
+        Card(
+            Modifier.fillMaxWidth().animateContentSize().clickable {
+                if (open) session.saleDetail = null
+                else run { session.saleDetail = JSONObject(request("/sales/$id", session.token)); confirmVoid = false; voidReason = "" }
+            },
+            colors = CardDefaults.cardColors(containerColor = Color.White),
+            border = BorderStroke(0.5.dp, GoldSoft)
         ) {
-            val voided = !sale.isNull("voidedAt")
-            Text(
-                (if (voided) "VOIDED • " else "") +
-                    "${istTime(sale.optString("createdAt"))} • ${formatRupees(sale.optLong("totalPaise"))} • ${sale.optString("paymentMethod").ifBlank { sale.optString("payment_method") }}",
-                style = MaterialTheme.typography.titleMedium,
-                color = if (voided) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface
-            )
-            Text(
-                sale.optString("linesSummary").ifBlank { sale.optString("lines_summary") }
-                    .ifBlank { sale.optString("createdAt").ifBlank { sale.optString("created_at") } },
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
+            Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    RoundIcon(if (upi) Icons.Filled.QrCode2 else Icons.Filled.Payments, gold = !upi)
+                    Column(Modifier.weight(1f)) {
+                        Text("${if (upi) "UPI" else "Cash"} • ${istTime(sale.optString("createdAt"))}", fontWeight = FontWeight.Medium)
+                        if (voided) StatusChip("Voided", Tone.Bad)
+                    }
+                    Text(
+                        formatRupees(sale.optLong("totalPaise")), style = MaterialTheme.typography.titleLarge, color = if (voided) Color.Gray else Maroon,
+                        textDecoration = if (voided) TextDecoration.LineThrough else null
+                    )
+                }
+                HorizontalDivider(color = GoldSoft)
+                sale.optString("linesSummary").split(", ").filter { it.isNotBlank() }.forEach { Muted("• $it") }
+                if (open) session.saleDetail?.let { d -> SaleActions(session, d, run, submit, refreshAll, onReload, voidReason, { voidReason = it }, confirmVoid, { confirmVoid = it }) }
+            }
         }
     }
+}
 
-    session.saleDetail?.let { detail ->
-        Spacer(Modifier.height(8.dp))
-        Text("Sale detail", style = MaterialTheme.typography.titleMedium)
-        Text("ID: ${detail.optString("id")}")
-        Text("Total: ${formatRupees(detail.optLong("totalPaise"))}")
-        Text(
-            "Payment: ${detail.optString("paymentMethod").ifBlank { detail.optString("payment_method") }}"
-        )
-        Text(
-            "Time: ${detail.optString("createdAt").ifBlank { detail.optString("created_at") }}"
-        )
-        val lines = detail.optJSONArray("lines") ?: JSONArray()
-        (0 until lines.length()).forEach { i ->
-            val line = lines.getJSONObject(i)
-            val title = session.bookTitle(line.optString("bookId").ifBlank { line.optString("book_id") })
+@Composable
+private fun SaleActions(
+    session: LiveSession,
+    detail: JSONObject,
+    run: (suspend () -> Unit) -> Unit,
+    submit: suspend (String, JSONObject) -> JSONObject,
+    refreshAll: suspend () -> Unit,
+    onReload: () -> Unit,
+    voidReason: String,
+    onReason: (String) -> Unit,
+    confirmVoid: Boolean,
+    onConfirm: (Boolean) -> Unit
+) {
+    when {
+        !detail.isNull("voidedAt") -> Text("Voided ${istTime(detail.optString("voidedAt"))}: ${detail.optString("voidReason")}", color = Danger)
+        !saleShiftOpen(session, detail.optString("shiftId")) -> Muted("Shift closed: this sale can no longer be voided.")
+        !confirmVoid -> OutlinedButton(onClick = { onConfirm(true) }) { Text("Void this sale") }
+        else -> {
             Text(
-                "$title × ${line.optInt("quantity")} • ${formatRupees(line.optLong("lineTotalPaise").takeIf { it > 0 } ?: line.optLong("total_paise"))}"
+                "Books go back into stall stock. Return ${formatRupees(detail.optLong("totalPaise"))} to the customer " +
+                    if (detail.optString("paymentMethod") == "upi") "by UPI refund." else "in cash.",
+                style = MaterialTheme.typography.bodyMedium
             )
+            OutlinedTextField(voidReason, { onReason(it.take(500)) }, label = { Text("Reason (wrong book, customer cancelled…)") }, modifier = Modifier.fillMaxWidth())
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Button(enabled = !session.busy && session.pending.isEmpty() && voidReason.isNotBlank(), onClick = {
+                    val saleId = detail.optString("id")
+                    val body = JSONObject().put("requestId", newRequestId()).put("saleId", saleId).put("reason", voidReason.trim())
+                    run {
+                        val r = submit("/sales/void", body)
+                        session.message = "Sale voided. Refund ${formatRupees(r.optLong("refundPaise"))} (${r.optString("method")})"
+                        onConfirm(false); onReason("")
+                        session.saleDetail = null
+                        refreshAll()
+                        onReload()
+                    }
+                }) { Text("Confirm void") }
+                TextButton(onClick = { onConfirm(false) }) { Text("Cancel") }
+            }
         }
-        if (!detail.isNull("voidedAt")) {
-            Text(
-                "Voided ${istTime(detail.optString("voidedAt"))}: ${detail.optString("voidReason")}",
-                color = MaterialTheme.colorScheme.error
-            )
-        } else if (saleShiftOpen(session, detail.optString("shiftId"))) {
-            if (!confirmVoid) {
-                OutlinedButton(onClick = { confirmVoid = true }) { Text("Void this sale") }
-            } else {
-                Text(
-                    "Books go back into stall stock. Return ${formatRupees(detail.optLong("totalPaise"))} to the customer " +
-                        if (detail.optString("paymentMethod") == "upi") "by UPI refund." else "in cash.",
-                    style = MaterialTheme.typography.bodyMedium
-                )
-                OutlinedTextField(
-                    voidReason, { voidReason = it.take(500) },
-                    label = { Text("Reason (wrong book, customer cancelled…)") }, modifier = Modifier.fillMaxWidth()
-                )
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Button(
-                        enabled = !session.busy && session.pending.isEmpty() && voidReason.isNotBlank(),
-                        onClick = {
-                            val saleId = detail.optString("id")
-                            val body = JSONObject().put("requestId", newRequestId()).put("saleId", saleId).put("reason", voidReason.trim())
-                            run {
-                                val r = submit("/sales/void", body)
-                                session.message = "Sale voided. Refund ${formatRupees(r.optLong("refundPaise"))} (${r.optString("method")})"
-                                confirmVoid = false
-                                voidReason = ""
-                                session.saleDetail = JSONObject(request("/sales/$saleId", session.token))
-                                reloadSales()
-                                refreshAll()
-                            }
-                        }
-                    ) { Text("Confirm void") }
-                    TextButton(onClick = { confirmVoid = false }) { Text("Cancel") }
+    }
+}
+
+@Composable
+private fun RoundIcon(icon: ImageVector, gold: Boolean) {
+    Box(Modifier.size(40.dp).clip(CircleShape).background(if (gold) Gold else Maroon), contentAlignment = Alignment.Center) {
+        Icon(icon, contentDescription = null, tint = Color.White, modifier = Modifier.size(22.dp))
+    }
+}
+
+@Composable
+private fun Performance(perf: JSONObject?) {
+    if (perf == null) { Muted("Loading…"); return }
+    val t = perf.optJSONObject("totals") ?: JSONObject()
+    Card(Modifier.fillMaxWidth(), colors = CardDefaults.cardColors(containerColor = Color.White), border = BorderStroke(0.5.dp, GoldSoft)) {
+        Column(Modifier.padding(12.dp)) {
+            listOf(
+                Triple(Icons.Filled.ShoppingBag, "Sales I recorded", formatRupees(t.optLong("personalRecordedPaise"))),
+                Triple(Icons.AutoMirrored.Filled.ReceiptLong, "Number of sales", t.optInt("txnCount").toString()),
+                Triple(Icons.AutoMirrored.Filled.MenuBook, "Books distributed", t.optInt("booksDistributed").toString()),
+                Triple(Icons.Filled.Groups, "Team sales in my shifts", formatRupees(t.optLong("assignedShiftSalesPaise"))),
+                Triple(Icons.Filled.PieChart, "My share of team sales", formatRupees(t.optLong("allocatedCreditPaise"))),
+                Triple(Icons.Filled.Percent, "Incentive rate", "%.2f%%".format(t.optDouble("ratePercent", 0.0))),
+                Triple(Icons.Filled.Schedule, "Incentive (shift still open)", formatRupees(t.optLong("estimatedIncentivePaise"))),
+                Triple(Icons.Filled.CardGiftcard, "Incentive (shift closed)", formatRupees(t.optLong("finalIncentivePaise"))),
+                Triple(Icons.Filled.CheckCircle, "Incentive (approved)", formatRupees(t.optLong("approvedIncentivePaise")))
+            ).forEachIndexed { i, (icon, label, value) ->
+                if (i > 0) HorizontalDivider(color = GoldSoft.copy(alpha = 0.6f))
+                Row(Modifier.padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Icon(icon, contentDescription = null, tint = Maroon, modifier = Modifier.size(20.dp))
+                    Text(label, modifier = Modifier.weight(1f))
+                    Text(value, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
                 }
             }
-        } else {
-            Muted("Shift closed: this sale can no longer be voided.")
         }
-        TextButton(onClick = { session.saleDetail = null }) { Text("Close detail") }
+    }
+
+    val days = perf.optJSONArray("daily").objects()
+    if (days.isEmpty()) return
+    SectionTitle("Daily")
+    Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
+        Box(Modifier.size(10.dp).background(Maroon)); Muted("I recorded")
+        Box(Modifier.size(10.dp).background(Gold)); Muted("Team in my shifts")
+    }
+    val mine = days.map { it.optLong("personalRecordedPaise") }
+    val team = days.map { it.optLong("assignedShiftSalesPaise") }
+    val max = (mine + team).maxOrNull()?.coerceAtLeast(1L) ?: 1L
+    Canvas(Modifier.fillMaxWidth().height(140.dp)) {
+        val slot = size.width / days.size
+        val bar = (slot * 0.32f).coerceAtMost(28f)
+        days.indices.forEach { i ->
+            val x = i * slot + slot / 2
+            val h1 = mine[i].toFloat() / max * size.height
+            val h2 = team[i].toFloat() / max * size.height
+            drawRect(Maroon, topLeft = Offset(x - bar - 1f, size.height - h1), size = Size(bar, h1))
+            drawRect(Gold, topLeft = Offset(x + 1f, size.height - h2), size = Size(bar, h2))
+        }
+        drawLine(GoldSoft, Offset(0f, size.height), Offset(size.width, size.height), strokeWidth = 2f)
+    }
+    Row(Modifier.fillMaxWidth()) {
+        days.forEach { d -> Text(d.optString("day").takeLast(2), modifier = Modifier.weight(1f), textAlign = TextAlign.Center, style = MaterialTheme.typography.labelSmall) }
     }
 }
 
 @Composable
-private fun PerformanceSection(
-    session: LiveSession,
-    from: String,
-    to: String,
-    onFrom: (String) -> Unit,
-    onTo: (String) -> Unit,
-    preset: String,
-    onPreset: (String, String, String) -> Unit,
-    today: String,
-    run: (suspend () -> Unit) -> Unit
-) {
-    val todayDate = LocalDate.parse(today)
-    Text("My performance", style = MaterialTheme.typography.titleMedium)
-    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        listOf(
-            "Today" to (today to today),
-            "Week" to (todayDate.minusDays(6).toString() to today),
-            "Month" to (todayDate.withDayOfMonth(1).toString() to today)
-        ).forEach { (label, range) ->
-            FilterChip(
-                selected = preset == label,
-                onClick = { onPreset(label, range.first, range.second) },
-                label = { Text(label) }
-            )
-        }
-        FilterChip(
-            selected = preset == "Custom",
-            onClick = { onPreset("Custom", from, to) },
-            label = { Text("Custom") }
-        )
-    }
-    OutlinedTextField(from, onFrom, label = { Text("From (YYYY-MM-DD)") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-    OutlinedTextField(to, onTo, label = { Text("To (YYYY-MM-DD)") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-    Button(enabled = !session.busy, onClick = {
-        run {
-            session.performance = JSONObject(
-                request(
-                    queryPath("/reports/seller-performance", mapOf("from" to from, "to" to to)),
-                    session.token
-                )
-            )
-        }
-    }) { Text("Load performance") }
-
-    val perf = session.performance
-    if (perf == null) {
-        Text("No performance data loaded", color = MaterialTheme.colorScheme.onSurfaceVariant)
-        return
-    }
-    val totals = perf.optJSONObject("totals") ?: perf
-    fun tLong(vararg keys: String): Long {
-        for (k in keys) if (totals.has(k)) return totals.optLong(k)
-        return 0L
-    }
-    fun tDouble(vararg keys: String): Double {
-        for (k in keys) if (totals.has(k)) return totals.optDouble(k)
-        return 0.0
-    }
-
-    Text("Personal recorded: ${formatRupees(tLong("personalRecordedPaise", "personal_recorded_paise"))}")
-    Text("Transactions: ${totals.optInt("txnCount").takeIf { totals.has("txnCount") } ?: totals.optInt("txn_count")}")
-    Text("Books distributed: ${totals.optInt("booksDistributed").takeIf { totals.has("booksDistributed") } ?: totals.optInt("books_distributed")}")
-    Text("Assigned shift sales: ${formatRupees(tLong("assignedShiftSalesPaise", "assigned_shift_sales_paise"))}")
-    Text("Allocated credit: ${formatRupees(tLong("allocatedCreditPaise", "allocated_credit_paise"))}")
-    Text("Rate: ${"%.2f".format(tDouble("ratePercent", "rate_percent"))}%")
-    Text("Estimated (open): ${formatRupees(tLong("estimatedIncentivePaise", "estimated_incentive_paise"))}")
-    Text("Final (closed): ${formatRupees(tLong("finalIncentivePaise", "final_incentive_paise"))}")
-    Text("Approved: ${formatRupees(tLong("approvedIncentivePaise", "approved_incentive_paise"))}")
-
-    val daily = perf.optJSONArray("daily") ?: JSONArray()
-    if (daily.length() > 0) {
-        Spacer(Modifier.height(8.dp))
-        Text("Daily series", style = MaterialTheme.typography.titleMedium)
-        val values = (0 until daily.length()).map { i ->
-            val d = daily.getJSONObject(i)
-            d.optLong("personalRecordedPaise").takeIf { d.has("personalRecordedPaise") }
-                ?: d.optLong("personal_recorded_paise")
-        }
-        val max = values.maxOrNull()?.coerceAtLeast(1L) ?: 1L
-        Canvas(Modifier.fillMaxWidth().height(120.dp)) {
-            val barWidth = size.width / (values.size * 1.4f)
-            values.forEachIndexed { i, v ->
-                val h = (v.toFloat() / max.toFloat()) * size.height
-                drawRect(
-                    color = if (i % 2 == 0) Maroon else Saffron,
-                    topLeft = Offset(i * barWidth * 1.4f, size.height - h),
-                    size = Size(barWidth, h)
-                )
+private fun Incentives(session: LiveSession) {
+    val mine = session.incentives.filter { it.optString("staff_id") == session.actorId }
+    if (mine.isEmpty()) { Muted("No incentives yet. They appear when a shift you worked is closed."); return }
+    Muted("Approved total ${formatRupees(mine.filter { !it.isNull("approved_at") }.sumOf { it.optLong("incentive_paise") })}")
+    mine.forEach { r ->
+        val approved = !r.isNull("approved_at")
+        Card(Modifier.fillMaxWidth(), colors = CardDefaults.cardColors(containerColor = Color.White), border = BorderStroke(0.5.dp, GoldSoft)) {
+            Row(Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                RoundIcon(Icons.Filled.CardGiftcard, gold = true)
+                Column(Modifier.weight(1f)) {
+                    Text(r.optString("business_date").take(10), fontWeight = FontWeight.Medium)
+                    Muted("Share of sales ${formatRupees(r.optLong("sales_credit_paise"))} • rate ${"%.2f".format(r.optInt("rate_bps") / 100.0)}%")
+                    StatusChip(if (approved) "Approved" else "Awaiting approval", if (approved) Tone.Good else Tone.Warn)
+                }
+                Text(formatRupees(r.optLong("incentive_paise")), style = MaterialTheme.typography.titleLarge, color = Maroon)
             }
         }
-        (0 until daily.length()).forEach { i ->
-            val d = daily.getJSONObject(i)
-            val date = d.optString("date").ifBlank { d.optString("business_date") }
-            val value = d.optLong("personalRecordedPaise").takeIf { d.has("personalRecordedPaise") }
-                ?: d.optLong("personal_recorded_paise")
-            val txns = d.optInt("txnCount").takeIf { d.has("txnCount") } ?: d.optInt("txn_count")
-            Text("$date • ${formatRupees(value)} • $txns txn")
-        }
-    }
-}
-
-@Composable
-private fun IncentivesSection(
-    session: LiveSession,
-    run: (suspend () -> Unit) -> Unit
-) {
-    Text("My incentives", style = MaterialTheme.typography.titleMedium)
-    Button(enabled = !session.busy, onClick = {
-        run { session.incentives = rows(request("/incentives", session.token)) }
-    }) { Text("Load incentives") }
-    if (session.incentives.isEmpty()) {
-        Text("No incentives loaded", color = MaterialTheme.colorScheme.onSurfaceVariant)
-    }
-    session.incentives.forEach { row ->
-        val amount = row.optLong("amountPaise").takeIf { row.has("amountPaise") }
-            ?: row.optLong("amount_paise").takeIf { row.has("amount_paise") }
-            ?: row.optLong("estimatedIncentivePaise").takeIf { row.has("estimatedIncentivePaise") }
-            ?: row.optLong("final_incentive_paise")
-        Text(
-            "${row.optString("business_date").ifBlank { row.optString("businessDate") }} • " +
-                "${row.optString("status")} • ${formatRupees(amount)}",
-            style = MaterialTheme.typography.bodyMedium
-        )
     }
 }
 

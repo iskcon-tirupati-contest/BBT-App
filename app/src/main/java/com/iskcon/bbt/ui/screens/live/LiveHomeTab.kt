@@ -1,5 +1,10 @@
 package com.iskcon.bbt.ui.screens.live
 
+import androidx.compose.material.icons.filled.ShoppingBag
+import androidx.compose.material.icons.filled.CardGiftcard
+import androidx.compose.material.icons.filled.BarChart
+import androidx.compose.material.icons.automirrored.filled.MenuBook
+import androidx.compose.material.icons.Icons
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -33,8 +38,6 @@ fun MeTab(
 ) {
     val dash = session.dashboard
     val estimate = session.incentiveEstimate
-    val shift = session.openShift
-    val reason = session.shiftUnavailableReason
 
     Column(
         Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp),
@@ -59,27 +62,22 @@ fun MeTab(
         }
         if (session.stallLocations.isEmpty()) Muted("No stalls assigned. Ask the admin.")
 
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            when {
-                reason == null -> StatusChip("Shift open • ${shift?.optString("business_date").orEmpty()}", Tone.Good)
-                else -> StatusChip(reason, if (shift == null) Tone.Bad else Tone.Warn)
-            }
-        }
+        ShiftBanner(session)
 
-        SectionTitle("Today")
+        OrnamentTitle("Today")
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            MetricCard("Stall sales", formatRupees(dashLong(dash, "todayStallSalesPaise")), Modifier.weight(1f))
-            MetricCard("Books", dashInt(dash, "todayBooksDistributed").toString(), Modifier.weight(1f))
+            IconMetricCard("Stall sales", formatRupees(dashLong(dash, "todayStallSalesPaise")), Icons.Filled.BarChart, gold = true, modifier = Modifier.weight(1f))
+            IconMetricCard("Books", dashInt(dash, "todayBooksDistributed").toString(), Icons.AutoMirrored.Filled.MenuBook, gold = false, modifier = Modifier.weight(1f))
         }
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            MetricCard("My sales", formatRupees(dashLong(dash, "personalSalesTodayPaise")), Modifier.weight(1f))
-            MetricCard(
+            IconMetricCard("My sales", formatRupees(dashLong(dash, "personalSalesTodayPaise")), Icons.Filled.ShoppingBag, gold = false, modifier = Modifier.weight(1f))
+            IconMetricCard(
                 "Incentive",
                 formatRupees(
                     dashLong(estimate, "estimatedIncentivePaise").takeIf { it > 0 }
                         ?: dashLong(dash, "estimatedIncentivePaise", "finalIncentivePaise")
                 ),
-                Modifier.weight(1f)
+                Icons.Filled.CardGiftcard, gold = true, modifier = Modifier.weight(1f)
             )
         }
         Muted("Incentive is an estimate until the shift is closed and approved.")
