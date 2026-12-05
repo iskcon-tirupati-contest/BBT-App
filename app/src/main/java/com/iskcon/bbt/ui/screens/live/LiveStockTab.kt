@@ -39,7 +39,8 @@ fun StockTab(
     }
     val pendingIncoming = session.transfers.filter {
         it.optString("destination_id") == session.stallId &&
-            it.optInt("dispatched") > it.optInt("received")
+            it.isNull("closed_at") &&
+            it.optInt("dispatched") > it.optInt("received") + it.optInt("restored")
     }
     val receiptHistory = session.transfers.filter {
         it.optString("destination_id") == session.stallId && it.optInt("received") > 0
