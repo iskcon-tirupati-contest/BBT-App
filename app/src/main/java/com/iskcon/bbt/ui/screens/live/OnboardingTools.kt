@@ -1,5 +1,17 @@
 package com.iskcon.bbt.ui.screens.live
 
+import com.iskcon.bbt.ui.theme.Navy
+import com.iskcon.bbt.ui.theme.GoldSoft
+import com.iskcon.bbt.ui.theme.Gold
+import androidx.compose.ui.graphics.Color
+import androidx.compose.material3.Surface
+import androidx.compose.material3.OutlinedTextFieldDefaults
+import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.QrCodeScanner
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -60,7 +72,8 @@ fun ScanInput(
     onSubmit: (String) -> Unit,
     label: String,
     onCameraError: (String) -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    onCamera: (() -> Unit)? = null
 ) {
     val focus = remember { FocusRequester() }
     val context = LocalContext.current
@@ -68,8 +81,14 @@ fun ScanInput(
         OutlinedTextField(
             value = value,
             onValueChange = { v -> if (v.contains('\n')) onSubmit(v.replace("\n", "")) else onValueChange(v) },
-            label = { Text(label) },
+            placeholder = { Text(label) },
+            leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null, tint = Navy) },
             singleLine = true,
+            shape = RoundedCornerShape(28.dp),
+            colors = OutlinedTextFieldDefaults.colors(
+                focusedContainerColor = Color.White, unfocusedContainerColor = Color.White,
+                focusedBorderColor = Gold, unfocusedBorderColor = GoldSoft
+            ),
             keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
             keyboardActions = KeyboardActions(onSearch = { onSubmit(value) }),
             modifier = Modifier.weight(1f).focusRequester(focus).onPreviewKeyEvent { e ->
@@ -79,11 +98,18 @@ fun ScanInput(
                 } else false
             }
         )
-        IconButton(onClick = {
-            GmsBarcodeScanning.getClient(context).startScan()
-                .addOnSuccessListener { b -> b.rawValue?.let(onSubmit) }
-                .addOnFailureListener { onCameraError("Camera scan unavailable: ${it.message}") }
-        }) { Icon(Icons.Filled.CameraAlt, contentDescription = "Scan with camera") }
+        Surface(
+            onClick = {
+                if (onCamera != null) onCamera()
+                else GmsBarcodeScanning.getClient(context).startScan()
+                    .addOnSuccessListener { b -> b.rawValue?.let(onSubmit) }
+                    .addOnFailureListener { onCameraError("Camera scan unavailable: ${it.message}") }
+            },
+            shape = RoundedCornerShape(14.dp), color = Color.White, border = BorderStroke(1.dp, GoldSoft), shadowElevation = 2.dp,
+            modifier = Modifier.size(54.dp)
+        ) {
+            Box(contentAlignment = Alignment.Center) { Icon(Icons.Filled.QrCodeScanner, contentDescription = "Scan with camera", tint = Navy, modifier = Modifier.size(28.dp)) }
+        }
     }
     LaunchedEffect(Unit) { runCatching { focus.requestFocus() } }
 }

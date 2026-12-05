@@ -1,6 +1,21 @@
 package com.iskcon.bbt.ui.screens.live
 
-import com.iskcon.bbt.ui.theme.Maroon
+import com.iskcon.bbt.ui.theme.SaffronDeep
+import com.iskcon.bbt.ui.theme.Saffron
+import com.iskcon.bbt.ui.theme.Ink
+import androidx.compose.ui.draw.clip
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material.icons.filled.ShoppingCart
+import androidx.compose.material.icons.filled.KeyboardArrowUp
+import androidx.compose.material.icons.filled.KeyboardArrowDown
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.border
+import androidx.compose.foundation.background
+import com.iskcon.bbt.ui.theme.Navy
 import com.iskcon.bbt.ui.theme.GoldSoft
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.draw.scale
@@ -19,7 +34,6 @@ import com.iskcon.bbt.ui.theme.Gold
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Icon
-import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material.icons.filled.Remove
 import androidx.compose.material.icons.filled.QrCodeScanner
 import androidx.compose.material.icons.filled.QrCode2
@@ -109,13 +123,15 @@ fun SellTab(
     run: (suspend () -> Unit) -> Unit,
     submit: suspend (String, JSONObject) -> JSONObject,
     refreshAll: suspend () -> Unit,
-    onSubmitSale: (JSONObject) -> Unit
+    onSubmitSale: (JSONObject) -> Unit,
+    onOpenScanner: () -> Unit = {}
 ) {
     var query by remember { mutableStateOf("") }
     var mode by remember { mutableStateOf(PayMode.None) }
     var flash by remember { mutableStateOf<Pair<Boolean, String>?>(null) }
     var unknownCode by remember { mutableStateOf<String?>(null) }
     var lastChange by remember { mutableStateOf(0L) }
+    var lang by remember { mutableStateOf("All") }
 
     val reason = session.shiftUnavailableReason
     val canLink = session.role == "stall_manager" || session.isSuperAdmin
@@ -138,6 +154,7 @@ fun SellTab(
             }
         }
         if (flash?.first == true) feedback.success() else feedback.error()
+        flash?.let { LiveSellBridge.scanResult = ScanResult(it.first, it.second, row) }
         query = ""
         unknownCode = null
     }
@@ -145,6 +162,7 @@ fun SellTab(
     fun handleCode(raw: String) {
         val code = normCode(raw)
         if (code.isEmpty()) return
+        if (session.stallId.isEmpty()) { LiveSellBridge.scanResult = ScanResult(false, "Choose your stall on Home first", null); return }
         session.stallStock.firstOrNull { stockRowMatches(it, code) }?.let { addOne(it); return }
         if (!looksLikeCode(raw.trim())) { query = raw.trim(); return }
         run {
@@ -152,15 +170,23 @@ fun SellTab(
                 val hit = JSONObject(request("/barcodes/$code", session.token))
                 val row = session.stallStock.firstOrNull { it.optString("book_id") == hit.optString("book_id") }
                 if (row != null) addOne(row)
-                else { flash = false to "${hit.optString("title")} is not in this stall's stock"; query = ""; feedback.error() }
+                else {
+                    flash = false to "${hit.optString("title")} is not in this stall's stock"; query = ""; feedback.error()
+                    LiveSellBridge.scanResult = ScanResult(false, "Not in this stall's stock", null)
+                }
             } catch (e: ApiError) {
                 if (e.status != 404) throw e
                 unknownCode = code
                 flash = false to "Unknown barcode $code"
                 query = ""
                 feedback.error()
+                LiveSellBridge.scanResult = ScanResult(false, "Unknown barcode $code", null)
             }
         }
+    }
+
+    LaunchedEffect(LiveSellBridge.scanQueue.size) {
+        while (LiveSellBridge.scanQueue.isNotEmpty()) handleCode(LiveSellBridge.scanQueue.removeAt(0))
     }
 
     Column(Modifier.fillMaxSize()) {
@@ -169,7 +195,7 @@ fun SellTab(
         verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
         if (session.stallId.isEmpty()) {
-            EmptyState("Choose your stall", "Open the Me tab and pick the stall you're working at.")
+            EmptyState("Choose your stall", "Open Home and pick the stall you're working at.")
             return@Column
         }
         if (reason != null) StatusChip("Can't sell: $reason", Tone.Bad)
@@ -212,10 +238,21 @@ fun SellTab(
                     value = query,
                     onValueChange = { query = it },
                     onSubmit = { handleCode(it) },
-                    label = "Scan barcode or type title",
+                    label = "Search by title, SKU or code",
                     onCameraError = { flash = false to it },
-                    modifier = Modifier.fillMaxWidth()
+                    modifier = Modifier.fillMaxWidth(),
+                    onCamera = onOpenScanner
                 )
+
+                val languages = remember(session.stallStock) {
+                    session.stallStock.map { it.optString("language") }.filter { it.isNotBlank() && it != "null" }
+                        .groupingBy { it }.eachCount().entries.sortedByDescending { it.value }.map { it.key }
+                }
+                if (languages.size > 1) {
+                    Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        (listOf("All") + languages).forEach { l -> RoyalChip(l, lang == l) { lang = l } }
+                    }
+                }
 
                 LaunchedEffect(flash) { if (flash != null) { delay(2500); flash = null } }
                 val lastFlash = remember { mutableStateOf(true to "") }
@@ -231,29 +268,31 @@ fun SellTab(
                 }
 
                 unknownCode?.let { code ->
-                    Card(Modifier.fillMaxWidth()) {
+                    Card(Modifier.fillMaxWidth(), colors = CardDefaults.cardColors(containerColor = Color.White), border = BorderStroke(0.8.dp, Danger.copy(alpha = 0.4f))) {
                         Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                             Text("Barcode $code isn't linked to a book", fontWeight = FontWeight.Medium)
-                            Muted(if (canLink) "Search the title below and tap Link." else "Search by name to sell it. Ask the stall manager to link the barcode.")
+                            Muted(if (canLink) "Search the title above and tap Link." else "Search by name to sell it. Ask the stall manager to link the barcode.")
                             TextButton(onClick = { unknownCode = null }) { Text("Dismiss") }
                         }
                     }
                 }
 
-                if (query.isNotBlank()) {
-                    SearchResults(session, query, linkCode = unknownCode.takeIf { canLink }, onAdd = { addOne(it) }) { row, code ->
-                        val body = JSONObject().put("requestId", newRequestId()).put("bookId", row.optString("book_id")).put("code", code)
-                        run {
-                            submit("/barcodes", body)
-                            addOne(row)
-                            flash = true to "Linked $code to ${row.optString("title")}"
-                            refreshAll()
-                        }
+                BookList(
+                    session, query, lang, linkCode = unknownCode.takeIf { canLink },
+                    onAdd = { addOne(it) },
+                    onLess = { bookId ->
+                        val i = session.cart.indexOfFirst { it.bookId == bookId }
+                        if (i >= 0) { val l = session.cart[i]; if (l.quantity <= 1) session.cart.removeAt(i) else session.cart[i] = l.copy(quantity = l.quantity - 1) }
                     }
-                } else {
-                    CartList(session)
+                ) { row, code ->
+                    val body = JSONObject().put("requestId", newRequestId()).put("bookId", row.optString("book_id")).put("code", code)
+                    run {
+                        submit("/barcodes", body)
+                        addOne(row)
+                        flash = true to "Linked $code to ${row.optString("title")}"
+                        refreshAll()
+                    }
                 }
-
             }
         }
     }
@@ -263,14 +302,7 @@ fun SellTab(
         exit = slideOutVertically { it } + fadeOut()
     ) {
         val ready = session.canRecordSale && !session.busy && session.cart.all { it.quantity in 1..it.stockQty && it.pricePaise > 0 }
-        CheckoutBar(
-            books = session.cart.sumOf { it.quantity },
-            totalPaise = session.cartEstimatePaise,
-            ready = ready,
-            upiLabel = if (session.razorpayEnabled) "UPI" else "UPI (stall QR)",
-            onCash = { mode = PayMode.Cash },
-            onUpi = { mode = PayMode.Upi }
-        )
+        SalePanel(session, ready, onPay = { upi -> mode = if (upi) PayMode.Upi else PayMode.Cash })
     }
     }
 
@@ -305,81 +337,73 @@ fun SellTab(
     }
 }
 
+/** Stall books as cover rows with − qty + steppers. Filtered by language chip and the search text. */
 @Composable
-private fun SearchResults(
+private fun BookList(
     session: LiveSession,
     query: String,
+    lang: String,
     linkCode: String?,
     onAdd: (JSONObject) -> Unit,
+    onLess: (String) -> Unit,
     onLink: (JSONObject, String) -> Unit
 ) {
-    val hits = session.stallStock.filter { row ->
-        listOf("title", "language", "sku", "isbn").any { row.optString(it).contains(query.trim(), ignoreCase = true) }
-    }.sortedWith(compareByDescending<JSONObject> { it.optInt("quantity") > 0 }.thenBy { it.optString("title") }).take(40)
-    if (hits.isEmpty()) Muted("No matching books at this stall")
+    val q = query.trim()
+    val all = session.stallStock.filter { row ->
+        (lang == "All" || row.optString("language") == lang) &&
+            (q.isEmpty() || listOf("title", "language", "sku", "isbn").any { row.optString(it).contains(q, ignoreCase = true) })
+    }
+    val hits = all.sortedWith(compareByDescending<JSONObject> { it.optInt("quantity") > 0 }.thenBy { it.optString("title") }).take(60)
+    if (hits.isEmpty()) { Muted(if (q.isEmpty()) "No books at this stall yet" else "No matching books at this stall"); return }
     hits.forEach { row ->
+        val bookId = row.optString("book_id")
         val price = effectivePricePaise(row)
         val stock = row.optInt("quantity")
         val sellable = price > 0 && stock > 0
+        val inCart = session.cart.firstOrNull { it.bookId == bookId }?.quantity ?: 0
         val title = row.optString("title")
         Card(
-            Modifier.fillMaxWidth().clickable(enabled = linkCode != null || sellable) { if (linkCode != null) onLink(row, linkCode) else onAdd(row) },
-            colors = CardDefaults.cardColors(containerColor = if (sellable || linkCode != null) Color.White else MaterialTheme.colorScheme.surfaceVariant),
-            border = BorderStroke(0.5.dp, GoldSoft)
+            Modifier.fillMaxWidth().animateContentSize(),
+            colors = CardDefaults.cardColors(containerColor = if (sellable || linkCode != null) Color.White else Color(0xFFF6F1E8)),
+            border = BorderStroke(if (inCart > 0) 1.5.dp else 0.5.dp, if (inCart > 0) Saffron else GoldSoft),
+            elevation = CardDefaults.cardElevation(defaultElevation = if (inCart > 0) 3.dp else 1.dp)
         ) {
-            Row(Modifier.padding(10.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                BookTile(title, row.optString("language"), dimmed = !sellable)
-                Column(Modifier.weight(1f)) {
-                    Text(title, fontWeight = FontWeight.Medium, maxLines = 2)
-                    Muted(row.optString("language"))
+            Row(Modifier.padding(10.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                BookTile(title, row.optString("language"), size = 68.dp, dimmed = !sellable)
+                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                    Text(title, style = MaterialTheme.typography.titleMedium, color = Navy, maxLines = 2)
+                    LanguagePill(row.optString("language"))
+                    if (price > 0) Text(formatRupees(price), style = MaterialTheme.typography.titleLarge, color = Navy)
+                    else Text("Price not set", color = Danger, style = MaterialTheme.typography.bodyMedium)
+                    Text("Stock: $stock", color = if (stock > 0) Success else Danger, style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.SemiBold)
                 }
-                if (price <= 0) {
-                    Muted("Price not set")
+                if (linkCode != null) {
+                    FilledTonalButton(onClick = { onLink(row, linkCode) }) { Text("Link") }
                 } else {
-                    Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.width(52.dp)) {
-                        Muted("Stock")
-                        Text("$stock", color = if (stock > 0) Maroon else Danger, style = MaterialTheme.typography.titleMedium)
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        StepButton(Icons.Filled.Remove, "Less", filled = false, enabled = inCart > 0) { onLess(bookId) }
+                        Text("$inCart", style = MaterialTheme.typography.titleLarge, color = Navy, textAlign = TextAlign.Center, modifier = Modifier.width(28.dp))
+                        StepButton(Icons.Filled.Add, "Add", filled = true, enabled = sellable && inCart < stock) { onAdd(row) }
                     }
-                    Column(horizontalAlignment = Alignment.End, modifier = Modifier.width(64.dp)) {
-                        Muted("Price")
-                        Text(formatRupees(price), style = MaterialTheme.typography.titleMedium)
-                    }
-                }
-                when {
-                    linkCode != null -> FilledTonalButton(onClick = { onLink(row, linkCode) }) { Text("Link") }
-                    sellable -> Icon(Icons.Filled.AddCircle, contentDescription = "Add", tint = Maroon, modifier = Modifier.size(32.dp))
                 }
             }
         }
     }
+    if (all.size > hits.size) Muted("Showing ${hits.size} of ${all.size}. Type a name to find others.")
 }
 
 @Composable
-private fun CartList(session: LiveSession) {
-    if (session.cart.isEmpty()) {
-        EmptyState("Ready for the next customer", "Scan a book's barcode, or type its name above.")
-        return
-    }
-    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-        Text("Cart (${session.cart.size})", style = MaterialTheme.typography.titleMedium, color = Maroon)
-        TextButton(onClick = { session.cart.clear() }) { Text("Clear") }
-    }
-    session.cart.toList().forEachIndexed { index, line ->
-        Card(Modifier.fillMaxWidth().animateContentSize(), colors = CardDefaults.cardColors(containerColor = Color.White), border = BorderStroke(0.5.dp, GoldSoft)) {
-            Row(Modifier.padding(10.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                BookTile(line.title, line.language, size = 40.dp)
-                Column(Modifier.weight(1f)) {
-                    Text(line.title, fontWeight = FontWeight.Medium, maxLines = 2)
-                    Muted("${line.language} • ${formatRupees(line.pricePaise)} each")
-                    Text(formatRupees(line.pricePaise.toLong() * line.quantity), fontWeight = FontWeight.Bold)
-                }
-                FilledTonalIconButton(onClick = {
-                    if (line.quantity <= 1) session.cart.removeAt(index) else session.cart[index] = line.copy(quantity = line.quantity - 1)
-                }, modifier = Modifier.size(44.dp)) { Icon(if (line.quantity <= 1) Icons.Filled.Delete else Icons.Filled.Remove, contentDescription = "Less") }
-                Text("${line.quantity}", modifier = Modifier.width(36.dp), style = MaterialTheme.typography.titleLarge, textAlign = TextAlign.Center)
-                FilledTonalIconButton(enabled = line.quantity < line.stockQty, onClick = { session.cart[index] = line.copy(quantity = line.quantity + 1) },
-                    modifier = Modifier.size(44.dp)) { Icon(Icons.Filled.Add, contentDescription = "More") }
-            }
+private fun StepButton(icon: androidx.compose.ui.graphics.vector.ImageVector, label: String, filled: Boolean, enabled: Boolean, onClick: () -> Unit) {
+    Surface(
+        onClick = onClick, enabled = enabled,
+        shape = RoundedCornerShape(10.dp),
+        color = if (filled) (if (enabled) SaffronDeep else Color(0xFFE6D9C6)) else Color.White,
+        border = if (filled) null else BorderStroke(1.dp, if (enabled) GoldSoft else Color(0xFFEDE4D6)),
+        shadowElevation = if (filled && enabled) 2.dp else 0.dp,
+        modifier = Modifier.size(38.dp)
+    ) {
+        Box(contentAlignment = Alignment.Center) {
+            Icon(icon, contentDescription = label, tint = if (filled) Color.White else if (enabled) Navy else Color(0xFFBDB2A2))
         }
     }
 }
@@ -527,23 +551,63 @@ private fun EmptyState(title: String, body: String) {
     }
 }
 
-/** Fixed bar under the cart: count, total and the two payment buttons. */
+/** "Current Sale" panel under the list: fold-out lines, total, UPI/Cash choice and the big Complete Sale button. */
 @Composable
-private fun CheckoutBar(books: Int, totalPaise: Long, ready: Boolean, upiLabel: String, onCash: () -> Unit, onUpi: () -> Unit) {
-    Surface(tonalElevation = 6.dp, shadowElevation = 8.dp, modifier = Modifier.fillMaxWidth()) {
-        Column(Modifier.padding(horizontal = 16.dp, vertical = 10.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                Text("$books ${if (books == 1) "book" else "books"}", style = MaterialTheme.typography.titleMedium)
-                Text(formatRupees(totalPaise), style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold)
+private fun SalePanel(session: LiveSession, ready: Boolean, onPay: (upi: Boolean) -> Unit) {
+    var open by remember { mutableStateOf(false) }
+    var upi by remember { mutableStateOf(true) }
+    val books = session.cart.sumOf { it.quantity }
+    val total = session.cartEstimatePaise
+    Surface(
+        color = Color.White, shadowElevation = 14.dp,
+        shape = RoundedCornerShape(topStart = 22.dp, topEnd = 22.dp),
+        border = BorderStroke(0.8.dp, GoldSoft),
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Column(Modifier.padding(horizontal = 16.dp, vertical = 12.dp).animateContentSize(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(Modifier.fillMaxWidth().clickable { open = !open }, verticalAlignment = Alignment.CenterVertically) {
+                Icon(Icons.Filled.ShoppingCart, contentDescription = null, tint = SaffronDeep)
+                Text("  Current Sale", style = MaterialTheme.typography.titleMedium, color = Navy, modifier = Modifier.weight(1f))
+                Text("$books ${if (books == 1) "book" else "books"}", color = Navy)
+                Icon(if (open) Icons.Filled.KeyboardArrowDown else Icons.Filled.KeyboardArrowUp, contentDescription = if (open) "Hide lines" else "Show lines", tint = Navy)
             }
-            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                OutlinedButton(enabled = ready, onClick = onCash, modifier = Modifier.weight(1f).height(56.dp)) {
-                    Icon(Icons.Filled.Payments, contentDescription = null); Spacer(Modifier.width(8.dp)); Text("Cash", style = MaterialTheme.typography.titleMedium)
-                }
-                Button(enabled = ready, onClick = onUpi, modifier = Modifier.weight(1f).height(56.dp)) {
-                    Icon(Icons.Filled.QrCode2, contentDescription = null); Spacer(Modifier.width(8.dp)); Text(upiLabel, style = MaterialTheme.typography.titleMedium)
+            if (open) {
+                Column(Modifier.heightIn(max = 180.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    session.cart.toList().forEachIndexed { index, line ->
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text("${line.title} × ${line.quantity}", modifier = Modifier.weight(1f), maxLines = 1, color = Ink)
+                            Text(formatRupees(line.pricePaise.toLong() * line.quantity), color = Ink)
+                            IconButton(onClick = {
+                                if (line.quantity <= 1) session.cart.removeAt(index) else session.cart[index] = line.copy(quantity = line.quantity - 1)
+                            }, modifier = Modifier.size(32.dp)) {
+                                Icon(if (line.quantity <= 1) Icons.Filled.Delete else Icons.Filled.Remove, contentDescription = "Less", tint = Danger, modifier = Modifier.size(18.dp))
+                            }
+                        }
+                    }
+                    TextButton(onClick = { session.cart.clear() }) { Text("Clear sale", color = Danger) }
                 }
             }
+            HorizontalDivider(color = GoldSoft)
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Text("Total Payable", style = MaterialTheme.typography.titleMedium, color = Navy, modifier = Modifier.weight(1f))
+                Text(formatRupees(total), style = MaterialTheme.typography.headlineMedium, color = Navy, fontWeight = FontWeight.Bold)
+            }
+            Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).border(1.dp, GoldSoft, RoundedCornerShape(12.dp))) {
+                PayOption(Icons.Filled.QrCode2, if (session.razorpayEnabled) "UPI" else "UPI (stall QR)", upi, Modifier.weight(1f)) { upi = true }
+                PayOption(Icons.Filled.Payments, "Cash", !upi, Modifier.weight(1f)) { upi = false }
+            }
+            SaffronButton("Complete Sale (${formatRupees(total)})", enabled = ready, onClick = { onPay(upi) })
         }
+    }
+}
+
+@Composable
+private fun PayOption(icon: androidx.compose.ui.graphics.vector.ImageVector, label: String, selected: Boolean, modifier: Modifier, onClick: () -> Unit) {
+    Row(
+        modifier.height(46.dp).background(if (selected) Navy else Color.White).clickable(onClick = onClick),
+        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.Center
+    ) {
+        Icon(icon, contentDescription = null, tint = if (selected) Gold else Navy)
+        Text("  $label", color = if (selected) Color.White else Navy, style = MaterialTheme.typography.titleMedium)
     }
 }

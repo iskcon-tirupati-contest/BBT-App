@@ -1,5 +1,14 @@
 package com.iskcon.bbt.ui.screens.live
 
+import androidx.compose.foundation.border
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.ui.graphics.Brush
+import com.iskcon.bbt.ui.theme.NavyDeep
+import com.iskcon.bbt.ui.theme.NavyMid
+import com.iskcon.bbt.ui.theme.Saffron
+import com.iskcon.bbt.ui.theme.SaffronDeep
+
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -50,7 +59,7 @@ import androidx.compose.ui.unit.dp
 import com.iskcon.bbt.ui.theme.Danger
 import com.iskcon.bbt.ui.theme.Gold
 import com.iskcon.bbt.ui.theme.GoldSoft
-import com.iskcon.bbt.ui.theme.Maroon
+import com.iskcon.bbt.ui.theme.Navy
 import com.iskcon.bbt.ui.theme.Success
 import org.json.JSONObject
 
@@ -70,19 +79,23 @@ fun StatusChip(text: String, tone: Tone) {
     }
 }
 
-/** Maroon brand bar used at the top of every shell. */
+/** Navy brand bar with the gold lotus, used at the top of every shell and inner screen. */
 @Composable
 fun BrandBar(title: String, subtitle: String?, trailing: @Composable RowScope.() -> Unit = {}) {
-    Row(
-        Modifier.fillMaxWidth().background(Maroon).padding(horizontal = 16.dp, vertical = 10.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(8.dp)
-    ) {
-        Column(Modifier.weight(1f)) {
-            Text(title, color = Color.White, style = MaterialTheme.typography.titleLarge)
-            if (!subtitle.isNullOrBlank()) Text(subtitle, color = GoldSoft, style = MaterialTheme.typography.bodyMedium)
+    Column(Modifier.fillMaxWidth().background(Brush.verticalGradient(listOf(NavyDeep, Navy)))) {
+        Row(
+            Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            LotusEmblem(Modifier.size(30.dp))
+            Column(Modifier.weight(1f)) {
+                Text(title, color = Color.White, style = MaterialTheme.typography.titleLarge, fontFamily = FontFamily.Serif)
+                if (!subtitle.isNullOrBlank()) Text(subtitle, color = GoldSoft, style = MaterialTheme.typography.bodyMedium)
+            }
+            trailing()
         }
-        trailing()
+        Box(Modifier.fillMaxWidth().height(2.dp).background(Brush.horizontalGradient(listOf(Color.Transparent, Gold, Color.Transparent))))
     }
 }
 
@@ -157,7 +170,7 @@ fun rememberScanFeedback(): ScanFeedback {
 @Composable
 fun OrnamentTitle(text: String) {
     Column(Modifier.fillMaxWidth()) {
-        Text(text, style = MaterialTheme.typography.headlineLarge, color = Maroon)
+        Text(text, style = MaterialTheme.typography.headlineLarge, color = Navy)
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.padding(top = 2.dp)) {
             Box(Modifier.width(56.dp).height(1.dp).background(Gold))
             Box(Modifier.size(6.dp).rotate(45f).background(Gold))
@@ -166,17 +179,26 @@ fun OrnamentTitle(text: String) {
     }
 }
 
-private val tileColors = listOf(Maroon, Color(0xFF8E3A45), Color(0xFF9A6A00), Color(0xFF6B4E2A), Color(0xFF7A1F2B), Color(0xFF5E3A6B))
+private val tileColors = listOf(
+    Color(0xFF13294B) to Color(0xFF2B4C80), Color(0xFF6B1E2A) to Color(0xFF9A3442), Color(0xFF7A4A0E) to Color(0xFFB0741F),
+    Color(0xFF1E4D3A) to Color(0xFF2F7556), Color(0xFF4A2463) to Color(0xFF6E3B8F), Color(0xFF8A3B12) to Color(0xFFC0612A)
+)
 
-/** Stand-in for a cover: coloured tile with the title's initials and the language. Same book → same colour. */
+/** Stand-in for a cover: a cloth-bound "book" with a gold frame, the title's initials and the language. Same book → same colour. */
 @Composable
 fun BookTile(title: String, language: String, size: Dp = 48.dp, dimmed: Boolean = false) {
     val initials = title.split(' ', '-').filter { it.isNotBlank() && it.first().isLetter() }.take(2).joinToString("") { it.first().uppercase() }.ifBlank { "B" }
-    val color = if (dimmed) Color(0xFF9E9E9E) else tileColors[(title.hashCode() and 0x7fffffff) % tileColors.size]
-    Box(Modifier.size(size).clip(RoundedCornerShape(8.dp)).background(color), contentAlignment = Alignment.Center) {
+    val (dark, light) = if (dimmed) Color(0xFF8D8D8D) to Color(0xFFB5B5B5) else tileColors[(title.hashCode() and 0x7fffffff) % tileColors.size]
+    Box(
+        Modifier.size(width = size * 0.82f, height = size).clip(RoundedCornerShape(topEnd = 6.dp, bottomEnd = 6.dp, topStart = 2.dp, bottomStart = 2.dp))
+            .background(Brush.linearGradient(listOf(light, dark))),
+        contentAlignment = Alignment.Center
+    ) {
+        Box(Modifier.align(Alignment.CenterStart).width(3.dp).fillMaxHeight().background(Color.Black.copy(alpha = 0.25f)))
+        Box(Modifier.padding(3.dp).fillMaxSize().border(0.8.dp, Gold.copy(alpha = if (dimmed) 0.3f else 0.85f), RoundedCornerShape(3.dp)))
         Column(horizontalAlignment = Alignment.CenterHorizontally) {
-            Text(initials, color = Color.White, style = MaterialTheme.typography.titleMedium, fontFamily = FontFamily.Serif)
-            if (size >= 44.dp) Text(language.take(3).uppercase(), color = GoldSoft, style = MaterialTheme.typography.labelSmall)
+            Text(initials, color = GoldSoft, style = MaterialTheme.typography.titleMedium, fontFamily = FontFamily.Serif, fontWeight = FontWeight.Bold)
+            if (size >= 44.dp) Text(language.take(3).uppercase(), color = Color.White.copy(alpha = 0.8f), style = MaterialTheme.typography.labelSmall)
         }
     }
 }
@@ -186,12 +208,12 @@ fun BookTile(title: String, language: String, size: Dp = 48.dp, dimmed: Boolean 
 fun IconMetricCard(label: String, value: String, icon: ImageVector, gold: Boolean, modifier: Modifier = Modifier) {
     Card(modifier, colors = CardDefaults.cardColors(containerColor = Color.White), border = BorderStroke(0.5.dp, GoldSoft)) {
         Row(Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            Box(Modifier.size(40.dp).clip(CircleShape).background(if (gold) Gold else Maroon), contentAlignment = Alignment.Center) {
+            Box(Modifier.size(40.dp).clip(RoundedCornerShape(12.dp)).background(Brush.linearGradient(if (gold) listOf(Saffron, SaffronDeep) else listOf(NavyMid, Navy))), contentAlignment = Alignment.Center) {
                 Icon(icon, contentDescription = null, tint = Color.White, modifier = Modifier.size(22.dp))
             }
             Column {
                 Text(label, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                Text(value, style = MaterialTheme.typography.titleLarge, color = Maroon)
+                Text(value, style = MaterialTheme.typography.titleLarge, color = Navy)
             }
         }
     }

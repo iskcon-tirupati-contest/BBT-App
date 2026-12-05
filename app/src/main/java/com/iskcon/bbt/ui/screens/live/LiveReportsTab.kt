@@ -63,7 +63,7 @@ import androidx.compose.ui.unit.dp
 import com.iskcon.bbt.ui.theme.Danger
 import com.iskcon.bbt.ui.theme.Gold
 import com.iskcon.bbt.ui.theme.GoldSoft
-import com.iskcon.bbt.ui.theme.Maroon
+import com.iskcon.bbt.ui.theme.Navy
 import org.json.JSONArray
 import org.json.JSONObject
 import java.time.LocalDate
@@ -115,7 +115,7 @@ fun ReportsTab(
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Box(Modifier.weight(1f)) { OrnamentTitle("Sales") }
-            IconButton(enabled = !session.busy, onClick = { load() }) { Icon(Icons.Filled.Refresh, contentDescription = "Refresh", tint = Maroon) }
+            IconButton(enabled = !session.busy, onClick = { load() }) { Icon(Icons.Filled.Refresh, contentDescription = "Refresh", tint = Navy) }
         }
         Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             listOf(ReportsSection.SalesHistory to "My sales", ReportsSection.Performance to "Performance", ReportsSection.Incentives to "Incentives")
@@ -176,7 +176,7 @@ private fun SalesHistory(
                         if (voided) StatusChip("Voided", Tone.Bad)
                     }
                     Text(
-                        formatRupees(sale.optLong("totalPaise")), style = MaterialTheme.typography.titleLarge, color = if (voided) Color.Gray else Maroon,
+                        formatRupees(sale.optLong("totalPaise")), style = MaterialTheme.typography.titleLarge, color = if (voided) Color.Gray else Navy,
                         textDecoration = if (voided) TextDecoration.LineThrough else null
                     )
                 }
@@ -233,7 +233,7 @@ private fun SaleActions(
 
 @Composable
 private fun RoundIcon(icon: ImageVector, gold: Boolean) {
-    Box(Modifier.size(40.dp).clip(CircleShape).background(if (gold) Gold else Maroon), contentAlignment = Alignment.Center) {
+    Box(Modifier.size(40.dp).clip(CircleShape).background(if (gold) Gold else Navy), contentAlignment = Alignment.Center) {
         Icon(icon, contentDescription = null, tint = Color.White, modifier = Modifier.size(22.dp))
     }
 }
@@ -257,7 +257,7 @@ private fun Performance(perf: JSONObject?) {
             ).forEachIndexed { i, (icon, label, value) ->
                 if (i > 0) HorizontalDivider(color = GoldSoft.copy(alpha = 0.6f))
                 Row(Modifier.padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Icon(icon, contentDescription = null, tint = Maroon, modifier = Modifier.size(20.dp))
+                    Icon(icon, contentDescription = null, tint = Navy, modifier = Modifier.size(20.dp))
                     Text(label, modifier = Modifier.weight(1f))
                     Text(value, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
                 }
@@ -269,7 +269,7 @@ private fun Performance(perf: JSONObject?) {
     if (days.isEmpty()) return
     SectionTitle("Daily")
     Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
-        Box(Modifier.size(10.dp).background(Maroon)); Muted("I recorded")
+        Box(Modifier.size(10.dp).background(Navy)); Muted("I recorded")
         Box(Modifier.size(10.dp).background(Gold)); Muted("Team in my shifts")
     }
     val mine = days.map { it.optLong("personalRecordedPaise") }
@@ -282,7 +282,7 @@ private fun Performance(perf: JSONObject?) {
             val x = i * slot + slot / 2
             val h1 = mine[i].toFloat() / max * size.height
             val h2 = team[i].toFloat() / max * size.height
-            drawRect(Maroon, topLeft = Offset(x - bar - 1f, size.height - h1), size = Size(bar, h1))
+            drawRect(Navy, topLeft = Offset(x - bar - 1f, size.height - h1), size = Size(bar, h1))
             drawRect(Gold, topLeft = Offset(x + 1f, size.height - h2), size = Size(bar, h2))
         }
         drawLine(GoldSoft, Offset(0f, size.height), Offset(size.width, size.height), strokeWidth = 2f)
@@ -307,7 +307,7 @@ private fun Incentives(session: LiveSession) {
                     Muted("Share of sales ${formatRupees(r.optLong("sales_credit_paise"))} • rate ${"%.2f".format(r.optInt("rate_bps") / 100.0)}%")
                     StatusChip(if (approved) "Approved" else "Awaiting approval", if (approved) Tone.Good else Tone.Warn)
                 }
-                Text(formatRupees(r.optLong("incentive_paise")), style = MaterialTheme.typography.titleLarge, color = Maroon)
+                Text(formatRupees(r.optLong("incentive_paise")), style = MaterialTheme.typography.titleLarge, color = Navy)
             }
         }
     }

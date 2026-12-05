@@ -1,6 +1,26 @@
 package com.iskcon.bbt.ui.screens.live
 
 import androidx.compose.animation.Crossfade
+import com.iskcon.bbt.ui.theme.NavyMid
+import com.iskcon.bbt.ui.theme.NavyDeep
+import com.iskcon.bbt.ui.theme.Navy
+import com.iskcon.bbt.ui.theme.Gold
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.Card
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.BorderStroke
+import com.iskcon.bbt.ui.theme.Saffron
+import com.iskcon.bbt.ui.theme.GoldSoft
+import com.iskcon.bbt.ui.theme.Cream
+import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.background
 
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.Arrangement
@@ -17,21 +37,15 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Assessment
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.Inventory
-import androidx.compose.material.icons.filled.Person
-import androidx.compose.material.icons.filled.PointOfSale
 import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material.icons.filled.VisibilityOff
-import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.NavigationBar
-import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
@@ -313,45 +327,61 @@ fun LiveScreen() {
         return
     }
 
+    var scanning by remember { mutableStateOf(false) }
+    val submitSale: (JSONObject) -> Unit = { body ->
+        run {
+            val response = submit("/sales", body)
+            session.message = "Sale recorded: ${response.optString("id")} • ${formatRupees(response.optLong("totalPaise"))}"
+            session.cart.clear()
+            refreshAll()
+            LiveSellBridge.lastSaleResponse = response
+        }
+    }
+    Box(Modifier.fillMaxSize().background(Cream)) {
     Scaffold(
         modifier = Modifier
             .fillMaxSize()
             .statusBarsPadding()
             .navigationBarsPadding()
             .imePadding(),
+        containerColor = Cream,
         topBar = {
             Column {
                 val d = session.dashboard
-                BrandBar(
-                    title = if (session.stallId.isEmpty()) "BBT Tirupati" else session.locationName(session.stallId),
-                    subtitle = d?.let { "Today ${formatRupees(it.optLong("todayStallSalesPaise"))} • ${it.optInt("todayBooksDistributed")} books" }
-                ) {
-                    when {
-                        session.stallId.isEmpty() -> StatusChip("Pick stall", Tone.Warn)
-                        session.openShift == null -> StatusChip("No shift", Tone.Bad)
-                        !session.assignedToShift -> StatusChip("Not on shift", Tone.Warn)
-                        else -> StatusChip("Shift open", Tone.Good)
+                if (session.selectedTab == LiveTab.Home) {
+                    RoyalHeader {
+                        IconButton(enabled = !session.busy, onClick = { run { refreshAll() } }) {
+                            Icon(Icons.Filled.Refresh, contentDescription = "Refresh", tint = GoldSoft)
+                        }
+                    }
+                } else {
+                    BrandBar(
+                        title = when (session.selectedTab) {
+                            LiveTab.Sell -> "Sell Books"
+                            LiveTab.Stock -> "Stall Stock"
+                            else -> "Performance"
+                        },
+                        subtitle = if (session.stallId.isEmpty()) "Choose your stall on Home" else session.locationName(session.stallId) +
+                            (d?.let { " • Today ${formatRupees(it.optLong("todayStallSalesPaise"))}" } ?: "")
+                    ) {
+                        when {
+                            session.stallId.isEmpty() -> StatusChip("Pick stall", Tone.Warn)
+                            session.openShift == null -> StatusChip("No shift", Tone.Bad)
+                            !session.assignedToShift -> StatusChip("Not on shift", Tone.Warn)
+                            else -> StatusChip("Shift open", Tone.Good)
+                        }
                     }
                 }
                 PendingBanner(session, pendingActions)
             }
         },
         bottomBar = {
-            NavigationBar {
-                listOf(
-                    Triple(LiveTab.Sell, Icons.Filled.PointOfSale, "Sell"),
-                    Triple(LiveTab.Stock, Icons.Filled.Inventory, "Stock"),
-                    Triple(LiveTab.Reports, Icons.Filled.Assessment, "Sales"),
-                    Triple(LiveTab.Me, Icons.Filled.Person, "Me")
-                ).forEach { (tab, icon, label) ->
-                    NavigationBarItem(
-                        selected = session.selectedTab == tab,
-                        onClick = { session.selectedTab = tab },
-                        icon = { Icon(icon, contentDescription = label) },
-                        label = { Text(label) }
-                    )
-                }
-            }
+            RoyalNavBar(
+                selected = session.selectedTab,
+                cartCount = session.cart.sumOf { it.quantity },
+                onSelect = { session.selectedTab = it },
+                onScan = { session.selectedTab = LiveTab.Sell; LiveSellBridge.scanResult = null; scanning = true }
+            )
         }
     ) { padding ->
         Column(
@@ -359,17 +389,17 @@ fun LiveScreen() {
                 .fillMaxSize()
                 .padding(padding)
         ) {
-            if (session.busy) LinearProgressIndicator(Modifier.fillMaxWidth())
+            if (session.busy) LinearProgressIndicator(Modifier.fillMaxWidth(), color = Saffron, trackColor = GoldSoft)
             Crossfade(targetState = session.selectedTab, modifier = Modifier.weight(1f), label = "sellerTab") { tab ->
             when (tab) {
-                LiveTab.Me -> MeTab(
+                LiveTab.Home -> HomeTab(
                     session = session,
                     onSelectStall = { id ->
                         session.stallId = id
                         session.cart.clear()
                         run { refreshDashboard() }
                     },
-                    onRefresh = { run { refreshAll() } },
+                    onGo = { session.selectedTab = it },
                     onGoReports = { section ->
                         LiveReportsBridge.open(section)
                         session.selectedTab = LiveTab.Reports
@@ -381,16 +411,8 @@ fun LiveScreen() {
                     run = ::run,
                     submit = { path, body -> submit(path, body) },
                     refreshAll = { refreshAll() },
-                    onSubmitSale = { body ->
-                        run {
-                            val response = submit("/sales", body)
-                            session.message =
-                                "Sale recorded: ${response.optString("id")} • ${formatRupees(response.optLong("totalPaise"))}"
-                            session.cart.clear()
-                            refreshAll()
-                            LiveSellBridge.lastSaleResponse = response
-                        }
-                    }
+                    onSubmitSale = submitSale,
+                    onOpenScanner = { LiveSellBridge.scanResult = null; scanning = true }
                 )
                 LiveTab.Stock -> StockTab(
                     session = session,
@@ -416,6 +438,16 @@ fun LiveScreen() {
             }
         }
     }
+    if (scanning) {
+        ScanScreen(
+            result = LiveSellBridge.scanResult,
+            cartBooks = session.cart.sumOf { it.quantity },
+            cartTotal = formatRupees(session.cartEstimatePaise),
+            onCode = { LiveSellBridge.scanQueue.add(it) },
+            onClose = { scanning = false }
+        )
+    }
+    }
 }
 
 @Composable
@@ -432,6 +464,7 @@ private fun LoginPane(
     Column(
         Modifier
             .fillMaxSize()
+            .background(Brush.verticalGradient(listOf(NavyDeep, Navy, NavyMid)))
             .statusBarsPadding()
             .navigationBarsPadding()
             .imePadding()
@@ -444,50 +477,59 @@ private fun LoginPane(
             painter = painterResource(R.drawable.bbt_logo),
             contentDescription = "BBT",
             contentScale = ContentScale.Fit,
-            modifier = Modifier.size(140.dp)
+            modifier = Modifier.size(150.dp)
         )
         Spacer(Modifier.height(16.dp))
-        Text("BBT Tirupati", style = MaterialTheme.typography.headlineMedium)
-        Text(
-            "ISKCON Tirupati · Inventory & Sales",
-            style = MaterialTheme.typography.bodyMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant
-        )
+        Text("BBT Tirupati", style = MaterialTheme.typography.headlineLarge, color = Color.White)
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.padding(top = 6.dp)) {
+            Box(Modifier.width(36.dp).height(1.dp).background(Gold))
+            Text("Book Distribution POS", color = GoldSoft, style = MaterialTheme.typography.titleMedium, letterSpacing = 1.5.sp)
+            Box(Modifier.width(36.dp).height(1.dp).background(Gold))
+        }
         Spacer(Modifier.height(24.dp))
-        OutlinedTextField(
-            username,
-            onUsername,
-            label = { Text("Username") },
-            singleLine = true,
-            modifier = Modifier.fillMaxWidth()
-        )
-        Spacer(Modifier.height(8.dp))
-        OutlinedTextField(
-            password,
-            onPassword,
-            label = { Text("Password") },
-            singleLine = true,
-            visualTransformation = if (passwordVisible) VisualTransformation.None else PasswordVisualTransformation(),
-            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
-            trailingIcon = {
-                IconButton(onClick = { passwordVisible = !passwordVisible }) {
-                    Icon(
-                        imageVector = if (passwordVisible) Icons.Filled.VisibilityOff else Icons.Filled.Visibility,
-                        contentDescription = if (passwordVisible) "Hide password" else "Show password"
-                    )
+        Card(
+            Modifier.fillMaxWidth(),
+            colors = CardDefaults.cardColors(containerColor = Cream),
+            border = BorderStroke(1.dp, Gold.copy(alpha = 0.6f)),
+            shape = RoundedCornerShape(20.dp)
+        ) {
+            Column(Modifier.padding(20.dp)) {
+                OutlinedTextField(
+                    username,
+                    onUsername,
+                    label = { Text("Username") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                Spacer(Modifier.height(8.dp))
+                OutlinedTextField(
+                    password,
+                    onPassword,
+                    label = { Text("Password") },
+                    singleLine = true,
+                    visualTransformation = if (passwordVisible) VisualTransformation.None else PasswordVisualTransformation(),
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
+                    trailingIcon = {
+                        IconButton(onClick = { passwordVisible = !passwordVisible }) {
+                            Icon(
+                                imageVector = if (passwordVisible) Icons.Filled.VisibilityOff else Icons.Filled.Visibility,
+                                contentDescription = if (passwordVisible) "Hide password" else "Show password"
+                            )
+                        }
+                    },
+                    modifier = Modifier.fillMaxWidth()
+                )
+                Spacer(Modifier.height(18.dp))
+                if (busy) Box(Modifier.fillMaxWidth().height(56.dp), contentAlignment = Alignment.Center) { CircularProgressIndicator(color = Saffron) }
+                else SaffronButton("Login", enabled = username.isNotBlank() && password.isNotBlank(), onClick = onLogin, icon = null)
+                if (message.isNotEmpty()) {
+                    Spacer(Modifier.height(12.dp))
+                    Text(message, color = MaterialTheme.colorScheme.error)
                 }
-            },
-            modifier = Modifier.fillMaxWidth()
-        )
+            }
+        }
         Spacer(Modifier.height(16.dp))
-        Button(enabled = !busy && username.isNotBlank() && password.isNotBlank(), onClick = onLogin, modifier = Modifier.fillMaxWidth()) {
-            if (busy) CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
-            else Text("Login")
-        }
-        if (message.isNotEmpty()) {
-            Spacer(Modifier.height(12.dp))
-            Text(message, color = MaterialTheme.colorScheme.error)
-        }
+        Text("ISKCON Tirupati", color = GoldSoft.copy(alpha = 0.7f), style = MaterialTheme.typography.labelMedium, letterSpacing = 2.sp)
     }
 }
 
@@ -503,4 +545,7 @@ object LiveReportsBridge {
 
 object LiveSellBridge {
     var lastSaleResponse by mutableStateOf<JSONObject?>(null)
+    /** Codes from the camera scan screen, consumed by the Sell tab in order. */
+    val scanQueue = mutableStateListOf<String>()
+    var scanResult by mutableStateOf<ScanResult?>(null)
 }

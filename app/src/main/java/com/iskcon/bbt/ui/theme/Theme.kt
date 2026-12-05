@@ -5,7 +5,6 @@ import androidx.compose.animation.core.tween
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Typography
-import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.graphics.Color
@@ -14,53 +13,58 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.sp
 
-val Maroon = Color(0xFF6B1E2A)
-val MaroonDeep = Color(0xFF7A1F2B)
-val MaroonSoft = Color(0xFF8E3A45)
-val Gold = Color(0xFFD4A017)
-val GoldSoft = Color(0xFFF2D27A)
-val Saffron = Color(0xFFE07A2F)
-val Cream = Color(0xFFFBF6EE)
-val Ink = Color(0xFF101828)
-val Success = Color(0xFF1F8A5B)
-/** Deep orange: deliberately unlike the maroon brand so problems never look like decoration. */
-val Danger = Color(0xFFD84315)
-
-/** Kept for legacy screens; maps to maroon brand. */
-val NavyDeep = Maroon
-val NavyMid = MaroonDeep
+// Royal palette: temple-night navy, saffron, antique gold on parchment cream.
+val Navy = Color(0xFF13294B)
+val NavyDeep = Color(0xFF0A1A33)
+val NavyMid = Color(0xFF1F3B68)
+val Saffron = Color(0xFFF08A24)
+val SaffronDeep = Color(0xFFE0661A)
+val SaffronSoft = Color(0xFFFFE6C7)
+val Gold = Color(0xFFD9A441)
+val GoldSoft = Color(0xFFF3DDA8)
+val Cream = Color(0xFFFBF4E8)
+val Parchment = Color(0xFFF4E7D1)
+val Ink = Color(0xFF1A2238)
+val Success = Color(0xFF1E8E4E)
+/** Crimson: deliberately unlike saffron so problems never look like a button. */
+val Danger = Color(0xFFC62828)
 val Mist = Cream
 
-private val DarkColors = darkColorScheme(
-    primary = Gold,
-    onPrimary = Maroon,
-    secondary = Saffron,
-    onSecondary = Color.White,
-    tertiary = GoldSoft,
-    background = Maroon,
-    onBackground = Color.White,
-    surface = MaroonDeep,
-    onSurface = Color.White,
-    surfaceVariant = MaroonSoft,
-    onSurfaceVariant = GoldSoft,
-    outline = Color(0xFFA86B74)
-)
-
 private val LightColors = lightColorScheme(
-    primary = Maroon,
+    primary = SaffronDeep,
     onPrimary = Color.White,
-    secondary = Saffron,
+    primaryContainer = SaffronSoft,
+    onPrimaryContainer = Color(0xFF6A3200),
+    secondary = Navy,
     onSecondary = Color.White,
+    secondaryContainer = SaffronSoft,
+    onSecondaryContainer = Color(0xFF6A3200),
     tertiary = Gold,
     background = Cream,
     onBackground = Ink,
     surface = Color.White,
     onSurface = Ink,
-    surfaceVariant = Color(0xFFF3E8DC),
-    onSurfaceVariant = MaroonDeep,
-    outline = Color(0xFFD9C7B2),
+    surfaceVariant = Parchment,
+    onSurfaceVariant = Color(0xFF5B4A35),
+    outline = Color(0xFFD9C3A0),
+    outlineVariant = Color(0xFFEADBC0),
     error = Danger,
-    onError = Color.White
+    onError = Color.White,
+    onTertiary = Navy,
+    tertiaryContainer = GoldSoft,
+    onTertiaryContainer = Color(0xFF5A4300),
+    // Material's default container tones are lavender; replace them with warm parchment so cards, bars and dialogs match.
+    surfaceTint = Gold,
+    surfaceBright = Color.White,
+    surfaceDim = Color(0xFFEFE3CF),
+    surfaceContainerLowest = Color.White,
+    surfaceContainerLow = Color(0xFFFFFAF2),
+    surfaceContainer = Color(0xFFFBF2E3),
+    surfaceContainerHigh = Color(0xFFF8EDDB),
+    surfaceContainerHighest = Color(0xFFF4E7D1),
+    inverseSurface = Navy,
+    inverseOnSurface = Cream,
+    inversePrimary = GoldSoft
 )
 
 private val BbtTypography = Typography(
@@ -135,7 +139,8 @@ fun BbtTheme(
     content: @Composable () -> Unit
 ) {
     MaterialTheme(
-        colorScheme = if (darkTheme) DarkColors else LightColors,
+        // The royal theme is designed for light (bright stalls, sunlight); dark mode keeps the same palette.
+        colorScheme = LightColors,
         typography = BbtTypography,
         content = content
     )
