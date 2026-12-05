@@ -5,13 +5,22 @@
 **Product:** ISKCON Tirupati BBT book inventory + stall sales (Android + NestJS API + web admin)  
 **Local repo:** `/home/radha/BBT-Application`  
 **GitHub:** `iskcon-tirupati-contest/BBT-App`  
-**Branch:** `foundation/inventory-safety`
+**Branch:** `main` (single branch going forward)  
+**Latest commit (as of consolidate):** `b7e0a6c`
+
+### Collaboration split
+| Agent | Owns |
+|-------|------|
+| **Claude Code** | Major code writing in `/home/radha/BBT-Application` on `main` only |
+| **Cursor Auto** | Build APK, test (temp DB / API), install/deploy to physical phone, server deploy (`pm2`) |
+
+Claude must **not** run gradle/adb/phone install/server deploy loops. When code is ready, Claude hands off to Cursor with a short “HANDOFF TO CURSOR” note. See `CLAUDE.md`.
 
 ---
 
 ## 1. One-line summary
 
-Production inventory (1 godown + 15 stalls, ~194,810 books) is live behind `https://api.krishnacontest.org`. A single Android app (**BBT Tirupati**) now routes **super_admin → AdminShell** and **staff/seller → seller POS**. Super-admin mobile UI and seller cart/history/performance are implemented; **real employee roster and shifts are not yet populated** (only sample accounts). Latest installed APK: **1.3.1** (`versionCode` 5). Some admin/seller work is **uncommitted** on top of commit `f0fc452`.
+Production inventory (1 godown + 15 stalls, ~194,810 books) is live behind `https://api.krishnacontest.org`. A single Android app (**BBT Tirupati**) now routes **super_admin → AdminShell** and **staff/seller → seller POS**. Super-admin mobile UI and seller cart/history/performance are implemented; **real employee roster and shifts are not yet populated** (only sample accounts). Latest installed APK: **1.3.1** (`versionCode` 5). Work lives on **`main`**.
 
 ---
 

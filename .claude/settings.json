@@ -1,0 +1,24 @@
+{
+  "permissions": {
+    "blockReadsOutsideWorkingDirectories": true,
+    "blockWritesOutsideWorkingDirectories": true,
+    "additionalDirectories": [],
+    "deny": [
+      "Read(/home/radha/sarveda/**)",
+      "Edit(/home/radha/sarveda/**)",
+      "Write(/home/radha/sarveda/**)",
+      "Read(/home/radha/sarveda-*/**)",
+      "Edit(/home/radha/sarveda-*/**)",
+      "Write(/home/radha/sarveda-*/**)",
+      "Read(/home/radha/Desktop/**)",
+      "Edit(/home/radha/Desktop/**)",
+      "Write(/home/radha/Desktop/**)",
+      "Read(/home/radha/Documents/**)",
+      "Edit(/home/radha/Documents/**)",
+      "Write(/home/radha/Documents/**)",
+      "Read(/home/radha/Backup/**)",
+      "Edit(/home/radha/Backup/**)",
+      "Write(/home/radha/Backup/**)"
+    ]
+  }
+}
