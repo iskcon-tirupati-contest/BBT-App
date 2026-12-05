@@ -17,6 +17,8 @@ data class CartLine(
 
 enum class LiveTab { Home, Sell, Stock, Reports, Profile }
 
+enum class AdminTab { Home, Stock, Staff, Shifts, Books, Stalls, Profile }
+
 enum class ReportsSection { SalesHistory, Performance, Incentives }
 
 class LiveSession {
@@ -32,6 +34,7 @@ class LiveSession {
     var busy by mutableStateOf(false)
     var pending by mutableStateOf("")
     var selectedTab by mutableStateOf(LiveTab.Home)
+    var adminTab by mutableStateOf(AdminTab.Home)
 
     var locations by mutableStateOf(emptyList<JSONObject>())
     var stock by mutableStateOf(emptyList<JSONObject>())
@@ -39,12 +42,17 @@ class LiveSession {
     var books by mutableStateOf(emptyList<JSONObject>())
     var shifts by mutableStateOf(emptyList<JSONObject>())
     var qrs by mutableStateOf(emptyList<JSONObject>())
+    var staff by mutableStateOf(emptyList<JSONObject>())
+    var overview by mutableStateOf<JSONObject?>(null)
     var dashboard by mutableStateOf<JSONObject?>(null)
     var incentiveEstimate by mutableStateOf<JSONObject?>(null)
     var incentives by mutableStateOf(emptyList<JSONObject>())
     var mySales by mutableStateOf(emptyList<JSONObject>())
     var saleDetail by mutableStateOf<JSONObject?>(null)
     var performance by mutableStateOf<JSONObject?>(null)
+
+    val isSuperAdmin: Boolean
+        get() = role == "super_admin"
 
     val cart = mutableStateListOf<CartLine>()
 
@@ -97,6 +105,8 @@ class LiveSession {
         books = emptyList()
         shifts = emptyList()
         qrs = emptyList()
+        staff = emptyList()
+        overview = null
         dashboard = null
         incentiveEstimate = null
         incentives = emptyList()
@@ -105,6 +115,7 @@ class LiveSession {
         performance = null
         cart.clear()
         selectedTab = LiveTab.Home
+        adminTab = AdminTab.Home
         message = ""
     }
 

@@ -1,0 +1,359 @@
+# BBT Tirupati — Complete Status Document
+
+**Purpose:** Handoff / consultation brief for further improvements (Claude or other).  
+**Date:** 2026-12-05  
+**Product:** ISKCON Tirupati BBT book inventory + stall sales (Android + NestJS API + web admin)  
+**Local repo:** `/home/radha/BBT-Application`  
+**GitHub:** `iskcon-tirupati-contest/BBT-App`  
+**Branch:** `foundation/inventory-safety`
+
+---
+
+## 1. One-line summary
+
+Production inventory (1 godown + 15 stalls, ~194,810 books) is live behind `https://api.krishnacontest.org`. A single Android app (**BBT Tirupati**) now routes **super_admin → AdminShell** and **staff/seller → seller POS**. Super-admin mobile UI and seller cart/history/performance are implemented; **real employee roster and shifts are not yet populated** (only sample accounts). Latest installed APK: **1.3.1** (`versionCode` 5). Some admin/seller work is **uncommitted** on top of commit `f0fc452`.
+
+---
+
+## 2. Goals & product direction (current intent)
+
+- **One app for all roles** (not separate seller/admin apps).
+- Near-term roles: **`super_admin`** and **staff** (staff maps to backend roles `seller` / `stall_manager` / `godown_manager`).
+- Super admin must: allocate/deallocate staff↔stalls, view godown + stall stock, manage shifts, staff, stalls, books/prices.
+- Staff must: sell (multi-line cart), receive stock, see own sales/history/performance/incentives — only when on an **open shift** they are assigned to.
+- **Do not invent prices.** Unpriced books stay visible but unsellable.
+- **Do not fake production sales** during tests; use temp DB for scenario tests.
+- Preserve opening stock totals; do not drop prod DB.
+
+---
+
+## 3. Deployment & infrastructure
+
+| Item | Value |
+|------|--------|
+| Public API | `https://api.krishnacontest.org` |
+| Public web admin | `https://krishnacontest.org/` (proxied to `bbt-web`) |
+| App server | AWS Lightsail `13.205.45.65` (SSH key: `/home/radha/Documents/BBT-App.pem`) |
+| Server path | `/home/ubuntu/apps/bbt-app` |
+| Process manager | PM2: `bbt-api` (Nest on `127.0.0.1:4000`), `bbt-web` (static/portal on `:3000`) |
+| DB | PostgreSQL on same host (`bbt_app` / user `bbt_app_user`) — `DATABASE_URL` in server env / `/tmp/bbt_prod_database_url` |
+| Migrations | `backend/migrations/001` … `004_employee_incentives` |
+| Contest site (separate) | `iskconcontest.org` on `3.7.145.44` — **not** the BBT inventory system |
+
+**Note:** Server git working tree is often behind local; backend changes were frequently **rsync’d + `npm run build` + `pm2 restart bbt-api`**. Local branch is ahead of origin; admin 1.3.x changes not fully committed/pushed.
+
+---
+
+## 4. Production data state (as of 2026-12-05)
+
+### Locations
+- **1 godown:** `BBT MAIN` — **186,528** units
+- **15 stalls:** `7th Mile, GT, KPM, KPT, PAT, PKN, PPV, RTC, SKHT, SP, SPL, SVC, SVM, VSR, ZOO` — **8,282** units combined
+- Combined opening-style total tracked historically as **194,810**
+
+### Catalog
+- Active books ~**1173**
+- Unpriced (effective STANDARD price ≤ 0) ~**660** (many may have zero stall stock)
+- PhonePe / UPI QR codes: **27** (books-purpose QRs mapped per stall)
+
+### Staff (production — incomplete roster)
+| Username | Role | Stall assignment | Notes |
+|----------|------|------------------|-------|
+| `bbt_admin` | `super_admin` | none | Primary admin |
+| `seller_gt` | `seller` | GT | Sample seller only |
+
+### Shifts / sales
+- **No production shifts** created yet
+- **No production sales** yet
+- Global incentive rule exists: **400 bps (4%)** from `2026-01-01`
+
+### What is NOT in the system yet
+- Real Tirupati employee names / phones / stall assignments
+- Daily shift schedules
+- Historical sales (greenfield after inventory import)
+
+---
+
+## 5. Credentials (current)
+
+| Account | Username | Password | Use |
+|---------|----------|----------|-----|
+| Super admin | `bbt_admin` | `admin123` | Android admin + web portal |
+| Sample seller | `seller_gt` | `SellerDemo1234!` | Android seller @ GT |
+
+Password hashing: scrypt `salt:hex` (not bcrypt). Login is case-insensitive on username; passwords trimmed on Android client.
+
+**Separate system:** `iskconcontest.org` user phone `9390232763` password was reset to `bhargavi123` (bcrypt) — unrelated to BBT app auth.
+
+---
+
+## 6. Architecture
+
+```
+Android (com.iskcon.bbt)
+    └── LiveScreen (MainActivity entry)
+          ├── Login (BBT Tirupati)
+          ├── role == super_admin → AdminShell
+          └── else → Seller bottom nav
+
+HTTPS → api.krishnacontest.org → Nginx → bbt-api :4000 → PostgreSQL
+
+Web portal → krishnacontest.org → bbt-web :3000 → same API
+```
+
+### Backend stack
+- NestJS single controller: `backend/src/main.ts`
+- Auth: bearer sessions, 12h expiry, SHA-256 token hash in `sessions`
+- Mutating ops use idempotent `operation_requests` + `requestId` (UUID) + payload hash
+- Inventory moves atomic; sales require open shift + membership + priced lines + stock
+- Incentives: rate snapshot at **shift open** (`shift_member_rates`); equal sales-credit split at **shift close**
+
+### Android stack
+- Kotlin + Jetpack Compose Material3
+- Live API client: `HttpsURLConnection` in `LiveApi.kt` (no Retrofit yet)
+- Theme: maroon / saffron / gold / cream (`Theme.kt`)
+- Signing: `keystore.properties` → `/home/radha/bbt-signing/bbt-release.jks`
+- Session persistence (1.3.1+): SharedPreferences `bbt_auth` (token + profile); pending sale outbox in `live_pending`
+
+### Orphan / legacy (not entrypoint)
+- Room local prototype: `BbtNav`, `SellerScreens`, `BbtRepository` — **not** used by `MainActivity`
+- Entry is **only** `LiveScreen`
+
+---
+
+## 7. Android app — current UX
+
+### Login
+- Brand: **BBT Tirupati** / subtitle `ISKCON Tirupati · Inventory & Sales`
+- Password eye toggle
+- Clearer 401 messages (“Invalid username or password”)
+- Restores saved session on launch (until Logout or 401)
+
+### Super Admin (`AdminShell`)
+Bottom nav: **Home | Stock | Staff | Shifts | More**
+
+| Area | Capabilities |
+|------|----------------|
+| Top bar | Username + **Logout** (always visible) |
+| Home | `/admin/overview` metrics; stall list with stock + staff counts; quick links |
+| Stock | Filter All / Godown / each stall; search title/sku/isbn/language |
+| Staff | Create staff; allocate/deallocate stalls; activate/deactivate |
+| Shifts | Create schedule; assign members; open; close (cash/UPI counts) |
+| More → Books | Search; set price; edit title/language/sku/isbn; create book |
+| More → Stalls | Add location; rename; activate/deactivate |
+| More → Profile | Identity + Logout |
+
+### Staff / Seller UI
+Bottom nav: **Home | Sell | Stock | Reports | Profile**
+
+| Area | Capabilities |
+|------|----------------|
+| Home | Stall picker, shift status banner, today’s metrics, Record New Sale |
+| Sell | Search; multi-line cart; Cash/UPI+PhonePe QR; confirm; server totals; idempotent outbox |
+| Stock | Stall stock + receive pending transfers |
+| Reports | Sales history (`/sales/mine`), performance chart (`/reports/seller-performance`), incentives |
+| Profile | Pending txn retry/resolve, Logout |
+
+**Sales gating (explicit, not silent):** no stall / no open shift / not assigned / wrong role → banner + disabled checkout.
+
+---
+
+## 8. Backend API catalog (authoritative)
+
+Base: `https://api.krishnacontest.org`  
+Auth header: `Authorization: Bearer <token>`  
+Unless noted, mutating `operation()` endpoints require `requestId` (UUID).
+
+### Auth / me
+- `POST /auth/login` `{username,password}` → `{token,id,role,username,displayName,employeeCode}`
+- `POST /auth/logout`
+- `GET /me`
+- `GET /health`
+
+### Admin overview
+- `GET /admin/overview` (super_admin) → locations, stockUnits, staffByRole, shiftsByStatus, books, stalls[]
+
+### Locations
+- `GET /locations`
+- `POST /locations` `{name,kind}` — **no** requestId
+- `POST /locations/active` `{requestId,locationId,active}`
+- `POST /locations/rename` `{requestId,locationId,name}`
+
+### Books / prices
+- `GET /books` (includes `effective_price_paise`, godown/stall qty)
+- `POST /books` — no requestId
+- `POST /books/price` `{requestId,bookId,pricePaise,effectiveFrom}`
+- `POST /books/update` `{requestId,bookId,title?,language?,sku?,isbn?,active?}`
+- `GET /reports/unpriced-stall-stock`
+
+### Stock / transfers
+- `GET /stock` (includes `isbn`, `effective_price_paise`)
+- `POST /receipts` godown receive (godown_manager or super_admin via access bypass)
+- `POST /transfers` godown→stall dispatch
+- `GET /transfers`
+- `POST /transfers/receive`
+
+### Staff
+- `POST /staff` `{username,password,role,displayName?,employeeCode?,locationIds[],incentiveRateBps?}`  
+  - `role` may be `staff` → stored as `seller`  
+  - password length ≥ 12 on create  
+  - `locationIds` may be empty
+- `GET /staff`
+- `POST /staff/locations` `{requestId,staffId,locationIds[]}` replace assignments
+- `POST /staff/active` `{requestId,staffId,active}`
+- `POST /staff/incentive-rate` `{requestId,staffId,rateBps|null}`
+
+### Shifts / incentives / QR
+- `GET /shifts`
+- `POST /shifts` schedule
+- `POST /shifts/members`
+- `POST /shifts/open` (snapshots rates)
+- `POST /shifts/close` `{requestId,shiftId,countedCashPaise,declaredUpiPaise,notes?}`
+- `POST /daily-closings`
+- `POST /incentive-rules`
+- `GET /incentives` / `POST /incentives/approve`
+- `GET /incentives/estimate?shiftId=`
+- `GET|POST /payment-qr-codes`
+
+### Sales / seller reporting
+- `POST /sales` `{requestId,locationId,shiftId,paymentMethod:cash|upi,qrCodeId?,lines:[{bookId,quantity}]}` → `{id,totalPaise}`
+- `GET /sales` (location-scoped, last 500)
+- `GET /sales/mine?from&to&locationId`
+- `GET /sales/:id` (seller: own only; stall_manager: stall; admin: all)
+- `GET /seller/dashboard?locationId=`
+- `GET /reports/seller-performance?from&to`
+
+### Imports (admin / web)
+- Full staging pipeline: `/imports`, `/imports/stage|preview|validate|approve|apply|reject`
+
+---
+
+## 9. Business rules (do not break)
+
+1. **Sale** requires: actor `seller|stall_manager`, location access, **open** shift, **shift membership**, unique books in lines, price > 0 as of shift `business_date`, sufficient stock, UPI→valid stall QR `purpose=books`.
+2. **Unpriced** → `400 Selling price not configured for <title>` (before stock deduction).
+3. **Idempotency:** same `requestId` + same actor/op/payload → replay response; mismatch → `409 Request ID reused`.
+4. **Incentives:** equal split of shift gross among members; per-member `rate_bps` from snapshot at open (employee override or global rule); never recompute historical with current rate.
+5. **Personal recorded sales** (`seller_id`) ≠ **allocated credit** (equal share) — UI must not double-count.
+6. Opening stock / reconciliation tools exist under `tools/` (`onboard_inventory.py`, `reconcile_products.py`) — keep Excel/credentials out of git.
+
+---
+
+## 10. Testing done
+
+### Temp-DB seller suite (45/45)
+Isolated DB `bbt_seller_tmp_*` on app server, API on `:4107`. Covered:
+- No open shift / not assigned / assigned open
+- Multi-line cash + UPI
+- Insufficient stock, unpriced block
+- Idempotent retry + conflict
+- Sales mine + unauthorized detail
+- Equal credit, override rate snapshot vs post-open rate change
+- Close → final/approved incentives
+
+Results file: `/home/radha/Desktop/BBT-Launch/bbt_seller_test_results.json`
+
+### Production
+- Admin overview smoke OK after deploy
+- Android login/install verified on physical device (I2219)
+- **No fake prod sales** created for testing
+
+---
+
+## 11. APK / versions
+
+| Version | versionCode | Path | Notes |
+|---------|-------------|------|--------|
+| 1.1.0 | 2 | `Desktop/BBT-Launch/BBT-1.1.0-release.apk` | Earlier seller live screen |
+| 1.2.0 | 3 | `BBT-1.2.0-release.apk` | Full seller nav + cart |
+| 1.3.0 | 4 | `BBT-1.3.0-release.apk` | Super admin shell |
+| **1.3.1** | **5** | **`BBT-1.3.1-release.apk`** | **Logout top bar + session persistence** |
+
+Package ID: `com.iskcon.bbt` (upgradeable installs with same signing key).
+
+---
+
+## 12. Git / sync status (important for Claude)
+
+| Location | State |
+|----------|--------|
+| Local HEAD commit | `f0fc452` — seller workflow + reporting APIs |
+| Local uncommitted | Admin UI files, session persistence, logout UX, backend admin endpoints, version 1.3.1 |
+| Origin | Branch ahead by ≥1; admin work may not be pushed |
+| Server checkout | Often still at `78e05b6` in git, but **running API includes rsynced admin endpoints** |
+
+**Recommendation before more work:** commit + push local admin/seller fixes; sync server repo to same commit.
+
+---
+
+## 13. Key source files
+
+### Backend
+- `backend/src/main.ts` — all HTTP APIs
+- `backend/migrations/001_initial.sql` … `004_employee_incentives.sql`
+- `backend/src/bootstrap-admin.ts`
+
+### Android (live)
+- `MainActivity.kt` → `LiveScreen`
+- `ui/screens/live/LiveScreen.kt` — login, routing, session restore
+- `LiveApi.kt`, `LiveSession.kt`
+- Seller: `LiveHomeTab`, `LiveSellTab`, `LiveStockTab`, `LiveReportsTab`, `LiveProfileTab`
+- Admin: `AdminShell`, `AdminHomeTab`, `AdminStockTab`, `AdminStaffTab`, `AdminShiftsTab`, `AdminBooksTab`, `AdminStallsTab`
+- `ui/theme/Theme.kt` — brand colors
+
+### Web
+- `web/app.js`, `web/index.html`, `web/style.css` — browser admin portal (parallel to Android admin)
+
+### Tools / launch pack
+- `tools/onboard_inventory.py`, `tools/reconcile_products.py`
+- `/home/radha/Desktop/BBT-Launch/` — APKs, ADMIN_INSTRUCTIONS, reports, screenshots
+
+---
+
+## 14. Known gaps / improvement candidates
+
+1. **Real staff onboarding** — import/create all Tirupati employees + stall allocations.
+2. **Shift operations UX** — simplify times for IST; bulk open/close; validation messages.
+3. **Role model simplification** — product wants “superadmin + staff”; backend still has seller/stall_manager/godown_manager/auditor.
+4. **Godown transfer UI on Android admin** — API exists; admin mobile stock view is read-heavy; dispatch/receive may need first-class admin actions.
+5. **Commit/push/deploy alignment** — avoid rsync-only drift.
+6. **Seller still sample-only** — cannot demo full sell flow on prod until shift opened with assigned staff.
+7. **660 unpriced books** — price only when known; don’t invent.
+8. **Offline / MVVM / Retrofit** — not adopted; Compose + direct HTTPS only.
+9. **Session length** — 12h server sessions; client persists token until logout/401.
+10. **Web + Android feature parity** — web portal still useful; Android admin catching up.
+11. **Password policy** — create-staff requires 12+ chars; admin password was shortened to `admin123` via DB update (login allows it).
+12. **Automated device UI tests** — manual/adb only so far.
+
+---
+
+## 15. Suggested next build order
+
+1. Commit & push all local 1.3.1 work; deploy from git on server.
+2. Load real employee list → create staff → allocate stalls.
+3. Admin: open today’s shifts per stall with members.
+4. Pilot sell on one stall (GT) with real priced SKUs.
+5. Harden staff-only UX (hide admin concepts; clearer shift onboarding).
+6. Address unpriced stall-critical SKUs via admin Books / web Unpriced report.
+
+---
+
+## 16. Quick commands
+
+```bash
+# API health
+curl -sS https://api.krishnacontest.org/health
+
+# SSH app server
+ssh -i /home/radha/Documents/BBT-App.pem ubuntu@13.205.45.65
+
+# Restart API after sync
+cd /home/ubuntu/apps/bbt-app/backend && npm run build && pm2 restart bbt-api
+
+# Install APK
+adb install -r /home/radha/Desktop/BBT-Launch/BBT-1.3.1-release.apk
+```
+
+---
+
+*End of status document.*

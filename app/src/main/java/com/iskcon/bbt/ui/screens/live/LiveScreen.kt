@@ -20,9 +20,12 @@ import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.Inventory
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.PointOfSale
+import androidx.compose.material.icons.filled.Visibility
+import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
@@ -43,7 +46,10 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.VisualTransformation
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.ui.unit.dp
 import com.iskcon.bbt.R
 import kotlinx.coroutines.launch
@@ -53,10 +59,27 @@ import org.json.JSONObject
 fun LiveScreen() {
     val context = LocalContext.current
     val prefs = remember { context.getSharedPreferences("live_pending", 0) }
+    val authPrefs = remember { context.getSharedPreferences("bbt_auth", 0) }
     val scope = rememberCoroutineScope()
     val session = remember { LiveSession() }
     var username by remember { mutableStateOf("") }
     var password by remember { mutableStateOf("") }
+    var restoring by remember { mutableStateOf(true) }
+
+    fun saveAuth() {
+        authPrefs.edit()
+            .putString("token", session.token)
+            .putString("id", session.actorId)
+            .putString("role", session.role)
+            .putString("username", session.username)
+            .putString("displayName", session.displayName)
+            .putString("employeeCode", session.employeeCode)
+            .apply()
+    }
+
+    fun clearAuth() {
+        authPrefs.edit().clear().apply()
+    }
 
     fun run(action: suspend () -> Unit) {
         if (session.busy) return
@@ -66,7 +89,13 @@ fun LiveScreen() {
             try {
                 action()
             } catch (e: Exception) {
-                session.message = e.message ?: "Connection failed"
+                if (e is ApiError && e.status == 401 && session.token.isNotEmpty()) {
+                    clearAuth()
+                    session.clearSessionData()
+                    session.message = "Session expired. Please login again."
+                } else {
+                    session.message = e.message ?: "Connection failed"
+                }
             } finally {
                 session.busy = false
             }
@@ -80,14 +109,23 @@ fun LiveScreen() {
         session.books = rows(request("/books", session.token))
         session.shifts = rows(request("/shifts", session.token))
         session.qrs = rows(request("/payment-qr-codes", session.token))
+        if (session.isSuperAdmin) {
+            session.staff = rows(request("/staff", session.token))
+            session.overview = JSONObject(request("/admin/overview", session.token))
+        }
         try {
             session.applyMe(JSONObject(request("/me", session.token)))
         } catch (_: Exception) {
             // /me may lag behind login response fields
         }
+        if (session.isSuperAdmin && session.staff.isEmpty()) {
+            session.staff = rows(request("/staff", session.token))
+            session.overview = JSONObject(request("/admin/overview", session.token))
+        }
     }
 
     suspend fun refreshDashboard() {
+        if (session.isSuperAdmin) return
         if (session.stallId.isEmpty()) {
             session.dashboard = null
             session.incentiveEstimate = null
@@ -118,6 +156,19 @@ fun LiveScreen() {
         refreshDashboard()
     }
 
+    fun logout() {
+        run {
+            try {
+                request("/auth/logout", session.token, JSONObject())
+            } catch (_: Exception) {
+            }
+            clearAuth()
+            session.clearSessionData()
+            username = ""
+            password = ""
+        }
+    }
+
     suspend fun submit(path: String, body: JSONObject): JSONObject {
         if (session.pending.isNotEmpty()) throw IllegalStateException("Resolve pending transaction first")
         val saved = JSONObject().put("path", path).put("actor", session.actorId).put("payload", body)
@@ -135,6 +186,41 @@ fun LiveScreen() {
 
     LaunchedEffect(Unit) {
         session.pending = prefs.getString("body", "") ?: ""
+        val savedToken = authPrefs.getString("token", "").orEmpty()
+        if (savedToken.isNotEmpty() && session.token.isEmpty()) {
+            session.token = savedToken
+            session.actorId = authPrefs.getString("id", "").orEmpty()
+            session.role = authPrefs.getString("role", "").orEmpty()
+            session.username = authPrefs.getString("username", "").orEmpty()
+            session.displayName = authPrefs.getString("displayName", "").orEmpty()
+            session.employeeCode = authPrefs.getString("employeeCode", "").orEmpty()
+            try {
+                refreshAll()
+                saveAuth()
+            } catch (e: Exception) {
+                clearAuth()
+                session.clearSessionData()
+                if (e is ApiError && e.status == 401) {
+                    session.message = "Session expired. Please login again."
+                } else {
+                    session.message = e.message ?: "Could not restore session"
+                }
+            }
+        }
+        restoring = false
+    }
+
+    if (restoring) {
+        Column(
+            Modifier.fillMaxSize().statusBarsPadding(),
+            verticalArrangement = Arrangement.Center,
+            horizontalAlignment = Alignment.CenterHorizontally
+        ) {
+            CircularProgressIndicator()
+            Spacer(Modifier.height(12.dp))
+            Text("Starting BBT Tirupati…")
+        }
+        return
     }
 
     if (session.token.isEmpty()) {
@@ -147,17 +233,32 @@ fun LiveScreen() {
             onPassword = { password = it },
             onLogin = {
                 run {
+                    val user = username.trim()
+                    val pass = password.trim()
                     val r = JSONObject(
                         request(
                             "/auth/login",
-                            body = JSONObject().put("username", username).put("password", password)
+                            body = JSONObject().put("username", user).put("password", pass)
                         )
                     )
                     session.applyLogin(r)
+                    saveAuth()
+                    username = user
                     password = ""
                     refreshAll()
                 }
             }
+        )
+        return
+    }
+
+    if (session.isSuperAdmin) {
+        AdminShell(
+            session = session,
+            run = ::run,
+            submit = { path, body -> submit(path, body) },
+            refreshAll = { refreshAll() },
+            onLogout = { logout() }
         )
         return
     }
@@ -260,17 +361,7 @@ fun LiveScreen() {
                     prefs = prefs,
                     refreshAll = { refreshAll() },
                     run = ::run,
-                    onLogout = {
-                        run {
-                            try {
-                                request("/auth/logout", session.token, JSONObject())
-                            } catch (_: Exception) {
-                            }
-                            session.clearSessionData()
-                            username = ""
-                            password = ""
-                        }
-                    }
+                    onLogout = { logout() }
                 )
             }
             if (session.message.isNotEmpty()) {
@@ -295,6 +386,7 @@ private fun LoginPane(
     onPassword: (String) -> Unit,
     onLogin: () -> Unit
 ) {
+    var passwordVisible by remember { mutableStateOf(false) }
     Column(
         Modifier
             .fillMaxSize()
@@ -313,9 +405,9 @@ private fun LoginPane(
             modifier = Modifier.size(140.dp)
         )
         Spacer(Modifier.height(16.dp))
-        Text("BBT Seller", style = MaterialTheme.typography.headlineMedium)
+        Text("BBT Tirupati", style = MaterialTheme.typography.headlineMedium)
         Text(
-            "Book Stall POS",
+            "ISKCON Tirupati · Inventory & Sales",
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant
         )
@@ -332,8 +424,17 @@ private fun LoginPane(
             password,
             onPassword,
             label = { Text("Password") },
-            visualTransformation = PasswordVisualTransformation(),
             singleLine = true,
+            visualTransformation = if (passwordVisible) VisualTransformation.None else PasswordVisualTransformation(),
+            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
+            trailingIcon = {
+                IconButton(onClick = { passwordVisible = !passwordVisible }) {
+                    Icon(
+                        imageVector = if (passwordVisible) Icons.Filled.VisibilityOff else Icons.Filled.Visibility,
+                        contentDescription = if (passwordVisible) "Hide password" else "Show password"
+                    )
+                }
+            },
             modifier = Modifier.fillMaxWidth()
         )
         Spacer(Modifier.height(16.dp))

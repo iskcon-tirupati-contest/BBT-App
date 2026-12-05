@@ -10,7 +10,20 @@ import javax.net.ssl.HttpsURLConnection
 
 const val LIVE_API_BASE = "https://api.krishnacontest.org"
 
-class ApiError(val status: Int) : Exception("Server rejected request (HTTP $status)")
+class ApiError(val status: Int, val body: String = "") : Exception(
+    when {
+        status == 401 && body.contains("Invalid credentials", ignoreCase = true) ->
+            "Invalid username or password"
+        status == 401 -> "Session expired or unauthorized (HTTP 401)"
+        status == 403 -> "Not allowed for this account (HTTP 403)"
+        status == 429 -> "Too many login attempts; wait a minute and retry"
+        body.isNotBlank() -> {
+            val msg = runCatching { JSONObject(body).optString("message") }.getOrNull().orEmpty()
+            if (msg.isNotBlank()) "$msg (HTTP $status)" else "Server rejected request (HTTP $status)"
+        }
+        else -> "Server rejected request (HTTP $status)"
+    }
+)
 
 suspend fun request(path: String, token: String = "", body: JSONObject? = null): String =
     withContext(Dispatchers.IO) {
@@ -27,7 +40,10 @@ suspend fun request(path: String, token: String = "", body: JSONObject? = null):
                 c.outputStream.use { it.write(body.toString().toByteArray(Charsets.UTF_8)) }
             }
             val status = c.responseCode
-            if (status !in 200..299) throw ApiError(status)
+            if (status !in 200..299) {
+                val err = (c.errorStream ?: c.inputStream)?.bufferedReader()?.use { it.readText() }.orEmpty()
+                throw ApiError(status, err)
+            }
             c.inputStream.bufferedReader().use { it.readText() }
         } finally {
             c.disconnect()
