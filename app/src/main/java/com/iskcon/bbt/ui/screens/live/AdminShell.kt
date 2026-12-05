@@ -61,8 +61,8 @@ fun AdminShell(
                 NavigationBarItem(
                     selected = session.adminTab == AdminTab.Stock,
                     onClick = { session.adminTab = AdminTab.Stock },
-                    icon = { Icon(Icons.Filled.Inventory, contentDescription = "Stock") },
-                    label = { Text("Stock") }
+                    icon = { Icon(Icons.Filled.Inventory, contentDescription = "Inventory") },
+                    label = { Text("Inventory") }
                 )
                 NavigationBarItem(
                     selected = session.adminTab == AdminTab.Staff,
@@ -141,9 +141,11 @@ fun AdminShell(
                     onOpenShifts = { session.adminTab = AdminTab.Shifts },
                     onOpenBooks = { session.adminTab = AdminTab.Books }
                 )
-                AdminTab.Stock -> AdminStockTab(
+                AdminTab.Stock -> InventoryWorkspace(
                     session = session,
-                    onRefresh = { run { refreshAll() } }
+                    run = run,
+                    submit = submit,
+                    refreshAll = refreshAll
                 )
                 AdminTab.Staff -> AdminStaffTab(
                     session = session,

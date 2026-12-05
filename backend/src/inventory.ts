@@ -62,6 +62,12 @@ const TRANSFER_SCOPE = `($2 IN ('super_admin','auditor') OR EXISTS(SELECT 1 FROM
 
 @Controller()
 export class InventoryApi {
+  /** All active locations (names only) so any staff member can pick a transfer destination, e.g. a stall returning to the godown. */
+  @Get('locations/directory') async directory(@Headers('authorization') h: string) {
+    await auth(h);
+    return (await pool.query('SELECT id, name, kind FROM locations WHERE active ORDER BY kind, name')).rows;
+  }
+
   // ---------- Challans ----------
 
   /** One row per transfer line (shape kept compatible with the Android receive screen). */

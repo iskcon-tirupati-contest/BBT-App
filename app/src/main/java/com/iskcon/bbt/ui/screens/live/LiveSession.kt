@@ -19,6 +19,10 @@ enum class LiveTab { Home, Sell, Stock, Reports, Profile }
 
 enum class AdminTab { Home, Stock, Staff, Shifts, Books, Stalls, Profile }
 
+enum class InventorySection(val label: String) {
+    Stock("Stock"), Receive("Receive"), Dispatch("Dispatch"), Challans("Challans"), Counts("Counts"), Ledger("Ledger")
+}
+
 enum class ReportsSection { SalesHistory, Performance, Incentives }
 
 class LiveSession {
@@ -51,6 +55,13 @@ class LiveSession {
     var saleDetail by mutableStateOf<JSONObject?>(null)
     var performance by mutableStateOf<JSONObject?>(null)
 
+    var inventorySection by mutableStateOf(InventorySection.Stock)
+    /** All active locations (id, name, kind) from /locations/directory, used for transfer destinations. */
+    var directory by mutableStateOf(emptyList<JSONObject>())
+    var stockCounts by mutableStateOf(emptyList<JSONObject>())
+    var countDetail by mutableStateOf<JSONObject?>(null)
+    var ledger by mutableStateOf<JSONObject?>(null)
+
     val isSuperAdmin: Boolean
         get() = role == "super_admin"
 
@@ -69,6 +80,19 @@ class LiveSession {
             val members = openShift?.optJSONArray("member_ids") ?: return false
             return jsonArrayIds(members).contains(actorId)
         }
+
+    val isGodownKeeper: Boolean
+        get() = role == "godown_manager"
+
+    /** Locations this user may act on: every active location for admin, assigned ones otherwise. */
+    val workLocations: List<JSONObject>
+        get() = if (isSuperAdmin && directory.isNotEmpty()) directory else locations
+
+    fun locationName(id: String): String =
+        (directory + locations).firstOrNull { it.optString("id") == id }?.optString("name") ?: "Unknown location"
+
+    fun stockAt(locationId: String, bookId: String): Int =
+        stock.firstOrNull { it.optString("location_id") == locationId && it.optString("book_id") == bookId }?.optInt("quantity") ?: 0
 
     val canSellRole: Boolean
         get() = role in listOf("seller", "stall_manager")
@@ -113,6 +137,11 @@ class LiveSession {
         mySales = emptyList()
         saleDetail = null
         performance = null
+        directory = emptyList()
+        stockCounts = emptyList()
+        countDetail = null
+        ledger = null
+        inventorySection = InventorySection.Stock
         cart.clear()
         selectedTab = LiveTab.Home
         adminTab = AdminTab.Home

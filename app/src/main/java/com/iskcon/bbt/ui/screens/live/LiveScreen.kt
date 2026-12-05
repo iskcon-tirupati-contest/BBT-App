@@ -109,6 +109,7 @@ fun LiveScreen() {
         session.books = rows(request("/books", session.token))
         session.shifts = rows(request("/shifts", session.token))
         session.qrs = rows(request("/payment-qr-codes", session.token))
+        session.directory = runCatching { rows(request("/locations/directory", session.token)) }.getOrDefault(session.locations)
         if (session.isSuperAdmin) {
             session.staff = rows(request("/staff", session.token))
             session.overview = JSONObject(request("/admin/overview", session.token))
@@ -125,7 +126,7 @@ fun LiveScreen() {
     }
 
     suspend fun refreshDashboard() {
-        if (session.isSuperAdmin) return
+        if (session.isSuperAdmin || session.isGodownKeeper) return
         if (session.stallId.isEmpty()) {
             session.dashboard = null
             session.incentiveEstimate = null
@@ -262,6 +263,16 @@ fun LiveScreen() {
         )
         return
     }
+    if (session.isGodownKeeper) {
+        GodownShell(
+            session = session,
+            run = ::run,
+            submit = { path, body -> submit(path, body) },
+            refreshAll = { refreshAll() },
+            onLogout = { logout() }
+        )
+        return
+    }
 
     Scaffold(
         modifier = Modifier
@@ -343,14 +354,9 @@ fun LiveScreen() {
                 )
                 LiveTab.Stock -> StockTab(
                     session = session,
-                    onRefresh = { run { refreshAll() } },
-                    onReceive = { body ->
-                        run {
-                            val response = submit("/transfers/receive", body)
-                            session.message = "Receipt recorded: ${response.optString("id")}"
-                            refreshAll()
-                        }
-                    }
+                    run = ::run,
+                    submit = { path, body -> submit(path, body) },
+                    refreshAll = { refreshAll() }
                 )
                 LiveTab.Reports -> ReportsTab(
                     session = session,

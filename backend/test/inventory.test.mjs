@@ -55,6 +55,8 @@ test('dispatch challan, partial receive, receive-all auto-closes', async () => {
 });
 
 test('stall returns to godown; only godown keeper receives it', async () => {
+  const dir = await ok(get('/locations/directory', S.seller));
+  assert.ok(dir.some(l => l.id === S.g && l.kind === 'godown')); // seller can find the godown to return to
   const r = await ok(post('/transfers/batch', { requestId: rid(), sourceId: S.a, destinationId: S.g, lines: lines([S.x, 3]) }, S.seller));
   assert.equal(r.kind, 'return');
   assert.equal(await qtyAt(S.a, S.x), 7);

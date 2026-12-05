@@ -14,21 +14,26 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import org.json.JSONObject
-import java.util.UUID
 
+/** Stall staff: available stock, incoming challans to receive, and returns to the godown. */
 @Composable
 fun StockTab(
     session: LiveSession,
-    onRefresh: () -> Unit,
-    onReceive: (JSONObject) -> Unit
+    run: (suspend () -> Unit) -> Unit,
+    submit: suspend (String, JSONObject) -> JSONObject,
+    refreshAll: suspend () -> Unit
 ) {
     var search by remember { mutableStateOf("") }
+    var showReturn by remember { mutableStateOf(false) }
+    var returnNotes by remember { mutableStateOf("") }
+    val returnLines = remember(session.stallId) { mutableStateListOf<LineDraft>() }
 
     val available = session.stallStock.filter { row ->
         row.optInt("quantity") > 0 && (
@@ -36,41 +41,34 @@ fun StockTab(
                 row.optString(k).contains(search, ignoreCase = true)
             }
         )
+    }.sortedBy { it.optString("title") }
+    val challans = groupChallans(session.transfers)
+    val incoming = challans.filter { it.first.optString("destination_id") == session.stallId && it.first.isNull("closed_at") }
+    val outgoingOpen = challans.filter { it.first.optString("source_id") == session.stallId && it.first.isNull("closed_at") }
+    val history = challans.filter {
+        (it.first.optString("destination_id") == session.stallId || it.first.optString("source_id") == session.stallId) && !it.first.isNull("closed_at")
     }
-    val pendingIncoming = session.transfers.filter {
-        it.optString("destination_id") == session.stallId &&
-            it.isNull("closed_at") &&
-            it.optInt("dispatched") > it.optInt("received") + it.optInt("restored")
-    }
-    val receiptHistory = session.transfers.filter {
-        it.optString("destination_id") == session.stallId && it.optInt("received") > 0
-    }
+    val godowns = session.directory.filter { it.optString("kind") == "godown" }
 
     Column(
-        Modifier
-            .fillMaxSize()
-            .verticalScroll(rememberScrollState())
-            .padding(16.dp),
+        Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
         Text("Stock", style = MaterialTheme.typography.headlineMedium)
         if (session.stallId.isEmpty()) {
-            Text("Select a stall on Home first.", color = MaterialTheme.colorScheme.onSurfaceVariant)
-            return
+            Muted("Select a stall on Home first.")
+            return@Column
         }
 
-        OutlinedTextField(
-            search,
-            { search = it },
-            label = { Text("Search available stock") },
-            singleLine = true,
-            modifier = Modifier.fillMaxWidth()
-        )
-
-        Text("Available", style = MaterialTheme.typography.titleMedium)
-        if (available.isEmpty()) {
-            Text("No available stock", color = MaterialTheme.colorScheme.onSurfaceVariant)
+        SectionTitle("Incoming challans (${incoming.size})")
+        if (incoming.isEmpty()) Muted("Nothing waiting to be received")
+        incoming.forEach { (header, lines) ->
+            ChallanCard(session, header, lines, canReceive = true, run = run, submit = submit, refreshAll = refreshAll)
         }
+
+        SectionTitle("Available (${available.size} titles)")
+        OutlinedTextField(search, { search = it }, label = { Text("Search available stock") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+        if (available.isEmpty()) Muted("No available stock")
         available.forEach { row ->
             val price = effectivePricePaise(row)
             Text(
@@ -80,55 +78,49 @@ fun StockTab(
             )
         }
 
-        Text("Pending incoming transfers", style = MaterialTheme.typography.titleMedium)
-        if (pendingIncoming.isEmpty()) {
-            Text("No pending receipts", color = MaterialTheme.colorScheme.onSurfaceVariant)
-        }
-        pendingIncoming.forEach { t ->
-            val remaining = t.optInt("dispatched") - t.optInt("received")
-            val title = session.bookTitle(t.optString("book_id"))
-            var received by remember(t.optString("id"), t.optString("book_id")) {
-                mutableStateOf(remaining.toString())
-            }
-            Text("$title • Pending: $remaining")
-            OutlinedTextField(
-                received,
-                { received = it },
-                label = { Text("Quantity received") },
-                singleLine = true,
-                modifier = Modifier.fillMaxWidth()
-            )
+        SectionTitle("Return to godown")
+        if (!showReturn) {
+            TextButton(onClick = { showReturn = true }) { Text("Start a return") }
+        } else if (godowns.isEmpty()) {
+            Muted("Godown not found. Refresh and try again.")
+        } else {
+            val godownId = godowns.first().optString("id")
+            Muted("Books leave this stall now; the godown confirms receipt. Going to: ${godowns.first().optString("name")}")
+            BookLinePicker(bookOptionsFromStock(session, session.stallId), returnLines)
+            OutlinedTextField(returnNotes, { returnNotes = it }, label = { Text("Reason (damaged, slow-moving…)") }, modifier = Modifier.fillMaxWidth())
             Button(
-                enabled = !session.busy && session.pending.isEmpty() &&
-                    session.role in listOf("seller", "stall_manager", "super_admin"),
+                enabled = !session.busy && session.pending.isEmpty() && returnLines.isNotEmpty(),
                 onClick = {
-                    val q = received.toIntOrNull()?.takeIf { it in 1..remaining }
-                        ?: run {
-                            session.message = "Invalid receipt quantity"
-                            return@Button
-                        }
-                    onReceive(
-                        JSONObject()
-                            .put("requestId", UUID.randomUUID().toString())
-                            .put("transferId", t.getString("id"))
-                            .put("bookId", t.getString("book_id"))
-                            .put("quantity", q)
-                    )
+                    val arr = linesToJson(session, returnLines) ?: return@Button
+                    val body = JSONObject().put("requestId", newRequestId()).put("sourceId", session.stallId)
+                        .put("destinationId", godownId).put("notes", returnNotes.trim()).put("lines", arr)
+                    run {
+                        val r = submit("/transfers/batch", body)
+                        session.message = "Return challan #${r.optLong("challanNo")} sent to godown"
+                        returnLines.clear(); returnNotes = ""; showReturn = false
+                        refreshAll()
+                    }
                 }
-            ) { Text("Confirm receipt") }
+            ) { Text("Send return") }
+            TextButton(onClick = { showReturn = false; returnLines.clear() }) { Text("Cancel") }
         }
 
-        Text("Receipt history (this stall)", style = MaterialTheme.typography.titleMedium)
-        if (receiptHistory.isEmpty()) {
-            Text("No receipts yet", color = MaterialTheme.colorScheme.onSurfaceVariant)
+        if (outgoingOpen.isNotEmpty()) {
+            SectionTitle("Sent, awaiting godown (${outgoingOpen.size})")
+            outgoingOpen.forEach { (header, lines) ->
+                ChallanCard(session, header, lines, canReceive = false, run = run, submit = submit, refreshAll = refreshAll)
+            }
         }
-        receiptHistory.take(40).forEach { t ->
-            Text(
-                "${session.bookTitle(t.optString("book_id"))} • received ${t.optInt("received")} / dispatched ${t.optInt("dispatched")}",
-                style = MaterialTheme.typography.bodySmall
+
+        SectionTitle("Recent challans")
+        if (history.isEmpty()) Muted("No completed challans yet")
+        history.take(20).forEach { (header, lines) ->
+            Muted(
+                "${istTime(header.optString("created_at"))} • ${header.optString("source_name")} → ${header.optString("destination_name")} • " +
+                    "${lines.sumOf { it.optInt("received") }}/${lines.sumOf { it.optInt("dispatched") }} received"
             )
         }
 
-        TextButton(onClick = onRefresh) { Text("Refresh") }
+        TextButton(onClick = { run { refreshAll() } }) { Text("Refresh") }
     }
 }
