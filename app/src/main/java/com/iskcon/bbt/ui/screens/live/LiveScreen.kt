@@ -110,6 +110,7 @@ fun LiveScreen() {
         session.shifts = rows(request("/shifts", session.token))
         session.qrs = rows(request("/payment-qr-codes", session.token))
         session.directory = runCatching { rows(request("/locations/directory", session.token)) }.getOrDefault(session.locations)
+        session.razorpayEnabled = runCatching { JSONObject(request("/payments/config", session.token)).optBoolean("razorpay") }.getOrDefault(false)
         if (session.isSuperAdmin) {
             session.staff = rows(request("/staff", session.token))
             session.overview = JSONObject(request("/admin/overview", session.token))
@@ -340,7 +341,9 @@ fun LiveScreen() {
                 )
                 LiveTab.Sell -> SellTab(
                     session = session,
-                    onRefresh = { run { refreshAll() } },
+                    run = ::run,
+                    submit = { path, body -> submit(path, body) },
+                    refreshAll = { refreshAll() },
                     onSubmitSale = { body ->
                         run {
                             val response = submit("/sales", body)

@@ -1,0 +1,298 @@
+// Checkout: the shared sale writer, barcode lookup/linking and Razorpay dynamic UPI QR payments.
+//
+// Razorpay flow: start() validates the cart and asks Razorpay for a single-use QR for the exact amount.
+// The sale is written only when Razorpay reports a captured payment, either through the signed webhook
+// or when the app polls (the server asks Razorpay directly), so a seller can never mark UPI paid by hand.
+// Anything that cannot be turned into a sale (amount mismatch, stock gone, shift closed) becomes
+// 'needs_review' for an admin instead of being lost.
+import { Body, Controller, Get, Post, Headers, Param, Query, Req, BadRequestException, ConflictException, ForbiddenException, NotFoundException, ServiceUnavailableException, UnauthorizedException } from '@nestjs/common';
+import type { RawBodyRequest } from '@nestjs/common';
+import { createHmac, timingSafeEqual } from 'node:crypto';
+import { pool, uuid, qty, auth, admin, access, location, move, operation, tx, num } from './core';
+import type { Actor, PoolClient } from './core';
+
+export type SaleLine = { book: string; q: number };
+
+/** Validates [{bookId, quantity}] (max 100), sorted by book so row locks are taken in a stable order. */
+export function parseSaleLines(v: any): SaleLine[] {
+  if (!Array.isArray(v) || !v.length || v.length > 100) throw new BadRequestException('lines must have 1-100 entries');
+  const lines = v.map((x: any) => ({ book: uuid(x?.bookId), q: qty(x?.quantity) })).sort((x, y) => x.book.localeCompare(y.book));
+  if (new Set(lines.map(l => l.book)).size !== lines.length) throw new BadRequestException('Duplicate book');
+  return lines;
+}
+
+const PRICE_AT = `SELECT b.title, COALESCE((SELECT p.price_paise FROM product_prices p JOIN price_lists pl ON pl.id=p.price_list_id
+  WHERE p.book_id=b.id AND pl.name='STANDARD' AND pl.active AND p.effective_from<=$2 ORDER BY p.effective_from DESC LIMIT 1), b.price_paise) AS price_paise
+  FROM books b WHERE b.id=$1 AND b.active`;
+
+async function priced(c: PoolClient, book: string, businessDate: any): Promise<{ title: string; price: number }> {
+  const r = (await c.query(PRICE_AT, [book, businessDate])).rows[0];
+  if (!r) throw new BadRequestException('Invalid book');
+  if (!Number.isSafeInteger(r.price_paise) || r.price_paise <= 0) throw new BadRequestException('Selling price not configured for ' + r.title);
+  return { title: r.title, price: r.price_paise };
+}
+
+/** Locks the open shift and checks the seller is a member. */
+async function openShiftFor(c: PoolClient, sellerId: string, locationId: string, shiftId: string) {
+  await location(c, locationId, 'stall');
+  const shift = (await c.query('SELECT * FROM shifts WHERE id=$1 AND location_id=$2 FOR UPDATE', [shiftId, locationId])).rows[0];
+  if (!shift || shift.status !== 'open') throw new ConflictException('Open shift required');
+  if (!(await c.query('SELECT 1 FROM shift_members WHERE shift_id=$1 AND staff_id=$2', [shiftId, sellerId])).rowCount) throw new ForbiddenException('Not a shift member');
+  return shift;
+}
+
+/**
+ * Writes a sale, its lines, stock movements and the payment. Caller has already checked the actor may sell
+ * at this stall. expectedTotal (Razorpay) aborts the sale if prices changed after the QR was shown.
+ */
+export async function insertSale(c: PoolClient, a: Actor, p: {
+  id: string; locationId: string; shiftId: string; method: 'cash' | 'upi'; lines: SaleLine[];
+  qrCodeId?: string | null; razorpayPaymentId?: string | null; expectedTotal?: number;
+}): Promise<number> {
+  const shift = await openShiftFor(c, a.id, p.locationId, p.shiftId);
+  if (p.qrCodeId && !(await c.query("SELECT 1 FROM payment_qr_codes WHERE id=$1 AND location_id=$2 AND purpose='books' AND active_from<=now() AND (active_until IS NULL OR active_until>now())", [p.qrCodeId, p.locationId])).rowCount)
+    throw new BadRequestException('Invalid stall QR');
+  await c.query('INSERT INTO sales(id,location_id,seller_id,payment_method,shift_id) VALUES($1,$2,$3,$4,$5)', [p.id, p.locationId, a.id, p.method, p.shiftId]);
+  let total = 0;
+  for (const x of p.lines) {
+    const book = await priced(c, x.book, shift.business_date);
+    await move(c, a, p.locationId, x.book, -x.q, 'sale', p.id);
+    await c.query('INSERT INTO sale_lines VALUES($1,$2,$3,$4,$5)', [p.id, x.book, x.q, book.price, book.title]);
+    total += x.q * book.price;
+  }
+  if (!Number.isSafeInteger(total) || total <= 0) throw new BadRequestException('Invalid sale total');
+  if (p.expectedTotal !== undefined && total !== p.expectedTotal) throw new ConflictException(`Price changed: paid ${p.expectedTotal}, cart now ${total} paise`);
+  await c.query('INSERT INTO sale_payments(sale_id,method,amount_paise,qr_code_id,razorpay_payment_id) VALUES($1,$2,$3,$4,$5)',
+    [p.id, p.method, total, p.qrCodeId ?? null, p.razorpayPaymentId ?? null]);
+  return total;
+}
+
+// ---------- barcodes ----------
+
+export function normalizeCode(v: any): string {
+  const s = String(v ?? '').toUpperCase().replace(/[^0-9A-Z]/g, '');
+  if (s.length < 4 || s.length > 64) throw new BadRequestException('Invalid barcode');
+  return s;
+}
+
+/** A printed EAN-13 (978…) and the ISBN-10 stored in the catalogue are the same book: try both forms. */
+export function barcodeCandidates(code: string): string[] {
+  const out = [code];
+  if (/^97[89]\d{10}$/.test(code) && code.startsWith('978')) {
+    const core = code.slice(3, 12);
+    const sum = [...core].reduce((s, d, i) => s + Number(d) * (10 - i), 0);
+    const check = (11 - (sum % 11)) % 11;
+    out.push(core + (check === 10 ? 'X' : String(check)));
+  } else if (/^\d{9}[\dX]$/.test(code)) {
+    const core = '978' + code.slice(0, 9);
+    const sum = [...core].reduce((s, d, i) => s + Number(d) * (i % 2 ? 3 : 1), 0);
+    out.push(core + String((10 - (sum % 10)) % 10));
+  }
+  return out;
+}
+
+/** Books matching any candidate code: linked barcodes, or the catalogue ISBN itself (books added after seeding). */
+const BOOK_BY_CODE = `SELECT * FROM (
+  SELECT bc.code, b.id AS book_id, b.title, b.language, b.sku FROM book_barcodes bc JOIN books b ON b.id=bc.book_id WHERE bc.code = ANY($1::text[]) AND b.active
+  UNION
+  SELECT upper(regexp_replace(b.isbn,'[^0-9A-Za-z]','','g')), b.id, b.title, b.language, b.sku FROM books b
+   WHERE b.isbn IS NOT NULL AND upper(regexp_replace(b.isbn,'[^0-9A-Za-z]','','g')) = ANY($1::text[]) AND b.active) m`;
+
+// ---------- Razorpay ----------
+
+const ORDER_MINUTES = 15;
+const rzpKey = () => process.env.RAZORPAY_KEY_ID || '';
+const rzpSecret = () => process.env.RAZORPAY_KEY_SECRET || '';
+export const razorpayEnabled = () => !!(rzpKey() && rzpSecret());
+
+async function rzp(method: 'GET' | 'POST', path: string, body?: any): Promise<any> {
+  if (!razorpayEnabled()) throw new ServiceUnavailableException('Razorpay is not configured');
+  let res: Response;
+  try {
+    res = await fetch((process.env.RAZORPAY_API_URL || 'https://api.razorpay.com') + path, {
+      method,
+      headers: { authorization: 'Basic ' + Buffer.from(`${rzpKey()}:${rzpSecret()}`).toString('base64'), 'content-type': 'application/json' },
+      body: body ? JSON.stringify(body) : undefined,
+      signal: AbortSignal.timeout(10000),
+    });
+  } catch {
+    throw new ServiceUnavailableException('Razorpay unreachable; check internet and retry');
+  }
+  const json: any = await res.json().catch(() => ({}));
+  if (!res.ok) throw new ServiceUnavailableException('Razorpay: ' + (json?.error?.description || `HTTP ${res.status}`));
+  return json;
+}
+
+type Payment = { id: string; amount: number };
+
+/** Turns a captured Razorpay payment into the sale. Idempotent: a settled order is returned unchanged. */
+export async function settleOrder(orderId: string, pay: Payment) {
+  return tx(async c => {
+    const o = (await c.query('SELECT * FROM razorpay_orders WHERE id=$1 FOR UPDATE', [orderId])).rows[0];
+    if (!o || o.razorpay_payment_id) return o ?? null;
+    const review = async (reason: string) => {
+      await c.query("UPDATE razorpay_orders SET status='needs_review', review_reason=$2, razorpay_payment_id=$3, paid_amount_paise=$4, updated_at=now() WHERE id=$1", [orderId, reason, pay.id, pay.amount]);
+    };
+    if (pay.amount !== num(o.amount_paise)) { await review(`Paid ${pay.amount} paise, expected ${o.amount_paise}`); return o; }
+    await c.query('SAVEPOINT sale');
+    try {
+      const lines: SaleLine[] = o.lines.map((l: any) => ({ book: l.book, q: l.q }));
+      await insertSale(c, { id: o.seller_id, role: 'seller' }, {
+        id: o.id, locationId: o.location_id, shiftId: o.shift_id, method: 'upi', lines, razorpayPaymentId: pay.id, expectedTotal: pay.amount,
+      });
+      await c.query('RELEASE SAVEPOINT sale');
+      await c.query("UPDATE razorpay_orders SET status='paid', sale_id=id, razorpay_payment_id=$2, paid_amount_paise=$3, updated_at=now() WHERE id=$1", [orderId, pay.id, pay.amount]);
+    } catch (e: any) {
+      await c.query('ROLLBACK TO SAVEPOINT sale');
+      await review(String(e?.message || 'Sale could not be recorded').slice(0, 500));
+    }
+    return o;
+  });
+}
+
+/** Asks Razorpay whether the QR was paid; settles or expires the order. Throttled to one check per 3 s. */
+async function refreshOrder(orderId: string) {
+  const o = (await pool.query('SELECT * FROM razorpay_orders WHERE id=$1', [orderId])).rows[0];
+  if (!o || o.status !== 'pending' || !o.qr_id) return;
+  if (o.checked_at && Date.now() - new Date(o.checked_at).getTime() < 3000) return;
+  await pool.query('UPDATE razorpay_orders SET checked_at=now() WHERE id=$1', [orderId]);
+  const r = await rzp('GET', `/v1/payments/qr_codes/${encodeURIComponent(o.qr_id)}/payments`);
+  const paid = (r?.items || []).find((p: any) => p.status === 'captured');
+  if (paid) { await settleOrder(orderId, { id: String(paid.id), amount: Number(paid.amount) }); return; }
+  await pool.query("UPDATE razorpay_orders SET status='expired', updated_at=now() WHERE id=$1 AND status='pending' AND expires_at<now()", [orderId]);
+}
+
+async function orderFor(a: Actor, orderId: string) {
+  const o = (await pool.query('SELECT * FROM razorpay_orders WHERE id=$1', [orderId])).rows[0];
+  if (!o) throw new NotFoundException('Unknown payment');
+  if (a.role !== 'super_admin' && o.seller_id !== a.id) {
+    const mgr = a.role === 'stall_manager' && (await pool.query('SELECT 1 FROM staff_locations WHERE staff_id=$1 AND location_id=$2', [a.id, o.location_id])).rowCount;
+    if (!mgr) throw new ForbiddenException();
+  }
+  return o;
+}
+
+const view = (o: any) => ({
+  orderId: o.id, status: o.status, amountPaise: num(o.amount_paise), qrImageUrl: o.qr_image_url, expiresAt: o.expires_at,
+  saleId: o.sale_id, paymentId: o.razorpay_payment_id, reviewReason: o.review_reason,
+});
+
+function verifySignature(raw: Buffer | undefined, signature: string | undefined): boolean {
+  const secret = process.env.RAZORPAY_WEBHOOK_SECRET;
+  if (!secret || !raw || !signature) return false;
+  const expected = Buffer.from(createHmac('sha256', secret).update(raw).digest('hex'));
+  const given = Buffer.from(String(signature));
+  return expected.length === given.length && timingSafeEqual(expected, given);
+}
+
+@Controller()
+export class CheckoutApi {
+  @Get('payments/config')
+  async config(@Headers('authorization') h: string) {
+    await auth(h);
+    return { razorpay: razorpayEnabled(), orderMinutes: ORDER_MINUTES };
+  }
+
+  /** Find the book for a scanned barcode (EAN-13/ISBN-10 aware). */
+  @Get('barcodes/:code')
+  async lookup(@Headers('authorization') h: string, @Param('code') raw: string) {
+    await auth(h);
+    const r = (await pool.query(BOOK_BY_CODE + ' LIMIT 1', [barcodeCandidates(normalizeCode(raw))])).rows[0];
+    if (!r) throw new NotFoundException('Unknown barcode');
+    return r;
+  }
+
+  /** Link a barcode to a book (stall manager, godown keeper or admin). */
+  @Post('barcodes')
+  async link(@Headers('authorization') h: string, @Body() b: any) {
+    const a = await auth(h);
+    if (!['super_admin', 'stall_manager', 'godown_manager'].includes(a.role)) throw new ForbiddenException();
+    const code = normalizeCode(b.code), book = uuid(b.bookId);
+    return operation(a, b, 'barcodeLink', async (c, id) => {
+      if (!(await c.query('SELECT 1 FROM books WHERE id=$1 AND active', [book])).rowCount) throw new BadRequestException('Unknown book');
+      const taken = (await c.query(BOOK_BY_CODE + ' ORDER BY (book_id=$2) ASC LIMIT 1', [barcodeCandidates(code), book])).rows[0];
+      if (taken && taken.book_id !== book) throw new ConflictException(`Barcode already linked to ${taken.title}`);
+      if (!taken) await c.query('INSERT INTO book_barcodes(code,book_id,created_by) VALUES($1,$2,$3)', [code, book, a.id]);
+      return { id, code, bookId: book };
+    });
+  }
+
+  /** Create a single-use Razorpay UPI QR for the cart total. Nothing is sold until payment is confirmed. */
+  @Post('payments/razorpay/start')
+  async start(@Headers('authorization') h: string, @Body() b: any) {
+    const a = await auth(h);
+    const l = uuid(b.locationId), sid = uuid(b.shiftId), lines = parseSaleLines(b.lines);
+    if (!razorpayEnabled()) throw new ServiceUnavailableException('Razorpay is not configured');
+    return operation(a, b, 'razorpayStart', async (c, id) => {
+      await access(c, a, l, ['seller', 'stall_manager']);
+      const shift = await openShiftFor(c, a.id, l, sid);
+      let total = 0;
+      for (const x of lines) {
+        const book = await priced(c, x.book, shift.business_date);
+        const have = (await c.query('SELECT quantity FROM stock WHERE location_id=$1 AND book_id=$2', [l, x.book])).rows[0]?.quantity ?? 0;
+        if (have < x.q) throw new ConflictException(`Only ${have} in stock: ${book.title}`);
+        total += x.q * book.price;
+      }
+      const stall = (await c.query('SELECT name FROM locations WHERE id=$1', [l])).rows[0].name;
+      const expires = new Date(Date.now() + ORDER_MINUTES * 60000);
+      await c.query('INSERT INTO razorpay_orders(id,location_id,shift_id,seller_id,lines,amount_paise,expires_at) VALUES($1,$2,$3,$4,$5,$6,$7)',
+        [id, l, sid, a.id, JSON.stringify(lines), total, expires]);
+      const qr = await rzp('POST', '/v1/payments/qr_codes', {
+        type: 'upi_qr', name: `BBT ${stall}`.slice(0, 40), usage: 'single_use', fixed_amount: true, payment_amount: total,
+        description: `Books order ${id}`, close_by: Math.floor(expires.getTime() / 1000), notes: { order_id: id },
+      });
+      if (!qr?.id) throw new ServiceUnavailableException('Razorpay did not return a QR');
+      await c.query('UPDATE razorpay_orders SET qr_id=$2, qr_image_url=$3 WHERE id=$1', [id, String(qr.id), qr.image_url ? String(qr.image_url) : null]);
+      return { orderId: id, status: 'pending', amountPaise: total, qrImageUrl: qr.image_url ?? null, expiresAt: expires.toISOString() };
+    });
+  }
+
+  /** Poll from the app: confirms with Razorpay and returns pending / paid / expired / cancelled / needs_review. */
+  @Get('payments/razorpay/orders/:id')
+  async status(@Headers('authorization') h: string, @Param('id') idParam: string) {
+    const a = await auth(h);
+    const id = uuid(idParam);
+    await orderFor(a, id);
+    await refreshOrder(id);
+    return view(await orderFor(a, id));
+  }
+
+  /** Customer gave up or switched to cash. Checks for a late payment first; then closes the QR. */
+  @Post('payments/razorpay/cancel')
+  async cancel(@Headers('authorization') h: string, @Body() b: any) {
+    const a = await auth(h);
+    const id = uuid(b.orderId);
+    await orderFor(a, id);
+    await pool.query('UPDATE razorpay_orders SET checked_at=NULL WHERE id=$1', [id]);
+    await refreshOrder(id);
+    const o = await orderFor(a, id);
+    if (o.status !== 'pending') return view(o);
+    if (o.qr_id) await rzp('POST', `/v1/payments/qr_codes/${encodeURIComponent(o.qr_id)}/close`).catch(() => undefined);
+    await pool.query("UPDATE razorpay_orders SET status='cancelled', updated_at=now() WHERE id=$1 AND status='pending'", [id]);
+    await refreshOrder(id); // a payment that landed while closing still settles (settleOrder ignores status)
+    return view(await orderFor(a, id));
+  }
+
+  /** Orders that took money but could not become a sale. Admin resolves (refund in Razorpay or record manually). */
+  @Get('payments/razorpay/review')
+  async review(@Headers('authorization') h: string, @Query() q: any) {
+    admin(await auth(h));
+    const rows = (await pool.query(`SELECT o.*, l.name AS location_name, s.username AS seller FROM razorpay_orders o
+      JOIN locations l ON l.id=o.location_id JOIN staff s ON s.id=o.seller_id WHERE o.status='needs_review' ORDER BY o.created_at DESC LIMIT 200`)).rows;
+    return rows.map(o => ({ ...view(o), locationName: o.location_name, seller: o.seller, paidAmountPaise: num(o.paid_amount_paise), createdAt: o.created_at }));
+  }
+
+  /** Razorpay webhook (event qr_code.credited). Signature = HMAC-SHA256(raw body, webhook secret). */
+  @Post('webhooks/razorpay')
+  async webhook(@Req() req: RawBodyRequest<any>, @Headers('x-razorpay-signature') sig: string, @Body() b: any) {
+    if (!verifySignature(req.rawBody, sig)) throw new UnauthorizedException('Bad signature');
+    if (b?.event !== 'qr_code.credited') return { ok: true, ignored: b?.event ?? null };
+    const qrId = b?.payload?.qr_code?.entity?.id, p = b?.payload?.payment?.entity;
+    if (!qrId || !p?.id || p.status !== 'captured') return { ok: true, ignored: 'not captured' };
+    const o = (await pool.query('SELECT id FROM razorpay_orders WHERE qr_id=$1', [String(qrId)])).rows[0];
+    if (!o) return { ok: true, ignored: 'unknown qr' };
+    await settleOrder(o.id, { id: String(p.id), amount: Number(p.amount) });
+    return { ok: true };
+  }
+}
+

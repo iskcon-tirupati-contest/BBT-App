@@ -61,6 +61,7 @@ class LiveSession {
     var stockCounts by mutableStateOf(emptyList<JSONObject>())
     var countDetail by mutableStateOf<JSONObject?>(null)
     var ledger by mutableStateOf<JSONObject?>(null)
+    var razorpayEnabled by mutableStateOf(false)
 
     val isSuperAdmin: Boolean
         get() = role == "super_admin"
@@ -116,6 +117,7 @@ class LiveSession {
         get() = cart.sumOf { it.pricePaise.toLong() * it.quantity }
 
     fun clearSessionData() {
+        razorpayEnabled = false
         token = ""
         actorId = ""
         username = ""
