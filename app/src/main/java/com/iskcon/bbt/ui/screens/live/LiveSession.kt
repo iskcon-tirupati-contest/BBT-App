@@ -1,0 +1,148 @@
+package com.iskcon.bbt.ui.screens.live
+
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import org.json.JSONObject
+
+data class CartLine(
+    val bookId: String,
+    val title: String,
+    val language: String,
+    val pricePaise: Int,
+    val stockQty: Int,
+    var quantity: Int
+)
+
+enum class LiveTab { Home, Sell, Stock, Reports, Profile }
+
+enum class ReportsSection { SalesHistory, Performance, Incentives }
+
+class LiveSession {
+    var token by mutableStateOf("")
+    var actorId by mutableStateOf("")
+    var username by mutableStateOf("")
+    var displayName by mutableStateOf("")
+    var role by mutableStateOf("")
+    var employeeCode by mutableStateOf("")
+
+    var stallId by mutableStateOf("")
+    var message by mutableStateOf("")
+    var busy by mutableStateOf(false)
+    var pending by mutableStateOf("")
+    var selectedTab by mutableStateOf(LiveTab.Home)
+
+    var locations by mutableStateOf(emptyList<JSONObject>())
+    var stock by mutableStateOf(emptyList<JSONObject>())
+    var transfers by mutableStateOf(emptyList<JSONObject>())
+    var books by mutableStateOf(emptyList<JSONObject>())
+    var shifts by mutableStateOf(emptyList<JSONObject>())
+    var qrs by mutableStateOf(emptyList<JSONObject>())
+    var dashboard by mutableStateOf<JSONObject?>(null)
+    var incentiveEstimate by mutableStateOf<JSONObject?>(null)
+    var incentives by mutableStateOf(emptyList<JSONObject>())
+    var mySales by mutableStateOf(emptyList<JSONObject>())
+    var saleDetail by mutableStateOf<JSONObject?>(null)
+    var performance by mutableStateOf<JSONObject?>(null)
+
+    val cart = mutableStateListOf<CartLine>()
+
+    val stallLocations: List<JSONObject>
+        get() = locations.filter { it.optString("kind") == "stall" }
+
+    val openShift: JSONObject?
+        get() = shifts.firstOrNull {
+            it.optString("location_id") == stallId && it.optString("status") == "open"
+        }
+
+    val assignedToShift: Boolean
+        get() {
+            val members = openShift?.optJSONArray("member_ids") ?: return false
+            return jsonArrayIds(members).contains(actorId)
+        }
+
+    val canSellRole: Boolean
+        get() = role in listOf("seller", "stall_manager")
+
+    val shiftUnavailableReason: String?
+        get() {
+            if (stallId.isEmpty()) return "Select a stall to continue"
+            if (openShift == null) return "No open shift at this stall"
+            if (!assignedToShift) return "You are not assigned to this shift"
+            if (!canSellRole) return "Your role cannot record sales"
+            return null
+        }
+
+    val canRecordSale: Boolean
+        get() = shiftUnavailableReason == null && pending.isEmpty()
+
+    val stallStock: List<JSONObject>
+        get() = stock.filter { it.optString("location_id") == stallId }
+
+    val cartEstimatePaise: Long
+        get() = cart.sumOf { it.pricePaise.toLong() * it.quantity }
+
+    fun clearSessionData() {
+        token = ""
+        actorId = ""
+        username = ""
+        displayName = ""
+        role = ""
+        employeeCode = ""
+        stallId = ""
+        locations = emptyList()
+        stock = emptyList()
+        transfers = emptyList()
+        books = emptyList()
+        shifts = emptyList()
+        qrs = emptyList()
+        dashboard = null
+        incentiveEstimate = null
+        incentives = emptyList()
+        mySales = emptyList()
+        saleDetail = null
+        performance = null
+        cart.clear()
+        selectedTab = LiveTab.Home
+        message = ""
+    }
+
+    fun applyLogin(response: JSONObject) {
+        token = response.getString("token")
+        actorId = response.getString("id")
+        role = response.optString("role")
+        username = response.optString("username")
+        displayName = response.optString("displayName").ifBlank {
+            response.optString("display_name").ifBlank { username }
+        }
+    }
+
+    fun applyMe(response: JSONObject) {
+        actorId = response.optString("id").ifBlank { actorId }
+        username = response.optString("username").ifBlank { username }
+        displayName = response.optString("displayName").ifBlank {
+            response.optString("display_name").ifBlank { displayName }
+        }
+        role = response.optString("role").ifBlank { role }
+        employeeCode = response.optString("employeeCode").ifBlank {
+            response.optString("employee_code")
+        }
+    }
+
+    fun bookTitle(bookId: String): String =
+        books.firstOrNull { it.optString("id") == bookId }?.optString("title")
+            ?: stallStock.firstOrNull { it.optString("book_id") == bookId }?.optString("title")
+            ?: bookId
+
+    fun addOrUpdateCart(line: CartLine) {
+        val idx = cart.indexOfFirst { it.bookId == line.bookId }
+        if (idx >= 0) {
+            val existing = cart[idx]
+            val qty = (existing.quantity + line.quantity).coerceAtMost(line.stockQty)
+            cart[idx] = existing.copy(quantity = qty, stockQty = line.stockQty, pricePaise = line.pricePaise)
+        } else {
+            cart.add(line)
+        }
+    }
+}

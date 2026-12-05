@@ -1,167 +1,363 @@
 package com.iskcon.bbt.ui.screens.live
 
-import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.*
-import androidx.compose.runtime.*
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Assessment
+import androidx.compose.material.icons.filled.Home
+import androidx.compose.material.icons.filled.Inventory
+import androidx.compose.material.icons.filled.Person
+import androidx.compose.material.icons.filled.PointOfSale
+import androidx.compose.material3.Button
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.Icon
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.NavigationBar
+import androidx.compose.material3.NavigationBarItem
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
-import kotlinx.coroutines.Dispatchers
+import com.iskcon.bbt.R
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
 import org.json.JSONObject
-import org.json.JSONArray
-import java.net.URL
-import javax.net.ssl.HttpsURLConnection
-import java.util.UUID
 
-private class ApiError(val status:Int): Exception("Server rejected request (HTTP $status)")
-private suspend fun request(path:String, token:String="", body:JSONObject?=null):String = withContext(Dispatchers.IO) {
-    val c=URL("https://api.krishnacontest.org"+path).openConnection() as HttpsURLConnection
-    try {
-        c.connectTimeout=15000; c.readTimeout=15000; c.instanceFollowRedirects=false
-        if(token.isNotEmpty()) c.setRequestProperty("Authorization","Bearer "+token)
-        if(body!=null){c.requestMethod="POST";c.doOutput=true;c.setRequestProperty("Content-Type","application/json");c.outputStream.use{it.write(body.toString().toByteArray(Charsets.UTF_8))}}
-        val status=c.responseCode
-        if(status !in 200..299) throw ApiError(status)
-        c.inputStream.bufferedReader().use{it.readText()}
-    } finally {c.disconnect()}
-}
-private fun rows(s:String):List<JSONObject>{val a=JSONArray(s);return (0 until a.length()).map{a.getJSONObject(it)}}
 @Composable
-fun LiveScreen(){
-    val context=LocalContext.current
-    val prefs=remember{context.getSharedPreferences("live_pending",0)}
-    val scope=rememberCoroutineScope()
-    var username by remember{mutableStateOf("")}
-    var password by remember{mutableStateOf("")}
-    var token by remember{mutableStateOf("")}
-    var actor by remember{mutableStateOf("")}
-    var role by remember{mutableStateOf("")}
-    var locations by remember{mutableStateOf(emptyList<JSONObject>())}
-    var stock by remember{mutableStateOf(emptyList<JSONObject>())}
-    var transfers by remember{mutableStateOf(emptyList<JSONObject>())}
-    var books by remember{mutableStateOf(emptyList<JSONObject>())}
-    var shifts by remember{mutableStateOf(emptyList<JSONObject>())}
-    var qrs by remember{mutableStateOf(emptyList<JSONObject>())}
-    var qr by remember{mutableStateOf("")}
-    var confirmSale by remember{mutableStateOf(false)}
-    var search by remember{mutableStateOf("")}
-    var stall by remember{mutableStateOf("")}
-    var selected by remember{mutableStateOf("")}
-    var amount by remember{mutableStateOf("1")}
-    var payment by remember{mutableStateOf("cash")}
-    var message by remember{mutableStateOf("")}
-    var busy by remember{mutableStateOf(false)}
-    var pending by remember{mutableStateOf(prefs.getString("body","") ?: "")}
-    suspend fun refresh(){
-        locations=rows(request("/locations",token))
-        stock=rows(request("/stock",token))
-        transfers=rows(request("/transfers",token))
-        books=rows(request("/books",token))
-        shifts=rows(request("/shifts",token))
-        qrs=rows(request("/payment-qr-codes",token))
-    }
-    fun run(action:suspend ()->Unit){
-        if(busy)return
-        busy=true;message=""
-        scope.launch{try{action()}catch(e:Exception){message=e.message ?: "Connection failed"}finally{busy=false}}
-    }
-    suspend fun submit(path:String,body:JSONObject){
-        if(pending.isNotEmpty())throw IllegalStateException("Resolve pending transaction first")
-        val saved=JSONObject().put("path",path).put("actor",actor).put("payload",body)
-        if(!prefs.edit().putString("body",saved.toString()).commit())throw IllegalStateException("Unable to save request")
-        pending=saved.toString()
-        val result=request(path,token,body)
-        if(!prefs.edit().remove("body").commit())throw IllegalStateException("Request accepted; retry safely")
-        pending="";val response=JSONObject(result);message="Recorded successfully: "+response.optString("id")+(if(response.has("totalPaise"))" • ₹"+(response.optLong("totalPaise")/100.0) else "")
-        refresh()
-    }
-    Column(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding().imePadding().verticalScroll(rememberScrollState()).padding(16.dp),verticalArrangement=Arrangement.spacedBy(10.dp)){
-        Text("BBT Inventory",style=MaterialTheme.typography.headlineMedium)
-        Text("Live • Internet required")
-        if(token.isEmpty()){
-            OutlinedTextField(username,{username=it},label={Text("Username")},singleLine=true)
-            OutlinedTextField(password,{password=it},label={Text("Password")},visualTransformation=PasswordVisualTransformation(),singleLine=true)
-            Button(enabled=!busy,onClick={run{
-                val r=JSONObject(request("/auth/login",body=JSONObject().put("username",username).put("password",password)))
-                token=r.getString("token");actor=r.getString("id");role=r.getString("role");password="";refresh()
-            }}){Text("Login")}
-        }else{
-            Text("Role: "+role)
-            Row(horizontalArrangement=Arrangement.spacedBy(8.dp)){
-                Button(enabled=!busy,onClick={run{refresh()}}){Text("Refresh")}
-                OutlinedButton(enabled=!busy,onClick={run{request("/auth/logout",token,JSONObject());token="";actor="";stall="";selected="";stock=emptyList();locations=emptyList();transfers=emptyList();books=emptyList()}}){Text("Logout")}
-            }
-            if(pending.isNotEmpty()){
-                Text("Unresolved transaction. Do not record it again as a new sale.")
-                Button(enabled=!busy,onClick={run{
-                    val p=JSONObject(pending)
-                    if(p.getString("actor")!=actor)throw IllegalStateException("Original employee must log in")
-                    request(p.getString("path"),token,p.getJSONObject("payload"))
-                    if(!prefs.edit().remove("body").commit())throw IllegalStateException("Unable to clear request")
-                    pending="";message="Transaction confirmed";refresh()
-                }}){Text("Retry same transaction")}
-                OutlinedButton(enabled=!busy,onClick={run{val p=JSONObject(pending);if(p.getString("actor")!=actor)throw IllegalStateException("Original employee required");try{request(p.getString("path"),token,p.getJSONObject("payload"));message="Transaction confirmed"}catch(e:ApiError){if(e.status!=409&&e.status!=400)throw e;message="Server rejected transaction; contact manager if uncertain"};if(!prefs.edit().remove("body").commit())throw IllegalStateException("Unable to clear request");pending="";refresh()}}){Text("Resolve rejected request")}
-            }
-            Text("Select stall",style=MaterialTheme.typography.titleMedium)
-            locations.filter{it.optString("kind")=="stall"}.forEach{l->
-                OutlinedButton(enabled=!busy,onClick={stall=l.getString("id");selected="";qr="";search=""}){Text((if(stall==l.optString("id"))"✓ " else "")+l.optString("name"))}
-            }
-            if(stall.isNotEmpty()){
-                val shift=shifts.firstOrNull{it.optString("location_id")==stall&&it.optString("status")=="open"}
-                val members=shift?.optJSONArray("member_ids")
-                val assigned=members!=null&&(0 until members.length()).any{members.optString(it)==actor}
-                Text(if(shift==null)"No open shift" else if(!assigned)"You are not assigned to this shift" else "Active shift • "+shift.optString("business_date"))
-                OutlinedTextField(search,{search=it;selected=""},label={Text("Search title, language or SKU")},singleLine=true,modifier=Modifier.fillMaxWidth())
-                if(search.isNotEmpty()) TextButton(onClick={search="";selected=""}){Text("Clear search / show all books")}
-                Text("Available stock",style=MaterialTheme.typography.titleMedium)
-                stock.filter{it.optString("location_id")==stall && (search.isBlank()||listOf("title","language","sku").any{k->it.optString(k).contains(search,true)})}.forEach{b->
-                    val id=b.getString("book_id")
-                    OutlinedButton(enabled=!busy&&b.optInt("quantity")>0,onClick={selected=id;amount="1"}){Text((if(selected==id)"✓ " else "")+b.optString("title")+" • "+b.optString("language")+" • "+b.optInt("quantity")+" • Base ₹"+(b.optInt("price_paise")/100.0))}
-                }
-                if(selected.isNotEmpty()&&assigned&&shift!=null&&role in listOf("seller","stall_manager")){
-                    Text("Selected: "+(stock.firstOrNull{it.optString("location_id")==stall&&it.optString("book_id")==selected}?.optString("title")?:""),style=MaterialTheme.typography.titleMedium)
-                    OutlinedTextField(amount,{amount=it},label={Text("Quantity")},singleLine=true)
-                    Row(horizontalArrangement=Arrangement.spacedBy(8.dp)){
-                        FilterChip(selected=payment=="cash",onClick={payment="cash"},label={Text("Cash")})
-                        FilterChip(selected=payment=="upi",onClick={payment="upi"},label={Text("UPI")})
-                    }
-                    val validQrs=qrs.filter{it.optString("location_id")==stall&&it.optString("purpose")=="books"}
-                    if(payment=="upi"){
-                        Text("Select collection QR")
-                        validQrs.forEach{code->OutlinedButton(enabled=!busy,onClick={qr=code.optString("id")}){Text((if(qr==code.optString("id"))"✓ " else "")+code.optString("qr_identifier"))}}
-                    }
-                    val chosen=stock.firstOrNull{it.optString("location_id")==stall&&it.optString("book_id")==selected}
-                    val quantity=amount.toIntOrNull()?:0
-                    Button(enabled=!busy&&pending.isEmpty()&&quantity>0&&quantity<=(chosen?.optInt("quantity")?:0)&&(payment=="cash"||validQrs.any{it.optString("id")==qr}),onClick={confirmSale=true}){Text("Record sale")}
-                    if(confirmSale){
-                        AlertDialog(onDismissRequest={confirmSale=false},title={Text("Confirm sale")},text={Text((chosen?.optString("title")?:"")+" • "+quantity+" copies • "+payment.uppercase()+". Final price is calculated by server.")},confirmButton={Button(onClick={confirmSale=false;run{
-                            val body=JSONObject().put("requestId",UUID.randomUUID().toString()).put("locationId",stall).put("shiftId",shift.getString("id")).put("paymentMethod",payment).put("lines",JSONArray().put(JSONObject().put("bookId",selected).put("quantity",quantity)))
-                            if(payment=="upi")body.put("qrCodeId",qr)
-                            submit("/sales",body)
-                            selected="";search="";amount="1";qr=""
-                        }}){Text("Confirm")}},dismissButton={TextButton(onClick={confirmSale=false}){Text("Cancel")}})
-                    }
-                }
-                Text("Incoming transfers",style=MaterialTheme.typography.titleMedium)
-                transfers.filter{it.optString("destination_id")==stall&&it.optInt("dispatched")>it.optInt("received")}.forEach{t->
-                    val remaining=t.optInt("dispatched")-t.optInt("received")
-                    val title=books.firstOrNull{it.optString("id")==t.optString("book_id")}?.optString("title")?:t.optString("book_id")
-                    var received by remember(t.optString("id"),t.optString("book_id")){mutableStateOf(remaining.toString())}
-                    Text(title+" • Pending: "+remaining)
-                    OutlinedTextField(received,{received=it},label={Text("Quantity received")},singleLine=true)
-                    Button(enabled=!busy&&pending.isEmpty()&&role in listOf("seller","stall_manager","super_admin"),onClick={run{
-                        val q=received.toIntOrNull()?.takeIf{it in 1..remaining}?:throw IllegalArgumentException("Invalid receipt quantity")
-                        submit("/transfers/receive",JSONObject().put("requestId",UUID.randomUUID().toString()).put("transferId",t.getString("id")).put("bookId",t.getString("book_id")).put("quantity",q))
-                    }}){Text("Confirm receipt")}
-                }
+fun LiveScreen() {
+    val context = LocalContext.current
+    val prefs = remember { context.getSharedPreferences("live_pending", 0) }
+    val scope = rememberCoroutineScope()
+    val session = remember { LiveSession() }
+    var username by remember { mutableStateOf("") }
+    var password by remember { mutableStateOf("") }
+
+    fun run(action: suspend () -> Unit) {
+        if (session.busy) return
+        session.busy = true
+        session.message = ""
+        scope.launch {
+            try {
+                action()
+            } catch (e: Exception) {
+                session.message = e.message ?: "Connection failed"
+            } finally {
+                session.busy = false
             }
         }
-        if(busy)LinearProgressIndicator(Modifier.fillMaxWidth())
-        if(message.isNotEmpty())Text(message)
     }
+
+    suspend fun refreshCore() {
+        session.locations = rows(request("/locations", session.token))
+        session.stock = rows(request("/stock", session.token))
+        session.transfers = rows(request("/transfers", session.token))
+        session.books = rows(request("/books", session.token))
+        session.shifts = rows(request("/shifts", session.token))
+        session.qrs = rows(request("/payment-qr-codes", session.token))
+        try {
+            session.applyMe(JSONObject(request("/me", session.token)))
+        } catch (_: Exception) {
+            // /me may lag behind login response fields
+        }
+    }
+
+    suspend fun refreshDashboard() {
+        if (session.stallId.isEmpty()) {
+            session.dashboard = null
+            session.incentiveEstimate = null
+            return
+        }
+        session.dashboard = JSONObject(
+            request(queryPath("/seller/dashboard", mapOf("locationId" to session.stallId)), session.token)
+        )
+        val shift = session.openShift
+        if (shift != null && session.assignedToShift) {
+            try {
+                session.incentiveEstimate = JSONObject(
+                    request(
+                        queryPath("/incentives/estimate", mapOf("shiftId" to shift.getString("id"))),
+                        session.token
+                    )
+                )
+            } catch (_: Exception) {
+                session.incentiveEstimate = null
+            }
+        } else {
+            session.incentiveEstimate = null
+        }
+    }
+
+    suspend fun refreshAll() {
+        refreshCore()
+        refreshDashboard()
+    }
+
+    suspend fun submit(path: String, body: JSONObject): JSONObject {
+        if (session.pending.isNotEmpty()) throw IllegalStateException("Resolve pending transaction first")
+        val saved = JSONObject().put("path", path).put("actor", session.actorId).put("payload", body)
+        if (!prefs.edit().putString("body", saved.toString()).commit()) {
+            throw IllegalStateException("Unable to save request")
+        }
+        session.pending = saved.toString()
+        val result = request(path, session.token, body)
+        if (!prefs.edit().remove("body").commit()) {
+            throw IllegalStateException("Request accepted; retry safely")
+        }
+        session.pending = ""
+        return JSONObject(result)
+    }
+
+    LaunchedEffect(Unit) {
+        session.pending = prefs.getString("body", "") ?: ""
+    }
+
+    if (session.token.isEmpty()) {
+        LoginPane(
+            username = username,
+            password = password,
+            busy = session.busy,
+            message = session.message,
+            onUsername = { username = it },
+            onPassword = { password = it },
+            onLogin = {
+                run {
+                    val r = JSONObject(
+                        request(
+                            "/auth/login",
+                            body = JSONObject().put("username", username).put("password", password)
+                        )
+                    )
+                    session.applyLogin(r)
+                    password = ""
+                    refreshAll()
+                }
+            }
+        )
+        return
+    }
+
+    Scaffold(
+        modifier = Modifier
+            .fillMaxSize()
+            .statusBarsPadding()
+            .navigationBarsPadding()
+            .imePadding(),
+        bottomBar = {
+            NavigationBar {
+                NavigationBarItem(
+                    selected = session.selectedTab == LiveTab.Home,
+                    onClick = { session.selectedTab = LiveTab.Home },
+                    icon = { Icon(Icons.Filled.Home, contentDescription = "Home") },
+                    label = { Text("Home") }
+                )
+                NavigationBarItem(
+                    selected = session.selectedTab == LiveTab.Sell,
+                    onClick = { session.selectedTab = LiveTab.Sell },
+                    icon = { Icon(Icons.Filled.PointOfSale, contentDescription = "Sell") },
+                    label = { Text("Sell") }
+                )
+                NavigationBarItem(
+                    selected = session.selectedTab == LiveTab.Stock,
+                    onClick = { session.selectedTab = LiveTab.Stock },
+                    icon = { Icon(Icons.Filled.Inventory, contentDescription = "Stock") },
+                    label = { Text("Stock") }
+                )
+                NavigationBarItem(
+                    selected = session.selectedTab == LiveTab.Reports,
+                    onClick = { session.selectedTab = LiveTab.Reports },
+                    icon = { Icon(Icons.Filled.Assessment, contentDescription = "Reports") },
+                    label = { Text("Reports") }
+                )
+                NavigationBarItem(
+                    selected = session.selectedTab == LiveTab.Profile,
+                    onClick = { session.selectedTab = LiveTab.Profile },
+                    icon = { Icon(Icons.Filled.Person, contentDescription = "Profile") },
+                    label = { Text("Profile") }
+                )
+            }
+        }
+    ) { padding ->
+        Column(
+            Modifier
+                .fillMaxSize()
+                .padding(padding)
+        ) {
+            if (session.busy) LinearProgressIndicator(Modifier.fillMaxWidth())
+            when (session.selectedTab) {
+                LiveTab.Home -> HomeTab(
+                    session = session,
+                    onSelectStall = { id ->
+                        session.stallId = id
+                        session.cart.clear()
+                        run { refreshDashboard() }
+                    },
+                    onRefresh = { run { refreshAll() } },
+                    onGoSell = { session.selectedTab = LiveTab.Sell },
+                    onGoReports = { section ->
+                        LiveReportsBridge.open(section)
+                        session.selectedTab = LiveTab.Reports
+                    },
+                    onGoStock = { session.selectedTab = LiveTab.Stock },
+                    onGoProfile = { session.selectedTab = LiveTab.Profile }
+                )
+                LiveTab.Sell -> SellTab(
+                    session = session,
+                    onRefresh = { run { refreshAll() } },
+                    onSubmitSale = { body ->
+                        run {
+                            val response = submit("/sales", body)
+                            session.message =
+                                "Sale recorded: ${response.optString("id")} • ${formatRupees(response.optLong("totalPaise"))}"
+                            session.cart.clear()
+                            refreshAll()
+                            LiveSellBridge.lastSaleResponse = response
+                        }
+                    }
+                )
+                LiveTab.Stock -> StockTab(
+                    session = session,
+                    onRefresh = { run { refreshAll() } },
+                    onReceive = { body ->
+                        run {
+                            val response = submit("/transfers/receive", body)
+                            session.message = "Receipt recorded: ${response.optString("id")}"
+                            refreshAll()
+                        }
+                    }
+                )
+                LiveTab.Reports -> ReportsTab(
+                    session = session,
+                    run = ::run
+                )
+                LiveTab.Profile -> ProfileTab(
+                    session = session,
+                    prefs = prefs,
+                    refreshAll = { refreshAll() },
+                    run = ::run,
+                    onLogout = {
+                        run {
+                            try {
+                                request("/auth/logout", session.token, JSONObject())
+                            } catch (_: Exception) {
+                            }
+                            session.clearSessionData()
+                            username = ""
+                            password = ""
+                        }
+                    }
+                )
+            }
+            if (session.message.isNotEmpty()) {
+                Text(
+                    session.message,
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun LoginPane(
+    username: String,
+    password: String,
+    busy: Boolean,
+    message: String,
+    onUsername: (String) -> Unit,
+    onPassword: (String) -> Unit,
+    onLogin: () -> Unit
+) {
+    Column(
+        Modifier
+            .fillMaxSize()
+            .statusBarsPadding()
+            .navigationBarsPadding()
+            .imePadding()
+            .verticalScroll(rememberScrollState())
+            .padding(24.dp),
+        verticalArrangement = Arrangement.Center,
+        horizontalAlignment = Alignment.CenterHorizontally
+    ) {
+        Image(
+            painter = painterResource(R.drawable.bbt_logo),
+            contentDescription = "BBT",
+            contentScale = ContentScale.Fit,
+            modifier = Modifier.size(140.dp)
+        )
+        Spacer(Modifier.height(16.dp))
+        Text("BBT Seller", style = MaterialTheme.typography.headlineMedium)
+        Text(
+            "Book Stall POS",
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+        Spacer(Modifier.height(24.dp))
+        OutlinedTextField(
+            username,
+            onUsername,
+            label = { Text("Username") },
+            singleLine = true,
+            modifier = Modifier.fillMaxWidth()
+        )
+        Spacer(Modifier.height(8.dp))
+        OutlinedTextField(
+            password,
+            onPassword,
+            label = { Text("Password") },
+            visualTransformation = PasswordVisualTransformation(),
+            singleLine = true,
+            modifier = Modifier.fillMaxWidth()
+        )
+        Spacer(Modifier.height(16.dp))
+        Button(enabled = !busy && username.isNotBlank() && password.isNotBlank(), onClick = onLogin, modifier = Modifier.fillMaxWidth()) {
+            if (busy) CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
+            else Text("Login")
+        }
+        if (message.isNotEmpty()) {
+            Spacer(Modifier.height(12.dp))
+            Text(message, color = MaterialTheme.colorScheme.error)
+        }
+    }
+}
+
+/** Tiny bridges so tabs can share one-shot navigation hints without ViewModel. */
+object LiveReportsBridge {
+    var initialSection by mutableStateOf(ReportsSection.SalesHistory)
+    var navTick by mutableStateOf(0)
+    fun open(section: ReportsSection) {
+        initialSection = section
+        navTick++
+    }
+}
+
+object LiveSellBridge {
+    var lastSaleResponse by mutableStateOf<JSONObject?>(null)
 }

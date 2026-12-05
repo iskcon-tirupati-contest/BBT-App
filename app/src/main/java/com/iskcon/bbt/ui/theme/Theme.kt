@@ -14,45 +14,52 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.sp
 
-val NavyDeep = Color(0xFF0B1B3A)
-val NavyMid = Color(0xFF16325C)
-val NavySoft = Color(0xFF1E3F6F)
+val Maroon = Color(0xFF6B1E2A)
+val MaroonDeep = Color(0xFF7A1F2B)
+val MaroonSoft = Color(0xFF8E3A45)
 val Gold = Color(0xFFD4A017)
 val GoldSoft = Color(0xFFF2D27A)
 val Saffron = Color(0xFFE07A2F)
-val Mist = Color(0xFFF4F7FB)
+val Cream = Color(0xFFFBF6EE)
 val Ink = Color(0xFF101828)
 val Success = Color(0xFF1F8A5B)
 val Danger = Color(0xFFC0392B)
 
+/** Kept for legacy screens; maps to maroon brand. */
+val NavyDeep = Maroon
+val NavyMid = MaroonDeep
+val Mist = Cream
+
 private val DarkColors = darkColorScheme(
     primary = Gold,
-    onPrimary = NavyDeep,
+    onPrimary = Maroon,
     secondary = Saffron,
     onSecondary = Color.White,
     tertiary = GoldSoft,
-    background = NavyDeep,
+    background = Maroon,
     onBackground = Color.White,
-    surface = NavyMid,
+    surface = MaroonDeep,
     onSurface = Color.White,
-    surfaceVariant = NavySoft,
+    surfaceVariant = MaroonSoft,
     onSurfaceVariant = GoldSoft,
-    outline = Color(0xFF3C567F)
+    outline = Color(0xFFA86B74)
 )
 
 private val LightColors = lightColorScheme(
-    primary = NavyDeep,
+    primary = Maroon,
     onPrimary = Color.White,
     secondary = Saffron,
     onSecondary = Color.White,
     tertiary = Gold,
-    background = Mist,
+    background = Cream,
     onBackground = Ink,
     surface = Color.White,
     onSurface = Ink,
-    surfaceVariant = Color(0xFFE8EEF8),
-    onSurfaceVariant = NavyMid,
-    outline = Color(0xFFC9D4E8)
+    surfaceVariant = Color(0xFFF3E8DC),
+    onSurfaceVariant = MaroonDeep,
+    outline = Color(0xFFD9C7B2),
+    error = Danger,
+    onError = Color.White
 )
 
 private val BbtTypography = Typography(

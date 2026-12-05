@@ -49,7 +49,7 @@ fun HeroBackdrop(modifier: Modifier = Modifier, content: @Composable () -> Unit)
     Box(
         modifier = modifier.background(
             Brush.verticalGradient(
-                listOf(NavyDeep, NavyMid, Color(0xFF24467A))
+                listOf(NavyDeep, NavyMid, Color(0xFF8E3A45))
             )
         )
     ) {

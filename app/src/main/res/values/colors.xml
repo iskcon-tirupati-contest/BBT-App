@@ -1,6 +1,12 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <color name="bbt_navy">#0B1B3A</color>
+    <color name="bbt_maroon">#6B1E2A</color>
+    <color name="bbt_maroon_deep">#7A1F2B</color>
     <color name="bbt_gold">#D4A017</color>
     <color name="bbt_saffron">#E07A2F</color>
+    <color name="bbt_cream">#FBF6EE</color>
+    <color name="bbt_navy">#6B1E2A</color>
+    <color name="bbt_logo_purple">#2E001E</color>
+    <color name="bbt_success">#1F8A5B</color>
+    <color name="bbt_danger">#C0392B</color>
 </resources>

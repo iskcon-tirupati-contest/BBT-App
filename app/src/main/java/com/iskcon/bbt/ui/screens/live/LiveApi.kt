@@ -1,0 +1,67 @@
+package com.iskcon.bbt.ui.screens.live
+
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import org.json.JSONArray
+import org.json.JSONObject
+import java.net.URL
+import java.net.URLEncoder
+import javax.net.ssl.HttpsURLConnection
+
+const val LIVE_API_BASE = "https://api.krishnacontest.org"
+
+class ApiError(val status: Int) : Exception("Server rejected request (HTTP $status)")
+
+suspend fun request(path: String, token: String = "", body: JSONObject? = null): String =
+    withContext(Dispatchers.IO) {
+        val c = URL(LIVE_API_BASE + path).openConnection() as HttpsURLConnection
+        try {
+            c.connectTimeout = 15000
+            c.readTimeout = 15000
+            c.instanceFollowRedirects = false
+            if (token.isNotEmpty()) c.setRequestProperty("Authorization", "Bearer $token")
+            if (body != null) {
+                c.requestMethod = "POST"
+                c.doOutput = true
+                c.setRequestProperty("Content-Type", "application/json")
+                c.outputStream.use { it.write(body.toString().toByteArray(Charsets.UTF_8)) }
+            }
+            val status = c.responseCode
+            if (status !in 200..299) throw ApiError(status)
+            c.inputStream.bufferedReader().use { it.readText() }
+        } finally {
+            c.disconnect()
+        }
+    }
+
+fun rows(s: String): List<JSONObject> {
+    val a = JSONArray(s)
+    return (0 until a.length()).map { a.getJSONObject(it) }
+}
+
+fun formatRupees(paise: Long): String {
+    val rupees = paise / 100.0
+    return if (rupees == rupees.toLong().toDouble()) "₹%,d".format(rupees.toLong())
+    else "₹%,.2f".format(rupees)
+}
+
+fun formatRupees(paise: Int): String = formatRupees(paise.toLong())
+
+fun queryPath(path: String, params: Map<String, String?>): String {
+    val parts = params.filterValues { !it.isNullOrBlank() }
+        .map { (k, v) -> "$k=${URLEncoder.encode(v, Charsets.UTF_8.name())}" }
+    if (parts.isEmpty()) return path
+    val sep = if (path.contains("?")) "&" else "?"
+    return path + sep + parts.joinToString("&")
+}
+
+fun jsonArrayIds(arr: JSONArray?): Set<String> {
+    if (arr == null) return emptySet()
+    return (0 until arr.length()).mapNotNull { arr.optString(it).takeIf { id -> id.isNotBlank() } }.toSet()
+}
+
+fun effectivePricePaise(stockRow: JSONObject): Int {
+    if (stockRow.has("effective_price_paise")) return stockRow.optInt("effective_price_paise")
+    if (stockRow.has("effectivePricePaise")) return stockRow.optInt("effectivePricePaise")
+    return stockRow.optInt("price_paise")
+}

@@ -7,8 +7,8 @@ import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -28,8 +28,11 @@ import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.scale
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import com.iskcon.bbt.R
 import com.iskcon.bbt.ui.components.HeroBackdrop
 import com.iskcon.bbt.ui.theme.Gold
 import com.iskcon.bbt.ui.theme.GoldSoft
@@ -41,8 +44,8 @@ fun SplashScreen(onFinished: () -> Unit) {
     val alpha = remember { Animatable(0f) }
     val pulse = rememberInfiniteTransition(label = "pulse")
     val glow by pulse.animateFloat(
-        initialValue = 0.85f,
-        targetValue = 1.08f,
+        initialValue = 0.92f,
+        targetValue = 1.04f,
         animationSpec = infiniteRepeatable(
             animation = tween(1400, easing = FastOutSlowInEasing),
             repeatMode = RepeatMode.Reverse
@@ -66,22 +69,15 @@ fun SplashScreen(onFinished: () -> Unit) {
             verticalArrangement = Arrangement.Center,
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
-            Box(
-                Modifier
+            Image(
+                painter = painterResource(R.drawable.bbt_logo),
+                contentDescription = "BBT Book Stall & Godown",
+                contentScale = ContentScale.Fit,
+                modifier = Modifier
                     .scale(scale.value * glow)
-                    .size(108.dp)
-                    .clip(RoundedCornerShape(28.dp))
-                    .then(Modifier),
-                contentAlignment = Alignment.Center
-            ) {
-                androidx.compose.foundation.Canvas(Modifier.size(108.dp)) {
-                    drawRoundRect(
-                        color = Gold,
-                        cornerRadius = androidx.compose.ui.geometry.CornerRadius(28.dp.toPx())
-                    )
-                }
-                Text("BBT", color = Color(0xFF0B1B3A), style = MaterialTheme.typography.headlineLarge)
-            }
+                    .size(196.dp)
+                    .clip(RoundedCornerShape(36.dp))
+            )
             Spacer(Modifier.height(22.dp))
             Text(
                 "Bhaktivedanta Book Trust",
@@ -91,7 +87,7 @@ fun SplashScreen(onFinished: () -> Unit) {
             )
             Spacer(Modifier.height(8.dp))
             Text(
-                "Godown · Stalls · Seva Distribution",
+                "Book Stall & Godown",
                 color = Color.White.copy(alpha = 0.78f),
                 style = MaterialTheme.typography.bodyLarge,
                 textAlign = TextAlign.Center
