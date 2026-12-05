@@ -104,6 +104,9 @@ fun LiveScreen() {
 
     suspend fun refreshCore() {
         session.locations = rows(request("/locations", session.token))
+        // Sellers assigned to exactly one stall never have to pick it.
+        if (session.stallId.isEmpty() && session.canSellRole) session.stallLocations.singleOrNull()?.let { session.stallId = it.optString("id") }
+        if (session.stallId.isNotEmpty() && session.stallLocations.none { it.optString("id") == session.stallId }) session.stallId = ""
         session.stock = rows(request("/stock", session.token))
         session.transfers = rows(request("/transfers", session.token))
         session.books = rows(request("/books", session.token))
@@ -178,13 +181,44 @@ fun LiveScreen() {
             throw IllegalStateException("Unable to save request")
         }
         session.pending = saved.toString()
-        val result = request(path, session.token, body)
+        val result = try {
+            request(path, session.token, body)
+        } catch (e: ApiError) {
+            // The server answered and rolled back: nothing was recorded, so nothing needs retrying.
+            prefs.edit().remove("body").commit()
+            session.pending = ""
+            throw e
+        }
         if (!prefs.edit().remove("body").commit()) {
             throw IllegalStateException("Request accepted; retry safely")
         }
         session.pending = ""
         return JSONObject(result)
     }
+
+    fun clearPending() {
+        prefs.edit().remove("body").commit()
+        session.pending = ""
+    }
+    val pendingActions = PendingActions(
+        retry = {
+            run {
+                val p = JSONObject(session.pending)
+                if (p.optString("actor") != session.actorId) throw IllegalStateException("Log in as the person who made this request to retry it")
+                try {
+                    request(p.getString("path"), session.token, p.getJSONObject("payload"))
+                    session.message = "Request confirmed by server"
+                } catch (e: ApiError) {
+                    if (e.status == 401) throw e
+                    session.message = "Server rejected it: ${e.message}"
+                }
+                clearPending()
+                if (p.optString("path") == "/sales") session.cart.clear()
+                refreshAll()
+            }
+        },
+        discard = { clearPending(); session.message = "Request discarded" }
+    )
 
     LaunchedEffect(Unit) {
         session.pending = prefs.getString("body", "") ?: ""
@@ -260,6 +294,7 @@ fun LiveScreen() {
             run = ::run,
             submit = { path, body -> submit(path, body) },
             refreshAll = { refreshAll() },
+            pending = pendingActions,
             onLogout = { logout() }
         )
         return
@@ -270,6 +305,7 @@ fun LiveScreen() {
             run = ::run,
             submit = { path, body -> submit(path, body) },
             refreshAll = { refreshAll() },
+            pending = pendingActions,
             onLogout = { logout() }
         )
         return
@@ -281,38 +317,38 @@ fun LiveScreen() {
             .statusBarsPadding()
             .navigationBarsPadding()
             .imePadding(),
+        topBar = {
+            Column {
+                val d = session.dashboard
+                BrandBar(
+                    title = if (session.stallId.isEmpty()) "BBT Tirupati" else session.locationName(session.stallId),
+                    subtitle = d?.let { "Today ${formatRupees(it.optLong("todayStallSalesPaise"))} • ${it.optInt("todayBooksDistributed")} books" }
+                ) {
+                    when {
+                        session.stallId.isEmpty() -> StatusChip("Pick stall", Tone.Warn)
+                        session.openShift == null -> StatusChip("No shift", Tone.Bad)
+                        !session.assignedToShift -> StatusChip("Not on shift", Tone.Warn)
+                        else -> StatusChip("Shift open", Tone.Good)
+                    }
+                }
+                PendingBanner(session, pendingActions)
+            }
+        },
         bottomBar = {
             NavigationBar {
-                NavigationBarItem(
-                    selected = session.selectedTab == LiveTab.Home,
-                    onClick = { session.selectedTab = LiveTab.Home },
-                    icon = { Icon(Icons.Filled.Home, contentDescription = "Home") },
-                    label = { Text("Home") }
-                )
-                NavigationBarItem(
-                    selected = session.selectedTab == LiveTab.Sell,
-                    onClick = { session.selectedTab = LiveTab.Sell },
-                    icon = { Icon(Icons.Filled.PointOfSale, contentDescription = "Sell") },
-                    label = { Text("Sell") }
-                )
-                NavigationBarItem(
-                    selected = session.selectedTab == LiveTab.Stock,
-                    onClick = { session.selectedTab = LiveTab.Stock },
-                    icon = { Icon(Icons.Filled.Inventory, contentDescription = "Stock") },
-                    label = { Text("Stock") }
-                )
-                NavigationBarItem(
-                    selected = session.selectedTab == LiveTab.Reports,
-                    onClick = { session.selectedTab = LiveTab.Reports },
-                    icon = { Icon(Icons.Filled.Assessment, contentDescription = "Reports") },
-                    label = { Text("Reports") }
-                )
-                NavigationBarItem(
-                    selected = session.selectedTab == LiveTab.Profile,
-                    onClick = { session.selectedTab = LiveTab.Profile },
-                    icon = { Icon(Icons.Filled.Person, contentDescription = "Profile") },
-                    label = { Text("Profile") }
-                )
+                listOf(
+                    Triple(LiveTab.Sell, Icons.Filled.PointOfSale, "Sell"),
+                    Triple(LiveTab.Stock, Icons.Filled.Inventory, "Stock"),
+                    Triple(LiveTab.Reports, Icons.Filled.Assessment, "Sales"),
+                    Triple(LiveTab.Me, Icons.Filled.Person, "Me")
+                ).forEach { (tab, icon, label) ->
+                    NavigationBarItem(
+                        selected = session.selectedTab == tab,
+                        onClick = { session.selectedTab = tab },
+                        icon = { Icon(icon, contentDescription = label) },
+                        label = { Text(label) }
+                    )
+                }
             }
         }
     ) { padding ->
@@ -323,7 +359,7 @@ fun LiveScreen() {
         ) {
             if (session.busy) LinearProgressIndicator(Modifier.fillMaxWidth())
             when (session.selectedTab) {
-                LiveTab.Home -> HomeTab(
+                LiveTab.Me -> MeTab(
                     session = session,
                     onSelectStall = { id ->
                         session.stallId = id
@@ -331,13 +367,11 @@ fun LiveScreen() {
                         run { refreshDashboard() }
                     },
                     onRefresh = { run { refreshAll() } },
-                    onGoSell = { session.selectedTab = LiveTab.Sell },
                     onGoReports = { section ->
                         LiveReportsBridge.open(section)
                         session.selectedTab = LiveTab.Reports
                     },
-                    onGoStock = { session.selectedTab = LiveTab.Stock },
-                    onGoProfile = { session.selectedTab = LiveTab.Profile }
+                    onLogout = { logout() }
                 )
                 LiveTab.Sell -> SellTab(
                     session = session,
@@ -366,13 +400,6 @@ fun LiveScreen() {
                     run = ::run,
                     submit = { path, body -> submit(path, body) },
                     refreshAll = { refreshAll() }
-                )
-                LiveTab.Profile -> ProfileTab(
-                    session = session,
-                    prefs = prefs,
-                    refreshAll = { refreshAll() },
-                    run = ::run,
-                    onLogout = { logout() }
                 )
             }
             if (session.message.isNotEmpty()) {

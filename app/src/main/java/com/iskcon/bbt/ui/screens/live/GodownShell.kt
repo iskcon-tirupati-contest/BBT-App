@@ -14,9 +14,11 @@ import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
 import org.json.JSONObject
 
@@ -27,20 +29,15 @@ fun GodownShell(
     run: (suspend () -> Unit) -> Unit,
     submit: suspend (String, JSONObject) -> JSONObject,
     refreshAll: suspend () -> Unit,
+    pending: PendingActions,
     onLogout: () -> Unit
 ) {
     Column(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding().imePadding()) {
-        Row(
-            Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Column {
-                Text(session.displayName.ifBlank { session.username }, style = MaterialTheme.typography.titleMedium)
-                Muted("Godown • " + session.locations.filter { it.optString("kind") == "godown" }.joinToString { it.optString("name") })
-            }
-            OutlinedButton(enabled = !session.busy, onClick = onLogout) { Text("Logout") }
-        }
+        BrandBar(
+            title = session.locations.filter { it.optString("kind") == "godown" }.joinToString { it.optString("name") }.ifBlank { "Godown" },
+            subtitle = "Godown keeper • " + session.displayName.ifBlank { session.username }
+        ) { TextButton(enabled = !session.busy, onClick = onLogout) { Text("Logout", color = Color.White) } }
+        PendingBanner(session, pending)
         if (session.busy) LinearProgressIndicator(Modifier.fillMaxWidth())
         if (session.message.isNotEmpty()) {
             Text(session.message, Modifier.padding(horizontal = 16.dp, vertical = 4.dp), style = MaterialTheme.typography.bodyMedium)

@@ -15,7 +15,7 @@ data class CartLine(
     var quantity: Int
 )
 
-enum class LiveTab { Home, Sell, Stock, Reports, Profile }
+enum class LiveTab { Sell, Stock, Reports, Me }
 
 enum class AdminTab { Home, Stock, Staff, Shifts, Books, Stalls, Reports, Profile }
 
@@ -37,7 +37,7 @@ class LiveSession {
     var message by mutableStateOf("")
     var busy by mutableStateOf(false)
     var pending by mutableStateOf("")
-    var selectedTab by mutableStateOf(LiveTab.Home)
+    var selectedTab by mutableStateOf(LiveTab.Sell)
     var adminTab by mutableStateOf(AdminTab.Home)
 
     var locations by mutableStateOf(emptyList<JSONObject>())
@@ -145,7 +145,7 @@ class LiveSession {
         ledger = null
         inventorySection = InventorySection.Stock
         cart.clear()
-        selectedTab = LiveTab.Home
+        selectedTab = LiveTab.Sell
         adminTab = AdminTab.Home
         message = ""
     }

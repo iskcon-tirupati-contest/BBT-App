@@ -26,9 +26,11 @@ import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
 import org.json.JSONObject
 
@@ -40,6 +42,7 @@ fun AdminShell(
     run: (suspend () -> Unit) -> Unit,
     submit: suspend (String, JSONObject) -> JSONObject,
     refreshAll: suspend () -> Unit,
+    pending: PendingActions,
     onLogout: () -> Unit
 ) {
     val moreSelected = session.adminTab in moreTabs
@@ -92,19 +95,8 @@ fun AdminShell(
                 .fillMaxSize()
                 .padding(padding)
         ) {
-            Row(
-                Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 8.dp),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Text(
-                    session.username.ifBlank { "Admin" },
-                    style = MaterialTheme.typography.titleMedium
-                )
-                OutlinedButton(enabled = !session.busy, onClick = onLogout) { Text("Logout") }
-            }
+            BrandBar(title = "BBT Admin", subtitle = session.displayName.ifBlank { session.username }) { TextButton(enabled = !session.busy, onClick = onLogout) { Text("Logout", color = Color.White) } }
+            PendingBanner(session, pending)
             if (session.busy) LinearProgressIndicator(Modifier.fillMaxWidth())
             if (moreSelected) {
                 Row(
