@@ -360,7 +360,9 @@ fun LiveScreen() {
                 )
                 LiveTab.Reports -> ReportsTab(
                     session = session,
-                    run = ::run
+                    run = ::run,
+                    submit = { path, body -> submit(path, body) },
+                    refreshAll = { refreshAll() }
                 )
                 LiveTab.Profile -> ProfileTab(
                     session = session,

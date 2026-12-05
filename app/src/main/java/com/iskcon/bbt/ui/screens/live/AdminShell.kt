@@ -32,7 +32,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import org.json.JSONObject
 
-private val moreTabs = setOf(AdminTab.Books, AdminTab.Stalls, AdminTab.Profile)
+private val moreTabs = setOf(AdminTab.Books, AdminTab.Stalls, AdminTab.Reports, AdminTab.Profile)
 
 @Composable
 fun AdminShell(
@@ -125,6 +125,11 @@ fun AdminShell(
                         label = { Text("Stalls") }
                     )
                     FilterChip(
+                        selected = session.adminTab == AdminTab.Reports,
+                        onClick = { session.adminTab = AdminTab.Reports },
+                        label = { Text("Reports") }
+                    )
+                    FilterChip(
                         selected = session.adminTab == AdminTab.Profile,
                         onClick = { session.adminTab = AdminTab.Profile },
                         label = { Text("Profile") }
@@ -171,6 +176,7 @@ fun AdminShell(
                     submit = submit,
                     refreshAll = refreshAll
                 )
+                AdminTab.Reports -> AdminReportsTab(session = session, run = run)
                 AdminTab.Profile -> AdminProfileTab(
                     session = session,
                     onRefresh = { run { refreshAll() } },

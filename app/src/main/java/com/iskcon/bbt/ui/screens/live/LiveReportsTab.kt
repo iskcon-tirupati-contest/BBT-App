@@ -39,7 +39,9 @@ import java.time.format.DateTimeFormatter
 @Composable
 fun ReportsTab(
     session: LiveSession,
-    run: (suspend () -> Unit) -> Unit
+    run: (suspend () -> Unit) -> Unit,
+    submit: suspend (String, JSONObject) -> JSONObject,
+    refreshAll: suspend () -> Unit
 ) {
     var section by remember { mutableStateOf(LiveReportsBridge.initialSection) }
     LaunchedEffect(LiveReportsBridge.navTick) {
@@ -85,7 +87,9 @@ fun ReportsTab(
                 onFrom = { from = it },
                 onTo = { to = it },
                 onToday = { from = today; to = today },
-                run = run
+                run = run,
+                submit = submit,
+                refreshAll = refreshAll
             )
             ReportsSection.Performance -> PerformanceSection(
                 session = session,
@@ -115,8 +119,20 @@ private fun SalesHistorySection(
     onFrom: (String) -> Unit,
     onTo: (String) -> Unit,
     onToday: () -> Unit,
-    run: (suspend () -> Unit) -> Unit
+    run: (suspend () -> Unit) -> Unit,
+    submit: suspend (String, JSONObject) -> JSONObject,
+    refreshAll: suspend () -> Unit
 ) {
+    var voidReason by remember { mutableStateOf("") }
+    var confirmVoid by remember { mutableStateOf(false) }
+    suspend fun reloadSales() {
+        session.mySales = rows(
+            request(
+                queryPath("/sales/mine", mapOf("from" to from, "to" to to, "locationId" to session.stallId.ifBlank { null })),
+                session.token
+            )
+        )
+    }
     Text("Sales history", style = MaterialTheme.typography.titleMedium)
     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         OutlinedButton(onClick = onToday) { Text("Today") }
@@ -127,19 +143,7 @@ private fun SalesHistorySection(
         enabled = !session.busy,
         onClick = {
             run {
-                session.mySales = rows(
-                    request(
-                        queryPath(
-                            "/sales/mine",
-                            mapOf(
-                                "from" to from,
-                                "to" to to,
-                                "locationId" to session.stallId.ifBlank { null }
-                            )
-                        ),
-                        session.token
-                    )
-                )
+                reloadSales()
                 session.saleDetail = null
             }
         }
@@ -155,13 +159,18 @@ private fun SalesHistorySection(
                 .clickable {
                     run {
                         session.saleDetail = JSONObject(request("/sales/${sale.getString("id")}", session.token))
+                        confirmVoid = false
+                        voidReason = ""
                     }
                 }
                 .padding(vertical = 6.dp)
         ) {
+            val voided = !sale.isNull("voidedAt")
             Text(
-                "${sale.optString("id")} • ${formatRupees(sale.optLong("totalPaise"))} • ${sale.optString("paymentMethod").ifBlank { sale.optString("payment_method") }}",
-                style = MaterialTheme.typography.titleMedium
+                (if (voided) "VOIDED • " else "") +
+                    "${istTime(sale.optString("createdAt"))} • ${formatRupees(sale.optLong("totalPaise"))} • ${sale.optString("paymentMethod").ifBlank { sale.optString("payment_method") }}",
+                style = MaterialTheme.typography.titleMedium,
+                color = if (voided) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface
             )
             Text(
                 sale.optString("linesSummary").ifBlank { sale.optString("lines_summary") }
@@ -190,6 +199,47 @@ private fun SalesHistorySection(
             Text(
                 "$title × ${line.optInt("quantity")} • ${formatRupees(line.optLong("lineTotalPaise").takeIf { it > 0 } ?: line.optLong("total_paise"))}"
             )
+        }
+        if (!detail.isNull("voidedAt")) {
+            Text(
+                "Voided ${istTime(detail.optString("voidedAt"))}: ${detail.optString("voidReason")}",
+                color = MaterialTheme.colorScheme.error
+            )
+        } else if (saleShiftOpen(session, detail.optString("shiftId"))) {
+            if (!confirmVoid) {
+                OutlinedButton(onClick = { confirmVoid = true }) { Text("Void this sale") }
+            } else {
+                Text(
+                    "Books go back into stall stock. Return ${formatRupees(detail.optLong("totalPaise"))} to the customer " +
+                        if (detail.optString("paymentMethod") == "upi") "by UPI refund." else "in cash.",
+                    style = MaterialTheme.typography.bodyMedium
+                )
+                OutlinedTextField(
+                    voidReason, { voidReason = it.take(500) },
+                    label = { Text("Reason (wrong book, customer cancelled…)") }, modifier = Modifier.fillMaxWidth()
+                )
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Button(
+                        enabled = !session.busy && session.pending.isEmpty() && voidReason.isNotBlank(),
+                        onClick = {
+                            val saleId = detail.optString("id")
+                            val body = JSONObject().put("requestId", newRequestId()).put("saleId", saleId).put("reason", voidReason.trim())
+                            run {
+                                val r = submit("/sales/void", body)
+                                session.message = "Sale voided. Refund ${formatRupees(r.optLong("refundPaise"))} (${r.optString("method")})"
+                                confirmVoid = false
+                                voidReason = ""
+                                session.saleDetail = JSONObject(request("/sales/$saleId", session.token))
+                                reloadSales()
+                                refreshAll()
+                            }
+                        }
+                    ) { Text("Confirm void") }
+                    TextButton(onClick = { confirmVoid = false }) { Text("Cancel") }
+                }
+            }
+        } else {
+            Muted("Shift closed: this sale can no longer be voided.")
         }
         TextButton(onClick = { session.saleDetail = null }) { Text("Close detail") }
     }
@@ -320,4 +370,12 @@ private fun IncentivesSection(
             style = MaterialTheme.typography.bodyMedium
         )
     }
+}
+
+/** A sale can be voided only while its shift is still open. */
+private fun saleShiftOpen(session: LiveSession, shiftId: String): Boolean {
+    if (shiftId.isBlank() || shiftId == "null") return false
+    if (session.shifts.any { it.optString("id") == shiftId && it.optString("status") == "open" }) return true
+    val d = session.dashboard ?: return false
+    return d.optString("shiftId") == shiftId && d.optString("shiftStatus") == "open"
 }
