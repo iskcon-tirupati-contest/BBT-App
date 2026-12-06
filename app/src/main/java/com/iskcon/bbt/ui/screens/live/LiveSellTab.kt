@@ -326,16 +326,11 @@ fun SellTab(
         val offline = saleOk.optBoolean("offline")
         AlertDialog(
             onDismissRequest = { LiveSellBridge.lastSaleResponse = null },
-            icon = {
-                var shown by remember { mutableStateOf(false) }
-                LaunchedEffect(Unit) { shown = true }
-                val scale by animateFloatAsState(if (shown) 1f else 0.4f, animationSpec = spring(dampingRatio = 0.45f), label = "tick")
-                Icon(if (offline) Icons.Filled.CloudDone else Icons.Filled.CheckCircle, contentDescription = null, tint = if (offline) Gold else Success, modifier = Modifier.size(56.dp).scale(scale))
-            },
-            title = { Text(if (offline) "Saved on this phone" else "Sale recorded") },
+            icon = { SuccessBurst(offline = offline) },
+            title = { Text(if (offline) "Saved on this phone" else "Sale successful") },
             text = {
                 Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.fillMaxWidth()) {
-                    Text(formatRupees(saleOk.optLong("totalPaise")), style = MaterialTheme.typography.displaySmall, fontWeight = FontWeight.Bold)
+                    AnimatedRupees(saleOk.optLong("totalPaise"), style = MaterialTheme.typography.displaySmall, color = MaterialTheme.colorScheme.onSurface, fontWeight = FontWeight.Bold)
                     if (offline) Muted("No network. It syncs automatically when the network is back. Receipt will be available after sync.")
                     else if (saleOk.optLong("receiptNo") > 0) Muted("Receipt BBT-%06d".format(saleOk.optLong("receiptNo")))
                     if (lastChange > 0) {

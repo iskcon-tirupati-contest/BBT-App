@@ -1,10 +1,22 @@
 package com.iskcon.bbt.ui.screens.live
 
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.runtime.getValue
+import androidx.compose.ui.graphics.graphicsLayer
+import com.iskcon.bbt.ui.theme.Danger
+import com.iskcon.bbt.ui.theme.SaffronSoft
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -205,14 +217,16 @@ fun SaffronButton(text: String, enabled: Boolean, onClick: () -> Unit, modifier:
     }
 }
 
-/** Seller bottom bar: Home · Sell · (raised Scan) · Stock · Performance. */
+/** Seller bottom bar: Home · Sell · (raised, breathing Scan) · Stock · Performance, with springy selection. */
 @Composable
 fun RoyalNavBar(selected: LiveTab, cartCount: Int, onSelect: (LiveTab) -> Unit, onScan: () -> Unit) {
-    Box(Modifier.fillMaxWidth().height(86.dp)) {
+    val glow = rememberInfiniteTransition(label = "scanGlow")
+    val ring by glow.animateFloat(0f, 1f, infiniteRepeatable(tween(1800, easing = LinearEasing)), label = "ring")
+    Box(Modifier.fillMaxWidth().height(90.dp)) {
         Surface(
             Modifier.align(Alignment.BottomCenter).fillMaxWidth().height(68.dp),
-            color = Color.White, shadowElevation = 12.dp,
-            shape = RoundedCornerShape(topStart = 22.dp, topEnd = 22.dp)
+            color = Color.White, shadowElevation = 14.dp,
+            shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp)
         ) {
             Row(Modifier.fillMaxSize(), verticalAlignment = Alignment.CenterVertically) {
                 NavItem(Icons.Filled.Home, "Home", selected == LiveTab.Home, 0) { onSelect(LiveTab.Home) }
@@ -222,11 +236,16 @@ fun RoyalNavBar(selected: LiveTab, cartCount: Int, onSelect: (LiveTab) -> Unit, 
                 NavItem(Icons.Filled.BarChart, "Performance", selected == LiveTab.Reports, 0) { onSelect(LiveTab.Reports) }
             }
         }
+        // Breathing halo behind the Scan button
+        Canvas(Modifier.align(Alignment.TopCenter).offset(y = (-6).dp).size(82.dp)) {
+            drawCircle(Saffron.copy(alpha = (1f - ring) * 0.35f), radius = size.minDimension / 2 * (0.78f + 0.22f * ring))
+        }
         Box(
-            Modifier.align(Alignment.TopCenter).size(66.dp).shadow(10.dp, CircleShape).clip(CircleShape)
+            Modifier.align(Alignment.TopCenter).size(68.dp)
+                .bouncyClick(onClick = onScan)
+                .shadow(12.dp, CircleShape, ambientColor = SaffronDeep, spotColor = SaffronDeep).clip(CircleShape)
                 .background(Brush.verticalGradient(listOf(Saffron, SaffronDeep)))
-                .border(3.dp, Color.White, CircleShape)
-                .clickable(onClick = onScan),
+                .border(3.dp, Color.White, CircleShape),
             contentAlignment = Alignment.Center
         ) {
             Column(horizontalAlignment = Alignment.CenterHorizontally) {
@@ -239,19 +258,70 @@ fun RoyalNavBar(selected: LiveTab, cartCount: Int, onSelect: (LiveTab) -> Unit, 
 
 @Composable
 private fun RowScope.NavItem(icon: ImageVector, label: String, selected: Boolean, badge: Int, onClick: () -> Unit) {
-    val tint = if (selected) SaffronDeep else Navy.copy(alpha = 0.75f)
+    val tint by animateColorAsState(if (selected) SaffronDeep else Navy.copy(alpha = 0.6f), tween(250), label = "tint")
+    val lift by animateFloatAsState(if (selected) 1f else 0f, spring(dampingRatio = 0.55f, stiffness = Spring.StiffnessMediumLow), label = "lift")
+    val badgeScale by animateFloatAsState(if (badge > 0) 1f else 0f, spring(dampingRatio = 0.4f), label = "badge")
     Column(
-        Modifier.weight(1f).fillMaxHeight().clickable(onClick = onClick).padding(top = 9.dp),
+        Modifier.weight(1f).fillMaxHeight().bouncyClick(onClick = onClick).padding(top = 8.dp),
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
-        Box {
+        Box(
+            Modifier.graphicsLayer { translationY = -3.dp.toPx() * lift; scaleX = 1f + 0.12f * lift; scaleY = 1f + 0.12f * lift }
+                .clip(RoundedCornerShape(50))
+                .background(SaffronSoft.copy(alpha = 0.9f * lift))
+                .padding(horizontal = 14.dp, vertical = 3.dp)
+        ) {
             Icon(icon, contentDescription = label, tint = tint, modifier = Modifier.size(24.dp))
             if (badge > 0) Box(
-                Modifier.align(Alignment.TopEnd).offset(x = 9.dp, y = (-6).dp).size(18.dp).clip(CircleShape).background(SaffronDeep),
+                Modifier.align(Alignment.TopEnd).offset(x = 12.dp, y = (-5).dp).graphicsLayer { scaleX = badgeScale; scaleY = badgeScale }
+                    .size(18.dp).clip(CircleShape).background(Brush.linearGradient(listOf(Saffron, SaffronDeep))),
                 contentAlignment = Alignment.Center
             ) { Text(if (badge > 99) "99" else "$badge", color = Color.White, fontSize = 10.sp, fontWeight = FontWeight.Bold) }
         }
         Text(label, color = tint, style = MaterialTheme.typography.labelSmall, fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal, maxLines = 1)
-        if (selected) Box(Modifier.padding(top = 3.dp).width(26.dp).height(3.dp).clip(RoundedCornerShape(2.dp)).background(SaffronDeep))
+    }
+}
+
+/** Paytm-style shortcut: round gradient icon with a label under it. */
+@Composable
+fun QuickAction(icon: ImageVector, label: String, colors: List<Color>, modifier: Modifier = Modifier, badge: String? = null, onClick: () -> Unit) {
+    Column(modifier.bouncyClick(onClick = onClick).padding(vertical = 4.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+        Box {
+            Box(
+                Modifier.size(56.dp).shadow(5.dp, RoundedCornerShape(18.dp), ambientColor = colors.last(), spotColor = colors.last())
+                    .clip(RoundedCornerShape(18.dp)).background(Brush.linearGradient(colors)),
+                contentAlignment = Alignment.Center
+            ) { Icon(icon, contentDescription = null, tint = Color.White, modifier = Modifier.size(28.dp)) }
+            if (badge != null) Surface(
+                Modifier.align(Alignment.TopEnd).offset(x = 6.dp, y = (-6).dp),
+                color = Danger, shape = RoundedCornerShape(50), border = BorderStroke(1.5.dp, Color.White)
+            ) { Text(badge, color = Color.White, fontSize = 10.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp)) }
+        }
+        Spacer(Modifier.height(6.dp))
+        Text(label, style = MaterialTheme.typography.labelMedium, color = Navy, fontWeight = FontWeight.SemiBold, maxLines = 1)
+    }
+}
+
+/** Rows of [QuickAction]s, [perRow] across. */
+@Composable
+fun QuickActionGrid(perRow: Int = 4, items: List<@Composable (Modifier) -> Unit>) {
+    Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
+        items.chunked(perRow).forEach { row ->
+            Row(Modifier.fillMaxWidth()) {
+                row.forEach { it(Modifier.weight(1f)) }
+                repeat(perRow - row.size) { Spacer(Modifier.weight(1f)) }
+            }
+        }
+    }
+}
+
+/** Section heading with a small saffron bar and an optional trailing action. */
+@Composable
+fun SectionHeader(title: String, action: String? = null, onAction: () -> Unit = {}) {
+    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        Box(Modifier.width(4.dp).height(18.dp).clip(RoundedCornerShape(2.dp)).background(Brush.verticalGradient(listOf(Saffron, Gold))))
+        Spacer(Modifier.width(8.dp))
+        Text(title, style = MaterialTheme.typography.titleMedium, color = Navy, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+        if (action != null) Text(action, color = SaffronDeep, style = MaterialTheme.typography.labelLarge, modifier = Modifier.bouncyClick(onClick = onAction).padding(4.dp))
     }
 }

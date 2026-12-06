@@ -67,6 +67,36 @@ private val LightColors = lightColorScheme(
     inversePrimary = GoldSoft
 )
 
+/** Admin identity: royal navy and antique gold on cool ivory, so the admin app never looks like a seller phone. */
+val Ivory = Color(0xFFF7F5EF)
+val AdminLine = Color(0xFFD9DEE8)
+private val AdminColors = LightColors.copy(
+    primary = Navy,
+    onPrimary = Color.White,
+    primaryContainer = Color(0xFFDDE5F3),
+    onPrimaryContainer = NavyDeep,
+    secondary = Gold,
+    onSecondary = NavyDeep,
+    secondaryContainer = GoldSoft,
+    onSecondaryContainer = Color(0xFF4A3700),
+    background = Ivory,
+    surfaceVariant = Color(0xFFEEF1F6),
+    onSurfaceVariant = Color(0xFF4A5468),
+    outline = Color(0xFFB9C2D3),
+    outlineVariant = AdminLine,
+    surfaceTint = Navy,
+    surfaceContainerLow = Color(0xFFFBFAF7),
+    surfaceContainer = Color(0xFFF4F2EC),
+    surfaceContainerHigh = Color(0xFFEFEDE6),
+    surfaceContainerHighest = Color(0xFFE9E7E0)
+)
+
+/** Wraps admin screens: same typography, navy/gold colours. */
+@Composable
+fun BbtAdminTheme(content: @Composable () -> Unit) {
+    MaterialTheme(colorScheme = AdminColors, typography = BbtTypography, content = content)
+}
+
 private val BbtTypography = Typography(
     displayLarge = TextStyle(
         fontFeatureSettings = "tnum",

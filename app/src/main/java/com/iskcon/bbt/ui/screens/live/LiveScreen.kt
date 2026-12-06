@@ -1,6 +1,6 @@
 package com.iskcon.bbt.ui.screens.live
 
-import androidx.compose.animation.Crossfade
+import androidx.compose.animation.AnimatedContent
 import com.iskcon.bbt.ui.theme.NavyMid
 import com.iskcon.bbt.ui.theme.NavyDeep
 import com.iskcon.bbt.ui.theme.Navy
@@ -8,6 +8,7 @@ import com.iskcon.bbt.ui.theme.Gold
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Card
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -298,13 +299,17 @@ fun LiveScreen() {
 
     if (restoring) {
         Column(
-            Modifier.fillMaxSize().statusBarsPadding(),
+            Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(NavyDeep, Navy, NavyMid))).statusBarsPadding(),
             verticalArrangement = Arrangement.Center,
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
-            CircularProgressIndicator()
+            Box(Modifier.size(200.dp), contentAlignment = Alignment.Center) {
+                RotatingMandala(Modifier.matchParentSize(), color = Gold, periodMs = 12000, alpha = 0.25f)
+                LotusEmblem(Modifier.size(90.dp))
+            }
             Spacer(Modifier.height(12.dp))
-            Text("Starting BBT Tirupati…")
+            Text("BBT Tirupati", style = MaterialTheme.typography.headlineMedium, color = Color.White)
+            Text("Hare Krishna 🙏", color = GoldSoft, style = MaterialTheme.typography.bodyMedium)
         }
         return
     }
@@ -433,7 +438,7 @@ fun LiveScreen() {
                 .padding(padding)
         ) {
             if (session.busy) LinearProgressIndicator(Modifier.fillMaxWidth(), color = Saffron, trackColor = GoldSoft)
-            Crossfade(targetState = session.selectedTab, modifier = Modifier.weight(1f), label = "sellerTab") { tab ->
+            AnimatedContent(targetState = session.selectedTab, modifier = Modifier.weight(1f), transitionSpec = { slideByOrder() }, label = "sellerTab") { tab ->
             when (tab) {
                 LiveTab.Home -> HomeTab(
                     session = session,
@@ -447,7 +452,8 @@ fun LiveScreen() {
                         LiveReportsBridge.open(section)
                         session.selectedTab = LiveTab.Reports
                     },
-                    onLogout = { logout() }
+                    onLogout = { logout() },
+                    onScan = { session.selectedTab = LiveTab.Sell; LiveSellBridge.scanResult = null; scanning = true }
                 )
                 LiveTab.Sell -> SellTab(
                     session = session,
@@ -481,7 +487,11 @@ fun LiveScreen() {
             }
         }
     }
-    if (scanning) {
+    androidx.compose.animation.AnimatedVisibility(
+        visible = scanning,
+        enter = androidx.compose.animation.slideInVertically { it } + androidx.compose.animation.fadeIn(),
+        exit = androidx.compose.animation.slideOutVertically { it } + androidx.compose.animation.fadeOut()
+    ) {
         ScanScreen(
             result = LiveSellBridge.scanResult,
             cartBooks = session.cart.sumOf { it.quantity },
@@ -516,22 +526,31 @@ private fun LoginPane(
         verticalArrangement = Arrangement.Center,
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
-        Image(
-            painter = painterResource(R.drawable.bbt_logo),
-            contentDescription = "BBT",
-            contentScale = ContentScale.Fit,
-            modifier = Modifier.size(150.dp)
+        var shown by remember { mutableStateOf(false) }
+        LaunchedEffect(Unit) { shown = true }
+        val logoScale by androidx.compose.animation.core.animateFloatAsState(
+            if (shown) 1f else 0.5f,
+            androidx.compose.animation.core.spring(dampingRatio = 0.5f, stiffness = 120f),
+            label = "logo"
         )
-        Spacer(Modifier.height(16.dp))
-        Text("BBT Tirupati", style = MaterialTheme.typography.headlineLarge, color = Color.White)
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.padding(top = 6.dp)) {
+        Box(Modifier.size(230.dp), contentAlignment = Alignment.Center) {
+            RotatingMandala(Modifier.matchParentSize(), color = Gold, periodMs = 40000, alpha = 0.22f)
+            Image(
+                painter = painterResource(R.drawable.bbt_logo),
+                contentDescription = "BBT",
+                contentScale = ContentScale.Fit,
+                modifier = Modifier.size(150.dp).graphicsLayer { scaleX = logoScale; scaleY = logoScale; alpha = logoScale.coerceIn(0f, 1f) }
+            )
+        }
+        Text("BBT Tirupati", style = MaterialTheme.typography.headlineLarge, color = Color.White, modifier = Modifier.staggerIn(2, 90))
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.padding(top = 6.dp).staggerIn(3, 90)) {
             Box(Modifier.width(36.dp).height(1.dp).background(Gold))
             Text("Book Distribution POS", color = GoldSoft, style = MaterialTheme.typography.titleMedium, letterSpacing = 1.5.sp)
             Box(Modifier.width(36.dp).height(1.dp).background(Gold))
         }
         Spacer(Modifier.height(24.dp))
         Card(
-            Modifier.fillMaxWidth(),
+            Modifier.fillMaxWidth().staggerIn(5, 90),
             colors = CardDefaults.cardColors(containerColor = Cream),
             border = BorderStroke(1.dp, Gold.copy(alpha = 0.6f)),
             shape = RoundedCornerShape(20.dp)

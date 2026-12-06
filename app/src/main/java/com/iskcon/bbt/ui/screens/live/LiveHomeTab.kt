@@ -1,5 +1,10 @@
 package com.iskcon.bbt.ui.screens.live
 
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.horizontalScroll
@@ -11,20 +16,25 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.automirrored.filled.Logout
-import androidx.compose.material.icons.automirrored.filled.MenuBook
+import androidx.compose.material.icons.automirrored.filled.ReceiptLong
+import androidx.compose.material.icons.automirrored.filled.AssignmentReturn
 import androidx.compose.material.icons.filled.BarChart
 import androidx.compose.material.icons.filled.CardGiftcard
+import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.Inventory2
 import androidx.compose.material.icons.filled.Person
-import androidx.compose.material.icons.filled.ShoppingBag
+import androidx.compose.material.icons.filled.QrCodeScanner
 import androidx.compose.material.icons.filled.ShoppingCart
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -37,39 +47,57 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.iskcon.bbt.ui.theme.Danger
 import com.iskcon.bbt.ui.theme.Gold
 import com.iskcon.bbt.ui.theme.GoldSoft
 import com.iskcon.bbt.ui.theme.Navy
+import com.iskcon.bbt.ui.theme.NavyMid
 import com.iskcon.bbt.ui.theme.Saffron
 import com.iskcon.bbt.ui.theme.SaffronDeep
 import com.iskcon.bbt.ui.theme.SaffronSoft
 import com.iskcon.bbt.ui.theme.Success
 import org.json.JSONObject
 
-/** Seller home: stall + shift card, today's figures, big menu cards, and the person's own details with logout. */
+private val SaffronTile = listOf(Saffron, SaffronDeep)
+private val NavyTile = listOf(NavyMid, Navy)
+private val GoldTile = listOf(Color(0xFFE9BE5E), Color(0xFFC08A22))
+private val GreenTile = listOf(Color(0xFF34B36B), Success)
+private val CrimsonTile = listOf(Color(0xFFE25757), Danger)
+
+/** Seller home: saffron wallet card with today's figures, shortcut grid, cart strip and the person's own details. */
 @Composable
 fun HomeTab(
     session: LiveSession,
     onSelectStall: (String) -> Unit,
     onGo: (LiveTab) -> Unit,
     onGoReports: (ReportsSection) -> Unit,
-    onLogout: () -> Unit
+    onLogout: () -> Unit,
+    onScan: () -> Unit = { onGo(LiveTab.Sell) }
 ) {
     val dash = session.dashboard
     val estimate = session.incentiveEstimate
+    val cartBooks = session.cart.sumOf { it.quantity }
 
     Column(
         Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp),
-        verticalArrangement = Arrangement.spacedBy(14.dp)
+        verticalArrangement = Arrangement.spacedBy(16.dp)
     ) {
-        StallCard(session)
+        Text(
+            salutation(session.displayName.ifBlank { session.username }) + " 🙏",
+            style = MaterialTheme.typography.titleMedium, color = Navy, fontWeight = FontWeight.Bold,
+            modifier = Modifier.staggerIn(0)
+        )
+        WalletCard(session, dash, estimate, Modifier.staggerIn(1))
+
         if (session.stallLocations.size > 1 || session.stallId.isEmpty()) {
-            Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).staggerIn(2), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 session.stallLocations.forEach { loc ->
                     val id = loc.optString("id")
                     RoyalChip(loc.optString("name"), session.stallId == id) { onSelectStall(id) }
@@ -78,88 +106,180 @@ fun HomeTab(
         }
         if (session.stallLocations.isEmpty()) Muted("No stalls assigned. Ask the admin.")
 
-        Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            StatTile("Today's Sales", formatRupees(dashLong(dash, "todayStallSalesPaise")), Icons.Filled.BarChart, Success, Modifier.weight(1f))
-            StatTile("Books Sold", dashInt(dash, "todayBooksDistributed").toString(), Icons.AutoMirrored.Filled.MenuBook, SaffronDeep, Modifier.weight(1f))
-        }
-        Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            IconMetricCard("My sales", formatRupees(dashLong(dash, "personalSalesTodayPaise")), Icons.Filled.ShoppingBag, gold = false, modifier = Modifier.weight(1f))
-            IconMetricCard(
-                "Incentive",
-                formatRupees(
-                    dashLong(estimate, "estimatedIncentivePaise").takeIf { it > 0 }
-                        ?: dashLong(dash, "estimatedIncentivePaise", "finalIncentivePaise")
-                ),
-                Icons.Filled.CardGiftcard, gold = true, modifier = Modifier.weight(1f)
-            )
+        AnimatedVisibility(cartBooks > 0, enter = expandVertically() + fadeIn(), exit = shrinkVertically() + fadeOut()) {
+            CartStrip(cartBooks, session.cartEstimatePaise) { onGo(LiveTab.Sell) }
         }
 
-        NavCard(Icons.Filled.ShoppingCart, "Sell Books", "Create a new sale") { onGo(LiveTab.Sell) }
-        NavCard(Icons.Filled.Inventory2, "Stall Stock", "View books and quantities") { onGo(LiveTab.Stock) }
-        NavCard(Icons.Filled.BarChart, "Performance", "Sales, incentives & reports") { onGoReports(ReportsSection.Performance) }
-
-        OrnamentTitle("My account")
-        Card(Modifier.fillMaxWidth(), colors = CardDefaults.cardColors(containerColor = Color.White), border = BorderStroke(0.5.dp, GoldSoft)) {
-            Row(Modifier.padding(14.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                Box(Modifier.size(44.dp).clip(CircleShape).background(SaffronSoft), contentAlignment = Alignment.Center) {
-                    Icon(Icons.Filled.Person, contentDescription = null, tint = SaffronDeep)
-                }
-                Column(Modifier.weight(1f)) {
-                    Text(session.displayName.ifBlank { session.username }, style = MaterialTheme.typography.titleMedium, color = Navy)
-                    Muted(
-                        listOf(roleLabel(session.role), session.employeeCode.takeIf { it.isNotBlank() }?.let { "Code $it" })
-                            .filterNotNull().joinToString(" • ")
-                    )
-                }
-                OutlinedButton(enabled = !session.busy, onClick = onLogout, border = BorderStroke(1.dp, Danger.copy(alpha = 0.6f))) {
-                    Icon(Icons.AutoMirrored.Filled.Logout, contentDescription = null, tint = Danger, modifier = Modifier.size(18.dp))
-                    Text(" Logout", color = Danger, fontWeight = FontWeight.Medium)
+        Column(Modifier.staggerIn(3), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            SectionHeader("Quick actions")
+            Card(
+                Modifier.fillMaxWidth(), shape = RoundedCornerShape(20.dp),
+                colors = CardDefaults.cardColors(containerColor = Color.White),
+                border = BorderStroke(0.5.dp, GoldSoft), elevation = CardDefaults.cardElevation(2.dp)
+            ) {
+                Box(Modifier.padding(vertical = 14.dp, horizontal = 6.dp)) {
+                    val items = buildList<@Composable (Modifier) -> Unit> {
+                        add { m -> QuickAction(Icons.Filled.ShoppingCart, "Sell", SaffronTile, m) { onGo(LiveTab.Sell) } }
+                        add { m -> QuickAction(Icons.Filled.QrCodeScanner, "Scan", NavyTile, m, onClick = onScan) }
+                        add { m -> QuickAction(Icons.Filled.Inventory2, "Stock", GreenTile, m) { onGo(LiveTab.Stock) } }
+                        add { m -> QuickAction(Icons.Filled.BarChart, "My sales", GoldTile, m) { onGoReports(ReportsSection.Performance) } }
+                        add { m -> QuickAction(Icons.Filled.History, "History", NavyTile, m) { onGoReports(ReportsSection.SalesHistory) } }
+                        add { m -> QuickAction(Icons.Filled.CardGiftcard, "Incentive", GoldTile, m) { onGoReports(ReportsSection.Incentives) } }
+                        if (session.canTakeReturns) {
+                            add { m -> QuickAction(Icons.AutoMirrored.Filled.AssignmentReturn, "Returns", CrimsonTile, m) { onGoReports(ReportsSection.Returns) } }
+                        }
+                        add { m -> QuickAction(Icons.AutoMirrored.Filled.ReceiptLong, "Receipts", SaffronTile, m) { onGoReports(ReportsSection.Performance) } }
+                    }
+                    QuickActionGrid(4, items)
                 }
             }
         }
-        Muted("Incentive is an estimate until the shift is closed and approved.")
+
+        Column(Modifier.staggerIn(4), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            SectionHeader("Today")
+            Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                StatTile("Stall sales", formatRupees(dashLong(dash, "todayStallSalesPaise")), Icons.Filled.BarChart, Success, Modifier.weight(1f))
+                StatTile("Books sold", dashInt(dash, "todayBooksDistributed").toString(), Icons.AutoMirrored.Filled.ReceiptLong, SaffronDeep, Modifier.weight(1f))
+            }
+        }
+
+        Column(Modifier.staggerIn(5), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            SectionHeader("My account")
+            AccountCard(session, onLogout)
+            Muted("Incentive is an estimate until the shift is closed and approved.")
+        }
         Spacer(Modifier.height(8.dp))
     }
 }
 
-/** White card: stall name, shift/business date and a green "Shift Active" pill (or the reason selling is blocked). */
+/** Saffron gradient card (like a wallet balance card): stall, live shift pill, big count-up total, three mini figures. */
 @Composable
-private fun StallCard(session: LiveSession) {
+private fun WalletCard(session: LiveSession, dash: JSONObject?, estimate: JSONObject?, modifier: Modifier) {
     val reason = session.shiftUnavailableReason
-    Card(
-        Modifier.fillMaxWidth(),
-        colors = CardDefaults.cardColors(containerColor = Color.White),
-        border = BorderStroke(0.8.dp, Gold.copy(alpha = 0.5f)),
-        elevation = CardDefaults.cardElevation(defaultElevation = 3.dp),
-        shape = RoundedCornerShape(18.dp)
+    val ok = session.stallId.isNotEmpty() && reason == null
+    Box(
+        modifier.fillMaxWidth()
+            .shadow(14.dp, RoundedCornerShape(26.dp), ambientColor = SaffronDeep, spotColor = SaffronDeep)
+            .clip(RoundedCornerShape(26.dp))
+            .background(Brush.linearGradient(listOf(Color(0xFFF7A443), Saffron, SaffronDeep, Color(0xFFC2471A))))
+            .shine(periodMs = 4600, alpha = 0.16f)
     ) {
-        Row(Modifier.padding(14.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            Box(Modifier.size(46.dp).clip(CircleShape).background(Brush.linearGradient(listOf(GoldSoft, Gold))), contentAlignment = Alignment.Center) {
-                Icon(Icons.Filled.Person, contentDescription = null, tint = Navy)
-            }
-            Column(Modifier.weight(1f)) {
-                Text(
-                    if (session.stallId.isEmpty()) "Choose your stall" else session.locationName(session.stallId),
-                    style = MaterialTheme.typography.titleMedium, color = Navy, fontWeight = FontWeight.Bold
-                )
-                Muted(
-                    when {
-                        session.stallId.isEmpty() -> "Tap your stall below"
-                        reason == null -> "Shift • ${session.openShift?.optString("business_date").orEmpty().take(10)}"
-                        else -> reason
-                    }
-                )
-            }
-            if (session.stallId.isNotEmpty()) {
-                val ok = reason == null
-                Surface(color = if (ok) Success else Danger.copy(alpha = 0.12f), shape = RoundedCornerShape(50)) {
+        RotatingMandala(Modifier.size(220.dp).align(Alignment.TopEnd).offset(x = 70.dp, y = (-70).dp), color = Color.White, alpha = 0.14f)
+        Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
                     Text(
-                        if (ok) "● Shift Active" else "Not selling",
-                        color = if (ok) Color.White else Danger,
-                        style = MaterialTheme.typography.labelLarge,
-                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
+                        if (session.stallId.isEmpty()) "Choose your stall" else session.locationName(session.stallId),
+                        color = Color.White, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, maxLines = 1
+                    )
+                    Text(
+                        when {
+                            session.stallId.isEmpty() -> "Tap your stall below"
+                            reason == null -> "Shift • " + session.openShift?.optString("business_date").orEmpty().take(10)
+                            else -> reason
+                        },
+                        color = Color.White.copy(alpha = 0.85f), style = MaterialTheme.typography.bodySmall, maxLines = 2
                     )
                 }
+                if (session.stallId.isNotEmpty()) {
+                    Surface(color = Color.White.copy(alpha = if (ok) 0.95f else 0.22f), shape = RoundedCornerShape(50)) {
+                        Row(Modifier.padding(start = 4.dp, end = 12.dp, top = 2.dp, bottom = 2.dp), verticalAlignment = Alignment.CenterVertically) {
+                            if (ok) PulseDot(Success, 8.dp) else Spacer(Modifier.width(8.dp))
+                            Text(
+                                if (ok) "Shift Active" else "Not selling",
+                                color = if (ok) Success else Color.White, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold
+                            )
+                        }
+                    }
+                }
+            }
+            Spacer(Modifier.height(10.dp))
+            Text("Today at this stall", color = Color.White.copy(alpha = 0.85f), style = MaterialTheme.typography.labelLarge)
+            AnimatedRupees(
+                dashLong(dash, "todayStallSalesPaise"),
+                style = MaterialTheme.typography.displaySmall.copy(fontFamily = FontFamily.Serif, fontSize = 40.sp),
+                color = Color.White, fontWeight = FontWeight.Bold
+            )
+            Spacer(Modifier.height(12.dp))
+            Surface(color = Color.White.copy(alpha = 0.16f), shape = RoundedCornerShape(16.dp), modifier = Modifier.fillMaxWidth()) {
+                Row(Modifier.padding(vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+                    MiniFigure("Books", Modifier.weight(1f)) {
+                        AnimatedCount(dashInt(dash, "todayBooksDistributed").toLong(), MaterialTheme.typography.titleLarge, Color.White)
+                    }
+                    Box(Modifier.width(1.dp).height(30.dp).background(Color.White.copy(alpha = 0.35f)))
+                    MiniFigure("My sales", Modifier.weight(1f)) {
+                        AnimatedRupees(dashLong(dash, "personalSalesTodayPaise"), MaterialTheme.typography.titleLarge, Color.White)
+                    }
+                    Box(Modifier.width(1.dp).height(30.dp).background(Color.White.copy(alpha = 0.35f)))
+                    MiniFigure("Incentive", Modifier.weight(1f)) {
+                        AnimatedRupees(
+                            dashLong(estimate, "estimatedIncentivePaise").takeIf { it > 0 }
+                                ?: dashLong(dash, "estimatedIncentivePaise", "finalIncentivePaise"),
+                            MaterialTheme.typography.titleLarge, GoldSoft
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun MiniFigure(label: String, modifier: Modifier, value: @Composable () -> Unit) {
+    Column(modifier, horizontalAlignment = Alignment.CenterHorizontally) {
+        value()
+        Text(label, color = Color.White.copy(alpha = 0.8f), style = MaterialTheme.typography.labelSmall)
+    }
+}
+
+/** "3 books in cart • ₹450   Continue →" strip, like a food-app basket bar. */
+@Composable
+private fun CartStrip(books: Int, totalPaise: Long, onClick: () -> Unit) {
+    Row(
+        Modifier.fillMaxWidth().bouncyClick(onClick = onClick)
+            .shadow(8.dp, RoundedCornerShape(18.dp)).clip(RoundedCornerShape(18.dp))
+            .background(Brush.horizontalGradient(listOf(Success, Color(0xFF167A42))))
+            .padding(horizontal = 16.dp, vertical = 12.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Box(Modifier.size(38.dp).clip(CircleShape).background(Color.White.copy(alpha = 0.2f)), contentAlignment = Alignment.Center) {
+            Icon(Icons.Filled.ShoppingCart, contentDescription = null, tint = Color.White)
+        }
+        Spacer(Modifier.width(12.dp))
+        Column(Modifier.weight(1f)) {
+            Text("$books book${if (books == 1) "" else "s"} in this sale", color = Color.White, fontWeight = FontWeight.Bold)
+            Text(formatRupees(totalPaise), color = Color.White.copy(alpha = 0.9f), style = MaterialTheme.typography.bodyMedium)
+        }
+        Text("Continue", color = Color.White, fontWeight = FontWeight.Bold)
+        Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = null, tint = Color.White)
+    }
+}
+
+@Composable
+private fun AccountCard(session: LiveSession, onLogout: () -> Unit) {
+    Card(
+        Modifier.fillMaxWidth(), shape = RoundedCornerShape(20.dp),
+        colors = CardDefaults.cardColors(containerColor = Color.White), border = BorderStroke(0.5.dp, GoldSoft)
+    ) {
+        Row(Modifier.padding(14.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            Box(
+                Modifier.size(48.dp).clip(CircleShape).background(Brush.linearGradient(listOf(GoldSoft, Gold))),
+                contentAlignment = Alignment.Center
+            ) {
+                val initial = session.displayName.ifBlank { session.username }.trim().firstOrNull()?.uppercaseChar()
+                if (initial != null) Text("$initial", color = Navy, fontWeight = FontWeight.Bold, fontSize = 20.sp, fontFamily = FontFamily.Serif)
+                else Icon(Icons.Filled.Person, contentDescription = null, tint = Navy)
+            }
+            Column(Modifier.weight(1f)) {
+                Text(session.displayName.ifBlank { session.username }, style = MaterialTheme.typography.titleMedium, color = Navy)
+                Muted(
+                    listOf(roleLabel(session.role), session.employeeCode.takeIf { it.isNotBlank() }?.let { "Code $it" })
+                        .filterNotNull().joinToString(" • ")
+                )
+            }
+            OutlinedButton(enabled = !session.busy, onClick = onLogout, border = BorderStroke(1.dp, Danger.copy(alpha = 0.6f))) {
+                Icon(Icons.AutoMirrored.Filled.Logout, contentDescription = null, tint = Danger, modifier = Modifier.size(18.dp))
+                Text(" Logout", color = Danger, fontWeight = FontWeight.Medium)
             }
         }
     }
