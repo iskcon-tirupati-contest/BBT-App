@@ -135,6 +135,10 @@ private fun SalesSummary(r: JSONObject) {
             Text(formatRupees(t.optLong("total_paise")), style = MaterialTheme.typography.headlineSmall)
             Text("Cash ${formatRupees(t.optLong("cash_paise"))} • UPI ${formatRupees(t.optLong("upi_paise"))}")
             Text("${t.optInt("books")} books • ${t.optInt("txns")} sales • ${t.optInt("voided")} voided")
+            if (t.optLong("refund_paise") > 0) Text(
+                "Returns −${formatRupees(t.optLong("refund_paise"))} (${t.optInt("books_returned")} books) • Net ${formatRupees(t.optLong("net_paise"))}",
+                color = MaterialTheme.colorScheme.error
+            )
         }
     }
     SectionTitle("By day and stall")
@@ -145,7 +149,8 @@ private fun SalesSummary(r: JSONObject) {
             Text("${d.optString("day")} • ${d.optString("location_name")} • ${formatRupees(d.optLong("total_paise"))}", style = MaterialTheme.typography.bodyMedium)
             Muted(
                 "${d.optInt("books")} books, ${d.optInt("txns")} sales • cash ${formatRupees(d.optLong("cash_paise"))}, UPI ${formatRupees(d.optLong("upi_paise"))}" +
-                    if (d.optInt("voided") > 0) " • ${d.optInt("voided")} voided" else ""
+                    (if (d.optInt("voided") > 0) " • ${d.optInt("voided")} voided" else "") +
+                    (if (d.optLong("refund_paise") > 0) " • returns −${formatRupees(d.optLong("refund_paise"))}" else "")
             )
         }
     }

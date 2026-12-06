@@ -46,6 +46,8 @@ export class SalesApi {
         if (!own && !manager) throw new ForbiddenException();
       }
       if (!shift || shift.status !== 'open') throw new ConflictException('Only sales in an open shift can be voided');
+      if ((await c.query('SELECT 1 FROM sale_returns WHERE sale_id=$1', [saleId])).rowCount)
+        throw new ConflictException('Some books from this sale were already returned; return the rest instead of voiding');
       const lines = (await c.query('SELECT book_id, quantity FROM sale_lines WHERE sale_id=$1 ORDER BY book_id', [saleId])).rows;
       for (const l of lines) await move(c, a, sale.location_id, l.book_id, l.quantity, 'sale_void', saleId);
       await c.query('UPDATE sales SET voided_at=now(), voided_by=$2, void_reason=$3 WHERE id=$1', [saleId, a.id, reason]);
@@ -76,10 +78,26 @@ export class SalesApi {
       FROM live_sales s JOIN sale_lines sl ON sl.sale_id=s.id JOIN books b ON b.id=sl.book_id
       WHERE ${where} GROUP BY sl.book_id, b.title, b.language ORDER BY books DESC, b.title LIMIT 50`, args)).rows
       .map((r: any) => ({ ...r, total_paise: num(r.total_paise) }));
+    // Returns count on the day (and stall) they were taken, not on the original sale's day.
+    const refunds = (await pool.query(`SELECT ${IST_DAY('r.created_at')}::text AS day, r.location_id,
+        COALESCE(SUM(r.refund_paise),0) AS refund_paise, COALESCE(SUM((SELECT SUM(quantity) FROM sale_return_lines WHERE return_id=r.id)),0)::int AS books_returned
+      FROM sale_returns r WHERE ${IST_DAY('r.created_at')} BETWEEN $1::date AND $2::date AND ($3::uuid IS NULL OR r.location_id=$3)
+      GROUP BY 1, r.location_id`, args)).rows;
+    const refundKey = (d: string, l: string) => `${d}|${l}`;
+    const refundBy = new Map<string, any>(refunds.map((r: any) => [refundKey(r.day, r.location_id), r]));
+    for (const r of byDay) {
+      const x = refundBy.get(refundKey(r.day, r.location_id));
+      r.refund_paise = x ? num(x.refund_paise) : 0;
+      r.books_returned = x ? x.books_returned : 0;
+      r.net_paise = r.total_paise - r.refund_paise;
+    }
     const totals = byDay.reduce((t: any, r: any) => ({
       txns: t.txns + r.txns, voided: t.voided + r.voided, books: t.books + r.books,
       cash_paise: t.cash_paise + r.cash_paise, upi_paise: t.upi_paise + r.upi_paise, total_paise: t.total_paise + r.total_paise,
     }), { txns: 0, voided: 0, books: 0, cash_paise: 0, upi_paise: 0, total_paise: 0 });
+    totals.refund_paise = refunds.reduce((t: number, r: any) => t + num(r.refund_paise), 0);
+    totals.books_returned = refunds.reduce((t: number, r: any) => t + r.books_returned, 0);
+    totals.net_paise = totals.total_paise - totals.refund_paise;
     return { from, to, locationId: loc, totals, byDay, byTitle };
   }
 

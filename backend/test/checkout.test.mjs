@@ -113,6 +113,20 @@ test('payment found by polling Razorpay when the customer pays and the seller ta
   assert.equal(await qtyAt(S.stall, S.ssr), 8);
 });
 
+test('mixed: QR for the UPI part only; paying it records cash + UPI on one sale', async () => {
+  const body = { requestId: rid(), locationId: S.stall, shiftId: S.shift, lines: lines([S.gita, 1]), cashPaise: 25000 };
+  await status(post('/payments/razorpay/start', body, S.seller), 400); // cash covers everything: use cash instead
+  const o = await ok(post('/payments/razorpay/start', { ...body, requestId: rid(), cashPaise: 5000 }, S.seller));
+  assert.deepEqual([o.amountPaise, o.cashPaise, o.totalPaise], [20000, 5000, 25000]);
+  const qr = await qrOf(o.orderId);
+  assert.equal(fake.qrs.get(qr).payment_amount, 20000);
+  assert.equal(await webhook(qr, 'pay_ck_mix', 20000), 201);
+  assert.equal((await ok(orderStatus(o.orderId))).status, 'paid');
+  const p = (await db.query('SELECT method, amount_paise FROM sale_payments WHERE sale_id=$1 ORDER BY method', [o.orderId])).rows;
+  assert.deepEqual(p, [{ method: 'cash', amount_paise: '5000' }, { method: 'upi', amount_paise: '20000' }]);
+  assert.equal((await db.query('SELECT payment_method FROM sales WHERE id=$1', [o.orderId])).rows[0].payment_method, 'mixed');
+});
+
 test('cancel closes the QR; Razorpay outage creates no order', async () => {
   const o = await ok(start(S.seller, lines([S.ssr, 1])));
   const qr = await qrOf(o.orderId);
@@ -136,8 +150,9 @@ test('wrong amount goes to admin review; expiry unblocks shift close; late payme
   await db.query("UPDATE razorpay_orders SET expires_at=now()-interval '1 minute' WHERE id=$1", [late.orderId]);
   assert.equal((await ok(orderStatus(late.orderId))).status, 'expired');
 
-  const closed = await ok(post('/shifts/close', { requestId: rid(), shiftId: S.shift, countedCashPaise: 0, declaredUpiPaise: 70000 }, S.mgr));
-  assert.deepEqual([closed.totalPaise, closed.upiDifferencePaise], ['70000', '0']);
+  // 60000 + 10000 UPI from the first two orders, plus the mixed sale: 5000 cash + 20000 UPI.
+  const closed = await ok(post('/shifts/close', { requestId: rid(), shiftId: S.shift, countedCashPaise: 5000, declaredUpiPaise: 90000 }, S.mgr));
+  assert.deepEqual([closed.totalPaise, closed.cashDifferencePaise, closed.upiDifferencePaise], ['95000', '0', '0']);
 
   assert.equal(await webhook(await qrOf(late.orderId), 'pay_ck_4', 10000), 201);
   const r = await ok(orderStatus(late.orderId));

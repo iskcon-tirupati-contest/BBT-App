@@ -70,7 +70,7 @@ test('sales summary report', async () => {
   await status(get(q, S.seller), 403);
   await status(get(`/reports/sales-summary?from=2026-01-01&to=2026-12-31`, S.admin), 400); // range too long
   const r = await ok(get(q, S.admin));
-  assert.deepEqual(r.totals, { txns: 1, voided: 2, books: 1, cash_paise: 10000, upi_paise: 0, total_paise: 10000 });
+  assert.deepEqual(r.totals, { txns: 1, voided: 2, books: 1, cash_paise: 10000, upi_paise: 0, total_paise: 10000, refund_paise: 0, books_returned: 0, net_paise: 10000 });
   assert.equal(r.byDay.length, 1);
   assert.deepEqual([r.byTitle[0].book_id, r.byTitle[0].books, r.byTitle[0].total_paise], [S.book, 1, 10000]);
 });

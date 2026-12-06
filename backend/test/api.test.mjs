@@ -66,7 +66,9 @@ test('setup: locations, books, stock, staff, QR, incentive rule', async () => {
 
   await ok(post('/payment-qr-codes', { requestId: rid(), qrIdentifier: 'T-QR-1', locationId: S.stall, purpose: 'books' }, a));
   S.qr = (await ok(get('/payment-qr-codes', S.seller1)))[0].id;
-  await ok(post('/incentive-rules', { requestId: rid(), rateBps: 400, effectiveFrom: '2026-01-01' }, a));
+  // Other suites may already have seeded the unique effective_from date.
+  if (!(await db.query('SELECT 1 FROM incentive_rules')).rowCount)
+    await ok(post('/incentive-rules', { requestId: rid(), rateBps: 400, effectiveFrom: '2026-01-01' }, a));
 });
 
 test('sales are blocked until an open shift includes the seller', async () => {

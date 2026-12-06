@@ -45,14 +45,43 @@ async function openShiftFor(c: PoolClient, sellerId: string, locationId: string,
  * Writes a sale, its lines, stock movements and the payment. Caller has already checked the actor may sell
  * at this stall. expectedTotal (Razorpay) aborts the sale if prices changed after the QR was shown.
  */
+export type PayMethod = 'cash' | 'upi' | 'mixed';
+
+/**
+ * Body fields for a sale's payment: paymentMethod cash | upi | mixed; qrCodeId for stall-QR UPI; cashPaise for the
+ * cash part of a mixed sale (the rest is UPI). Throws on inconsistent combinations.
+ */
+export function parsePayment(b: any, requireQr: boolean): { method: PayMethod; qr: string | null; cashPaise: number } {
+  const method = b?.paymentMethod;
+  if (!['cash', 'upi', 'mixed'].includes(method)) throw new BadRequestException('paymentMethod must be cash, upi or mixed');
+  if (method === 'cash' && b.qrCodeId) throw new BadRequestException('Cash cannot use QR');
+  const qr = method === 'cash' ? null : requireQr ? uuid(b.qrCodeId) : b.qrCodeId ? uuid(b.qrCodeId) : null;
+  let cashPaise = 0;
+  if (method === 'mixed') {
+    if (!Number.isSafeInteger(b.cashPaise) || b.cashPaise <= 0) throw new BadRequestException('cashPaise must be a positive amount for mixed payment');
+    cashPaise = b.cashPaise;
+  } else if (b.cashPaise !== undefined && b.cashPaise !== null && b.cashPaise !== 0) throw new BadRequestException('cashPaise is only for mixed payment');
+  return { method, qr, cashPaise };
+}
+
+/** Offline sales send when the phone rang them; accepted within the last 3 days (1 hour of phone clock drift allowed). */
+export function parseClientTime(v: any): Date | null {
+  if (v === undefined || v === null || v === '') return null;
+  const t = new Date(String(v));
+  const ms = t.getTime();
+  if (!Number.isFinite(ms) || ms > Date.now() + 3600000 || ms < Date.now() - 3 * 86400000) throw new BadRequestException('Invalid clientCreatedAt (check the phone date and time)');
+  return t;
+}
+
 export async function insertSale(c: PoolClient, a: Actor, p: {
-  id: string; locationId: string; shiftId: string; method: 'cash' | 'upi'; lines: SaleLine[];
-  qrCodeId?: string | null; razorpayPaymentId?: string | null; expectedTotal?: number;
+  id: string; locationId: string; shiftId: string; method: PayMethod; lines: SaleLine[];
+  qrCodeId?: string | null; razorpayPaymentId?: string | null; expectedTotal?: number; cashPaise?: number; clientCreatedAt?: Date | null;
 }): Promise<number> {
   const shift = await openShiftFor(c, a.id, p.locationId, p.shiftId);
   if (p.qrCodeId && !(await c.query("SELECT 1 FROM payment_qr_codes WHERE id=$1 AND location_id=$2 AND purpose='books' AND active_from<=now() AND (active_until IS NULL OR active_until>now())", [p.qrCodeId, p.locationId])).rowCount)
     throw new BadRequestException('Invalid stall QR');
-  await c.query('INSERT INTO sales(id,location_id,seller_id,payment_method,shift_id) VALUES($1,$2,$3,$4,$5)', [p.id, p.locationId, a.id, p.method, p.shiftId]);
+  await c.query('INSERT INTO sales(id,location_id,seller_id,payment_method,shift_id,client_created_at) VALUES($1,$2,$3,$4,$5,$6)',
+    [p.id, p.locationId, a.id, p.method, p.shiftId, p.clientCreatedAt ?? null]);
   let total = 0;
   for (const x of p.lines) {
     const book = await priced(c, x.book, shift.business_date);
@@ -62,8 +91,16 @@ export async function insertSale(c: PoolClient, a: Actor, p: {
   }
   if (!Number.isSafeInteger(total) || total <= 0) throw new BadRequestException('Invalid sale total');
   if (p.expectedTotal !== undefined && total !== p.expectedTotal) throw new ConflictException(`Price changed: paid ${p.expectedTotal}, cart now ${total} paise`);
-  await c.query('INSERT INTO sale_payments(sale_id,method,amount_paise,qr_code_id,razorpay_payment_id) VALUES($1,$2,$3,$4,$5)',
-    [p.id, p.method, total, p.qrCodeId ?? null, p.razorpayPaymentId ?? null]);
+  const pay = 'INSERT INTO sale_payments(sale_id,method,amount_paise,qr_code_id,razorpay_payment_id) VALUES($1,$2,$3,$4,$5)';
+  if (p.method === 'mixed') {
+    const cash = p.cashPaise ?? 0;
+    if (cash <= 0 || cash >= total) throw new BadRequestException(`Cash part must be between ₹0 and the total ₹${(total / 100).toFixed(2)}`);
+    if (!p.qrCodeId && !p.razorpayPaymentId) throw new BadRequestException('Mixed payment needs the UPI part (stall QR or Razorpay)');
+    await c.query(pay, [p.id, 'cash', cash, null, null]);
+    await c.query(pay, [p.id, 'upi', total - cash, p.qrCodeId ?? null, p.razorpayPaymentId ?? null]);
+  } else {
+    await c.query(pay, [p.id, p.method, total, p.qrCodeId ?? null, p.razorpayPaymentId ?? null]);
+  }
   return total;
 }
 
@@ -103,7 +140,17 @@ export const BOOK_BY_CODE = `SELECT * FROM (
 const ORDER_MINUTES = 15;
 const rzpKey = () => process.env.RAZORPAY_KEY_ID || '';
 const rzpSecret = () => process.env.RAZORPAY_KEY_SECRET || '';
-export const razorpayEnabled = () => !!(rzpKey() && rzpSecret());
+/**
+ * Go-live guard: on a production server (NODE_ENV=production) test keys are switched off unless
+ * RAZORPAY_ALLOW_TEST=true, so real customers are never shown a test-mode QR they cannot pay.
+ */
+export const razorpayMode = (): 'live' | 'test' | 'off' => {
+  if (!rzpKey() || !rzpSecret()) return 'off';
+  const test = rzpKey().startsWith('rzp_test_');
+  if (test && process.env.NODE_ENV === 'production' && process.env.RAZORPAY_ALLOW_TEST !== 'true') return 'off';
+  return test ? 'test' : 'live';
+};
+export const razorpayEnabled = () => razorpayMode() !== 'off';
 
 async function rzp(method: 'GET' | 'POST', path: string, body?: any): Promise<any> {
   if (!razorpayEnabled()) throw new ServiceUnavailableException('Razorpay is not configured');
@@ -137,8 +184,10 @@ export async function settleOrder(orderId: string, pay: Payment) {
     await c.query('SAVEPOINT sale');
     try {
       const lines: SaleLine[] = o.lines.map((l: any) => ({ book: l.book, q: l.q }));
+      const cash = num(o.cash_paise);
       await insertSale(c, { id: o.seller_id, role: 'seller' }, {
-        id: o.id, locationId: o.location_id, shiftId: o.shift_id, method: 'upi', lines, razorpayPaymentId: pay.id, expectedTotal: pay.amount,
+        id: o.id, locationId: o.location_id, shiftId: o.shift_id, method: cash > 0 ? 'mixed' : 'upi', lines,
+        razorpayPaymentId: pay.id, expectedTotal: pay.amount + cash, cashPaise: cash,
       });
       await c.query('RELEASE SAVEPOINT sale');
       await c.query("UPDATE razorpay_orders SET status='paid', sale_id=id, razorpay_payment_id=$2, paid_amount_paise=$3, updated_at=now() WHERE id=$1", [orderId, pay.id, pay.amount]);
@@ -173,7 +222,7 @@ async function orderFor(a: Actor, orderId: string) {
 }
 
 const view = (o: any) => ({
-  orderId: o.id, status: o.status, amountPaise: num(o.amount_paise), qrImageUrl: o.qr_image_url, expiresAt: o.expires_at,
+  orderId: o.id, status: o.status, amountPaise: num(o.amount_paise), cashPaise: num(o.cash_paise), qrImageUrl: o.qr_image_url, expiresAt: o.expires_at,
   saleId: o.sale_id, paymentId: o.razorpay_payment_id, reviewReason: o.review_reason,
 });
 
@@ -190,7 +239,7 @@ export class CheckoutApi {
   @Get('payments/config')
   async config(@Headers('authorization') h: string) {
     await auth(h);
-    return { razorpay: razorpayEnabled(), orderMinutes: ORDER_MINUTES };
+    return { razorpay: razorpayEnabled(), razorpayMode: razorpayMode(), orderMinutes: ORDER_MINUTES };
   }
 
   /** Find the book for a scanned barcode (EAN-13/ISBN-10 aware). */
@@ -222,6 +271,9 @@ export class CheckoutApi {
   async start(@Headers('authorization') h: string, @Body() b: any) {
     const a = await auth(h);
     const l = uuid(b.locationId), sid = uuid(b.shiftId), lines = parseSaleLines(b.lines);
+    // Mixed: the customer pays cashPaise in cash; the QR is for the rest. Cash is recorded only when the QR is paid.
+    const cash = b.cashPaise === undefined || b.cashPaise === null ? 0 : b.cashPaise;
+    if (!Number.isSafeInteger(cash) || cash < 0) throw new BadRequestException('Invalid cashPaise');
     if (!razorpayEnabled()) throw new ServiceUnavailableException('Razorpay is not configured');
     return operation(a, b, 'razorpayStart', async (c, id) => {
       await access(c, a, l, ['seller', 'stall_manager']);
@@ -233,17 +285,19 @@ export class CheckoutApi {
         if (have < x.q) throw new ConflictException(`Only ${have} in stock: ${book.title}`);
         total += x.q * book.price;
       }
+      if (cash >= total) throw new BadRequestException('Cash part must be less than the total; use cash payment instead');
+      const upi = total - cash;
       const stall = (await c.query('SELECT name FROM locations WHERE id=$1', [l])).rows[0].name;
       const expires = new Date(Date.now() + ORDER_MINUTES * 60000);
-      await c.query('INSERT INTO razorpay_orders(id,location_id,shift_id,seller_id,lines,amount_paise,expires_at) VALUES($1,$2,$3,$4,$5,$6,$7)',
-        [id, l, sid, a.id, JSON.stringify(lines), total, expires]);
+      await c.query('INSERT INTO razorpay_orders(id,location_id,shift_id,seller_id,lines,amount_paise,expires_at,cash_paise) VALUES($1,$2,$3,$4,$5,$6,$7,$8)',
+        [id, l, sid, a.id, JSON.stringify(lines), upi, expires, cash]);
       const qr = await rzp('POST', '/v1/payments/qr_codes', {
-        type: 'upi_qr', name: `BBT ${stall}`.slice(0, 40), usage: 'single_use', fixed_amount: true, payment_amount: total,
+        type: 'upi_qr', name: `BBT ${stall}`.slice(0, 40), usage: 'single_use', fixed_amount: true, payment_amount: upi,
         description: `Books order ${id}`, close_by: Math.floor(expires.getTime() / 1000), notes: { order_id: id },
       });
       if (!qr?.id) throw new ServiceUnavailableException('Razorpay did not return a QR');
       await c.query('UPDATE razorpay_orders SET qr_id=$2, qr_image_url=$3 WHERE id=$1', [id, String(qr.id), qr.image_url ? String(qr.image_url) : null]);
-      return { orderId: id, status: 'pending', amountPaise: total, qrImageUrl: qr.image_url ?? null, expiresAt: expires.toISOString() };
+      return { orderId: id, status: 'pending', amountPaise: upi, cashPaise: cash, totalPaise: total, qrImageUrl: qr.image_url ?? null, expiresAt: expires.toISOString() };
     });
   }
 

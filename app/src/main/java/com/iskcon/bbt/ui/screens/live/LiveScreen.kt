@@ -75,6 +75,7 @@ import org.json.JSONObject
 fun LiveScreen() {
     val context = LocalContext.current
     val prefs = remember { context.getSharedPreferences("live_pending", 0) }
+    val offlinePrefs = remember { context.getSharedPreferences("live_offline", 0) }
     val authPrefs = remember { context.getSharedPreferences("bbt_auth", 0) }
     val scope = rememberCoroutineScope()
     val session = remember { LiveSession() }
@@ -175,6 +176,16 @@ fun LiveScreen() {
     suspend fun refreshAll() {
         refreshCore()
         refreshDashboard()
+        session.offline = false
+        if (session.canSellRole) OfflineStore.saveCache(offlinePrefs, session)
+    }
+
+    /** Send offline sales; on success refresh so stock and totals come from the server again. */
+    suspend fun syncOutbox() {
+        if (OfflineStore.sync(offlinePrefs, session) > 0) {
+            session.message = "Offline sales synced"
+            runCatching { refreshAll() }
+        }
     }
 
     fun logout() {
@@ -204,7 +215,15 @@ fun LiveScreen() {
             prefs.edit().remove("body").commit()
             session.pending = ""
             throw e
+        } catch (e: java.io.IOException) {
+            // No network: a cash / stall-QR sale is kept on the phone and synced later (same requestId, never doubled).
+            if (path != "/sales") throw e
+            val queued = OfflineStore.enqueueSale(offlinePrefs, session, body)
+            prefs.edit().remove("body").commit()
+            session.pending = ""
+            return queued
         }
+        session.offline = false
         if (!prefs.edit().remove("body").commit()) {
             throw IllegalStateException("Request accepted; retry safely")
         }
@@ -236,7 +255,16 @@ fun LiveScreen() {
         discard = { clearPending(); session.message = "Request discarded" }
     )
 
+    // Background sync of offline sales every 15 s while someone is logged in.
+    LaunchedEffect(session.token) {
+        while (session.token.isNotEmpty()) {
+            kotlinx.coroutines.delay(15000)
+            if (!session.busy && session.outbox.any { it.optString("actor") == session.actorId && !it.has("error") }) runCatching { syncOutbox() }
+        }
+    }
+
     LaunchedEffect(Unit) {
+        OfflineStore.load(offlinePrefs, session)
         session.pending = prefs.getString("body", "") ?: ""
         val savedToken = authPrefs.getString("token", "").orEmpty()
         if (savedToken.isNotEmpty() && session.token.isEmpty()) {
@@ -250,6 +278,12 @@ fun LiveScreen() {
                 refreshAll()
                 saveAuth()
             } catch (e: Exception) {
+                // No network at start-up: a seller keeps working from the last saved data instead of being logged out.
+                if (OfflineStore.isNetwork(e) && session.canSellRole && OfflineStore.loadCache(offlinePrefs, session)) {
+                    session.message = "No network: using data saved on this phone. Cash and stall-QR sales are kept and synced later."
+                    restoring = false
+                    return@LaunchedEffect
+                }
                 clearAuth()
                 session.clearSessionData()
                 if (e is ApiError && e.status == 401) {
@@ -331,9 +365,13 @@ fun LiveScreen() {
     val submitSale: (JSONObject) -> Unit = { body ->
         run {
             val response = submit("/sales", body)
-            session.message = "Sale recorded: ${response.optString("id")} • ${formatRupees(response.optLong("totalPaise"))}"
             session.cart.clear()
-            refreshAll()
+            if (response.optBoolean("offline")) {
+                session.message = "No network: sale saved on this phone, it will sync automatically"
+            } else {
+                session.message = "Sale recorded • ${formatRupees(response.optLong("totalPaise"))}"
+                runCatching { refreshAll() }
+            }
             LiveSellBridge.lastSaleResponse = response
         }
     }
@@ -373,6 +411,11 @@ fun LiveScreen() {
                     }
                 }
                 PendingBanner(session, pendingActions)
+                OutboxBanner(
+                    session,
+                    onSync = { run { if (session.outbox.isEmpty()) refreshAll() else syncOutbox() } },
+                    onRemove = { OfflineStore.remove(offlinePrefs, session, it) }
+                )
             }
         },
         bottomBar = {

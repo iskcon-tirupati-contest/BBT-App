@@ -127,7 +127,7 @@ fun RoyalHeader(trailing: @Composable RowScope.() -> Unit = {}) {
 @Composable
 fun NavCard(icon: ImageVector, title: String, subtitle: String, onClick: () -> Unit) {
     Card(
-        Modifier.fillMaxWidth().clickable(onClick = onClick),
+        Modifier.fillMaxWidth().bouncyClick(onClick = onClick),
         colors = CardDefaults.cardColors(containerColor = Color.White),
         border = BorderStroke(0.5.dp, GoldSoft),
         elevation = CardDefaults.cardElevation(defaultElevation = 2.dp)
@@ -187,12 +187,15 @@ fun RoyalChip(text: String, selected: Boolean, onClick: () -> Unit) {
 @Composable
 fun SaffronButton(text: String, enabled: Boolean, onClick: () -> Unit, modifier: Modifier = Modifier, icon: ImageVector? = Icons.Filled.CheckCircle) {
     Box(
-        modifier.fillMaxWidth().height(56.dp).clip(RoundedCornerShape(16.dp))
+        modifier.bouncyClick(enabled = enabled, onClick = onClick)
+            .fillMaxWidth().height(56.dp)
+            .shadow(if (enabled) 6.dp else 0.dp, RoundedCornerShape(16.dp), ambientColor = SaffronDeep, spotColor = SaffronDeep)
+            .clip(RoundedCornerShape(16.dp))
             .background(
                 if (enabled) Brush.horizontalGradient(listOf(Saffron, SaffronDeep))
                 else Brush.horizontalGradient(listOf(Color(0xFFD8CDBD), Color(0xFFCBBFAE)))
             )
-            .clickable(enabled = enabled, onClick = onClick),
+            .then(if (enabled) Modifier.shine(periodMs = 4200, alpha = 0.18f) else Modifier),
         contentAlignment = Alignment.Center
     ) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {

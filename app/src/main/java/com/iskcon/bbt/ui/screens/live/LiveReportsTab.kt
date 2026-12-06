@@ -108,6 +108,7 @@ fun ReportsTab(
             ReportsSection.Performance ->
                 session.performance = JSONObject(request(queryPath("/reports/seller-performance", mapOf("from" to from, "to" to to)), session.token))
             ReportsSection.Incentives -> session.incentives = rows(request("/incentives", session.token))
+            ReportsSection.Returns -> Unit
         }
     }
     LaunchedEffect(section, from, to) { if (period != Period.Custom || (from.length == 10 && to.length == 10)) load() }
@@ -118,10 +119,11 @@ fun ReportsTab(
             IconButton(enabled = !session.busy, onClick = { load() }) { Icon(Icons.Filled.Refresh, contentDescription = "Refresh", tint = Navy) }
         }
         Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            listOf(ReportsSection.SalesHistory to "My sales", ReportsSection.Performance to "Performance", ReportsSection.Incentives to "Incentives")
+            (listOf(ReportsSection.SalesHistory to "My sales", ReportsSection.Performance to "Performance", ReportsSection.Incentives to "Incentives") +
+                if (session.canTakeReturns) listOf(ReportsSection.Returns to "Receipts & returns") else emptyList())
                 .forEach { (s, label) -> FilterChip(selected = section == s, onClick = { section = s }, label = { Text(label) }) }
         }
-        if (section != ReportsSection.Incentives) {
+        if (section == ReportsSection.SalesHistory || section == ReportsSection.Performance) {
             Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Period.values().forEach { p -> FilterChip(selected = period == p, onClick = { pick(p) }, label = { Text(p.label) }) }
             }
@@ -136,6 +138,7 @@ fun ReportsTab(
             ReportsSection.SalesHistory -> SalesHistory(session, run, submit, refreshAll, onReload = { load() })
             ReportsSection.Performance -> Performance(session.performance)
             ReportsSection.Incentives -> Incentives(session)
+            ReportsSection.Returns -> ReturnsSection(session, run, submit, refreshAll)
         }
     }
 }
@@ -158,7 +161,9 @@ private fun SalesHistory(
     session.mySales.forEach { sale ->
         val id = sale.optString("id")
         val voided = !sale.isNull("voidedAt")
-        val upi = sale.optString("paymentMethod") == "upi"
+        val method = sale.optString("paymentMethod")
+        val upi = method != "cash"
+        val returned = sale.optLong("returnedPaise")
         val open = session.saleDetail?.optString("id") == id
         Card(
             Modifier.fillMaxWidth().animateContentSize().clickable {
@@ -172,8 +177,10 @@ private fun SalesHistory(
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     RoundIcon(if (upi) Icons.Filled.QrCode2 else Icons.Filled.Payments, gold = !upi)
                     Column(Modifier.weight(1f)) {
-                        Text("${if (upi) "UPI" else "Cash"} • ${istTime(sale.optString("createdAt"))}", fontWeight = FontWeight.Medium)
+                        Text("${when (method) { "upi" -> "UPI"; "mixed" -> "Cash + UPI"; else -> "Cash" }} • ${istTime(sale.optString("createdAt"))}", fontWeight = FontWeight.Medium)
+                        if (sale.optLong("receiptNo") > 0) Muted("Receipt BBT-%06d".format(sale.optLong("receiptNo")))
                         if (voided) StatusChip("Voided", Tone.Bad)
+                        else if (returned > 0) StatusChip("Returned ${formatRupees(returned)}", Tone.Warn)
                     }
                     Text(
                         formatRupees(sale.optLong("totalPaise")), style = MaterialTheme.typography.titleLarge, color = if (voided) Color.Gray else Navy,
@@ -201,14 +208,23 @@ private fun SaleActions(
     confirmVoid: Boolean,
     onConfirm: (Boolean) -> Unit
 ) {
+    var showReceipt by remember { mutableStateOf(false) }
+    val pays = detail.optJSONArray("payments")
+    if (pays != null && pays.length() > 1) Muted((0 until pays.length()).joinToString(" + ") { i ->
+        pays.getJSONObject(i).let { "${it.optString("method").uppercase()} ${formatRupees(it.optLong("amountPaise"))}" }
+    })
+    if (detail.optLong("returnedPaise") > 0) Muted("Returned so far: ${formatRupees(detail.optLong("returnedPaise"))}")
+    OutlinedButton(onClick = { showReceipt = true }) { Text("Receipt") }
+    if (showReceipt) ReceiptDialog(session, detail.optString("id"), onDismiss = { showReceipt = false })
     when {
+        detail.optLong("returnedPaise") > 0 && detail.isNull("voidedAt") -> Muted("Some books were returned, so this sale can't be voided.")
         !detail.isNull("voidedAt") -> Text("Voided ${istTime(detail.optString("voidedAt"))}: ${detail.optString("voidReason")}", color = Danger)
         !saleShiftOpen(session, detail.optString("shiftId")) -> Muted("Shift closed: this sale can no longer be voided.")
         !confirmVoid -> OutlinedButton(onClick = { onConfirm(true) }) { Text("Void this sale") }
         else -> {
             Text(
                 "Books go back into stall stock. Return ${formatRupees(detail.optLong("totalPaise"))} to the customer " +
-                    if (detail.optString("paymentMethod") == "upi") "by UPI refund." else "in cash.",
+                    when (detail.optString("paymentMethod")) { "upi" -> "by UPI refund."; "mixed" -> "the way it was paid (cash part in cash, UPI part by UPI refund)."; else -> "in cash." },
                 style = MaterialTheme.typography.bodyMedium
             )
             OutlinedTextField(voidReason, { onReason(it.take(500)) }, label = { Text("Reason (wrong book, customer cancelled…)") }, modifier = Modifier.fillMaxWidth())

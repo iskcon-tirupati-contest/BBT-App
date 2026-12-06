@@ -23,7 +23,7 @@ enum class InventorySection(val label: String) {
     Stock("Stock"), Receive("Receive"), Dispatch("Dispatch"), Challans("Challans"), Counts("Counts"), Ledger("Ledger"), Barcodes("Barcodes")
 }
 
-enum class ReportsSection { SalesHistory, Performance, Incentives }
+enum class ReportsSection { SalesHistory, Performance, Incentives, Returns }
 
 class LiveSession {
     var token by mutableStateOf("")
@@ -62,6 +62,14 @@ class LiveSession {
     var countDetail by mutableStateOf<JSONObject?>(null)
     var ledger by mutableStateOf<JSONObject?>(null)
     var razorpayEnabled by mutableStateOf(false)
+
+    /** Sales rung while the network was down, oldest first: {path, actor, payload, at, error?}. Persisted by LiveScreen. */
+    val outbox = mutableStateListOf<JSONObject>()
+    /** True while the last server call failed for lack of network (showing saved data). */
+    var offline by mutableStateOf(false)
+    /** Stall managers (and admin) can look up a receipt and take returns. */
+    val canTakeReturns: Boolean
+        get() = role == "stall_manager" || role == "super_admin"
 
     val isSuperAdmin: Boolean
         get() = role == "super_admin"
@@ -118,6 +126,7 @@ class LiveSession {
 
     fun clearSessionData() {
         razorpayEnabled = false
+        offline = false
         token = ""
         actorId = ""
         username = ""

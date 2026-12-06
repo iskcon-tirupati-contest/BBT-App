@@ -20,6 +20,8 @@ import com.iskcon.bbt.ui.theme.GoldSoft
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.draw.scale
 import androidx.compose.material.icons.filled.AddCircle
+import androidx.compose.material.icons.automirrored.filled.CallSplit
+import androidx.compose.material.icons.filled.CloudDone
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.animation.slideOutVertically
@@ -93,7 +95,7 @@ import java.net.URL
 import java.time.Duration
 import java.time.Instant
 
-private enum class PayMode { None, Cash, Upi }
+private enum class PayMode { None, Cash, Upi, Mixed }
 
 /** Upper-case letters and digits only, the same rule the server uses for barcodes. */
 private fun normCode(s: String) = s.uppercase().filter { it.isLetterOrDigit() }
@@ -128,6 +130,9 @@ fun SellTab(
 ) {
     var query by remember { mutableStateOf("") }
     var mode by remember { mutableStateOf(PayMode.None) }
+    /** Cash part of a mixed payment (0 = not mixed); the rest is paid by UPI. */
+    var mixedCash by remember { mutableStateOf(0L) }
+    var receiptFor by remember { mutableStateOf<String?>(null) }
     var flash by remember { mutableStateOf<Pair<Boolean, String>?>(null) }
     var unknownCode by remember { mutableStateOf<String?>(null) }
     var lastChange by remember { mutableStateOf(0L) }
@@ -214,22 +219,31 @@ fun SellTab(
                     mode = PayMode.None
                 }
             )
-            PayMode.Upi -> if (session.razorpayEnabled) {
+            PayMode.Mixed -> MixedScreen(
+                session = session,
+                onBack = { mixedCash = 0; mode = PayMode.None },
+                onNext = { cash -> mixedCash = cash; mode = PayMode.Upi }
+            )
+            // Razorpay needs the network; offline (or Razorpay off) the UPI part goes to the stall's fixed QR.
+            PayMode.Upi -> if (session.razorpayEnabled && !session.offline) {
                 RazorpayScreen(
-                    session = session, run = run, submit = submit,
-                    onDone = { mode = PayMode.None; session.cart.clear(); run { refreshAll() } },
-                    onCash = { mode = PayMode.Cash },
-                    onBack = { mode = PayMode.None }
+                    session = session, run = run, submit = submit, cashPaise = mixedCash,
+                    onDone = { saleId ->
+                        mode = PayMode.None; mixedCash = 0; session.cart.clear(); run { refreshAll() }
+                        if (saleId != null) receiptFor = saleId
+                    },
+                    onCash = { mixedCash = 0; mode = PayMode.Cash },
+                    onBack = { mixedCash = 0; mode = PayMode.None }
                 )
             } else {
-                StallQrScreen(session, onBack = { mode = PayMode.None }) { qrId ->
+                StallQrScreen(session, cashPaise = mixedCash, onBack = { mixedCash = 0; mode = PayMode.None }) { qrId ->
                     lastChange = 0
                     val shift = session.openShift ?: return@StallQrScreen
-                    onSubmitSale(
-                        JSONObject().put("requestId", newRequestId()).put("locationId", session.stallId)
-                            .put("shiftId", shift.getString("id")).put("paymentMethod", "upi").put("qrCodeId", qrId)
-                            .put("lines", cartLinesJson(session))
-                    )
+                    val body = JSONObject().put("requestId", newRequestId()).put("locationId", session.stallId)
+                        .put("shiftId", shift.getString("id")).put("qrCodeId", qrId).put("lines", cartLinesJson(session))
+                    if (mixedCash > 0) body.put("paymentMethod", "mixed").put("cashPaise", mixedCash) else body.put("paymentMethod", "upi")
+                    onSubmitSale(body)
+                    mixedCash = 0
                     mode = PayMode.None
                 }
             }
@@ -302,23 +316,28 @@ fun SellTab(
         exit = slideOutVertically { it } + fadeOut()
     ) {
         val ready = session.canRecordSale && !session.busy && session.cart.all { it.quantity in 1..it.stockQty && it.pricePaise > 0 }
-        SalePanel(session, ready, onPay = { upi -> mode = if (upi) PayMode.Upi else PayMode.Cash })
+        SalePanel(session, ready, onPay = { m -> mixedCash = 0; mode = m })
     }
     }
 
+    receiptFor?.let { id -> ReceiptDialog(session, id, onDismiss = { receiptFor = null }) }
+
     LiveSellBridge.lastSaleResponse?.let { saleOk ->
+        val offline = saleOk.optBoolean("offline")
         AlertDialog(
             onDismissRequest = { LiveSellBridge.lastSaleResponse = null },
             icon = {
                 var shown by remember { mutableStateOf(false) }
                 LaunchedEffect(Unit) { shown = true }
                 val scale by animateFloatAsState(if (shown) 1f else 0.4f, animationSpec = spring(dampingRatio = 0.45f), label = "tick")
-                Icon(Icons.Filled.CheckCircle, contentDescription = null, tint = Success, modifier = Modifier.size(56.dp).scale(scale))
+                Icon(if (offline) Icons.Filled.CloudDone else Icons.Filled.CheckCircle, contentDescription = null, tint = if (offline) Gold else Success, modifier = Modifier.size(56.dp).scale(scale))
             },
-            title = { Text("Sale recorded") },
+            title = { Text(if (offline) "Saved on this phone" else "Sale recorded") },
             text = {
                 Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.fillMaxWidth()) {
                     Text(formatRupees(saleOk.optLong("totalPaise")), style = MaterialTheme.typography.displaySmall, fontWeight = FontWeight.Bold)
+                    if (offline) Muted("No network. It syncs automatically when the network is back. Receipt will be available after sync.")
+                    else if (saleOk.optLong("receiptNo") > 0) Muted("Receipt BBT-%06d".format(saleOk.optLong("receiptNo")))
                     if (lastChange > 0) {
                         Spacer(Modifier.height(12.dp))
                         Surface(color = Gold.copy(alpha = 0.22f), shape = MaterialTheme.shapes.medium) {
@@ -331,10 +350,39 @@ fun SellTab(
                 }
             },
             confirmButton = {
-                Button(onClick = { LiveSellBridge.lastSaleResponse = null; lastChange = 0 }, modifier = Modifier.fillMaxWidth().height(52.dp)) { Text("New sale") }
+                Button(onClick = { LiveSellBridge.lastSaleResponse = null; lastChange = 0 }, modifier = Modifier.height(52.dp)) { Text("New sale") }
+            },
+            dismissButton = {
+                if (!offline) OutlinedButton(onClick = {
+                    receiptFor = saleOk.optString("id"); LiveSellBridge.lastSaleResponse = null; lastChange = 0
+                }, modifier = Modifier.height(52.dp)) { Text("Receipt") }
             }
         )
     }
+}
+
+/** Split payment: part in cash, the rest by UPI (Razorpay QR, or the stall QR when Razorpay is off / offline). */
+@Composable
+private fun MixedScreen(session: LiveSession, onBack: () -> Unit, onNext: (Long) -> Unit) {
+    val due = session.cartEstimatePaise
+    var cashText by remember { mutableStateOf("") }
+    val cash = (cashText.toLongOrNull() ?: 0L) * 100
+    val upi = due - cash
+    Text("Mixed payment", style = MaterialTheme.typography.titleLarge, color = Navy)
+    Muted("Total due")
+    Text(formatRupees(due), style = MaterialTheme.typography.displaySmall, fontWeight = FontWeight.Medium)
+    OutlinedTextField(
+        cashText, { v -> cashText = v.filter { it.isDigit() }.take(7) },
+        label = { Text("Cash part (₹)") }, singleLine = true,
+        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), modifier = Modifier.fillMaxWidth()
+    )
+    if (cashText.isNotEmpty()) {
+        if (cash in 1 until due) Text("UPI part ${formatRupees(upi)}", style = MaterialTheme.typography.headlineSmall, color = Navy)
+        else Text("Cash part must be more than ₹0 and less than ${formatRupees(due)}", color = Danger)
+    }
+    SaffronButton("Next: UPI ${if (cash in 1 until due) formatRupees(upi) else ""}", enabled = cash in 1 until due && session.canRecordSale && !session.busy,
+        onClick = { onNext(cash) }, icon = Icons.Filled.QrCode2)
+    TextButton(onClick = onBack) { Text("Back to cart") }
 }
 
 /** Stall books as cover rows with − qty + steppers. Filtered by language chip and the search text. */
@@ -439,11 +487,12 @@ private fun CashScreen(session: LiveSession, onBack: () -> Unit, onConfirm: (Lon
 }
 
 @Composable
-private fun StallQrScreen(session: LiveSession, onBack: () -> Unit, onConfirm: (String) -> Unit) {
+private fun StallQrScreen(session: LiveSession, cashPaise: Long, onBack: () -> Unit, onConfirm: (String) -> Unit) {
     val qrs = session.qrs.filter { it.optString("location_id") == session.stallId && it.optString("purpose") == "books" }
     var chosen by remember { mutableStateOf(qrs.singleOrNull()?.optString("id").orEmpty()) }
     Text("UPI with stall QR", style = MaterialTheme.typography.titleLarge)
-    Text(formatRupees(session.cartEstimatePaise), style = MaterialTheme.typography.displaySmall, fontWeight = FontWeight.Medium)
+    Text(formatRupees(session.cartEstimatePaise - cashPaise), style = MaterialTheme.typography.displaySmall, fontWeight = FontWeight.Medium)
+    if (cashPaise > 0) Muted("Mixed: take ${formatRupees(cashPaise)} in cash too (total ${formatRupees(session.cartEstimatePaise)})")
     Muted("Check the payment on the stall's UPI app before confirming.")
     if (qrs.isEmpty()) Text("No QR configured for this stall", color = Danger)
     qrs.forEach { q ->
@@ -460,7 +509,8 @@ private fun RazorpayScreen(
     session: LiveSession,
     run: (suspend () -> Unit) -> Unit,
     submit: suspend (String, JSONObject) -> JSONObject,
-    onDone: () -> Unit,
+    cashPaise: Long,
+    onDone: (saleId: String?) -> Unit,
     onCash: () -> Unit,
     onBack: () -> Unit
 ) {
@@ -472,11 +522,10 @@ private fun RazorpayScreen(
     fun startOrder() {
         val shift = session.openShift ?: return
         run {
-            order = submit(
-                "/payments/razorpay/start",
-                JSONObject().put("requestId", newRequestId()).put("locationId", session.stallId)
-                    .put("shiftId", shift.getString("id")).put("lines", cartLinesJson(session))
-            )
+            val body = JSONObject().put("requestId", newRequestId()).put("locationId", session.stallId)
+                .put("shiftId", shift.getString("id")).put("lines", cartLinesJson(session))
+            if (cashPaise > 0) body.put("cashPaise", cashPaise)
+            order = submit("/payments/razorpay/start", body)
         }
     }
     LaunchedEffect(Unit) { startOrder() }
@@ -507,7 +556,8 @@ private fun RazorpayScreen(
     }
 
     Text("UPI payment", style = MaterialTheme.typography.titleLarge)
-    Text(formatRupees(order?.optLong("amountPaise")?.takeIf { it > 0 } ?: session.cartEstimatePaise), style = MaterialTheme.typography.displaySmall, fontWeight = FontWeight.Medium)
+    Text(formatRupees(order?.optLong("amountPaise")?.takeIf { it > 0 } ?: (session.cartEstimatePaise - cashPaise)), style = MaterialTheme.typography.displaySmall, fontWeight = FontWeight.Medium)
+    if (cashPaise > 0) Muted("Mixed: take ${formatRupees(cashPaise)} in cash too. Cash is recorded when the UPI is paid.")
     when (status) {
         "" -> if (session.busy) Muted("Creating QR…") else {
             Muted("Couldn't create the QR. Try again, or take cash.")
@@ -533,7 +583,11 @@ private fun RazorpayScreen(
         "cancelled" -> Muted("Payment cancelled.")
     }
     when (status) {
-        "paid", "needs_review" -> Button(onClick = onDone, modifier = Modifier.fillMaxWidth()) { Text("Done: new sale") }
+        "paid" -> Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            OutlinedButton(onClick = { onDone(order?.optString("saleId")?.takeIf { it.isNotBlank() && it != "null" }) }, modifier = Modifier.weight(1f)) { Text("Receipt") }
+            Button(onClick = { onDone(null) }, modifier = Modifier.weight(1f)) { Text("New sale") }
+        }
+        "needs_review" -> Button(onClick = { onDone(null) }, modifier = Modifier.fillMaxWidth()) { Text("Done: new sale") }
         "pending" -> Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             OutlinedButton(enabled = !session.busy, onClick = { cancel(onCash) }, modifier = Modifier.weight(1f)) { Text("Switch to cash") }
             TextButton(enabled = !session.busy, onClick = { cancel(onBack) }, modifier = Modifier.weight(1f)) { Text("Cancel") }
@@ -553,9 +607,9 @@ private fun EmptyState(title: String, body: String) {
 
 /** "Current Sale" panel under the list: fold-out lines, total, UPI/Cash choice and the big Complete Sale button. */
 @Composable
-private fun SalePanel(session: LiveSession, ready: Boolean, onPay: (upi: Boolean) -> Unit) {
+private fun SalePanel(session: LiveSession, ready: Boolean, onPay: (PayMode) -> Unit) {
     var open by remember { mutableStateOf(false) }
-    var upi by remember { mutableStateOf(true) }
+    var pay by remember { mutableStateOf(PayMode.Upi) }
     val books = session.cart.sumOf { it.quantity }
     val total = session.cartEstimatePaise
     Surface(
@@ -593,10 +647,11 @@ private fun SalePanel(session: LiveSession, ready: Boolean, onPay: (upi: Boolean
                 Text(formatRupees(total), style = MaterialTheme.typography.headlineMedium, color = Navy, fontWeight = FontWeight.Bold)
             }
             Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).border(1.dp, GoldSoft, RoundedCornerShape(12.dp))) {
-                PayOption(Icons.Filled.QrCode2, if (session.razorpayEnabled) "UPI" else "UPI (stall QR)", upi, Modifier.weight(1f)) { upi = true }
-                PayOption(Icons.Filled.Payments, "Cash", !upi, Modifier.weight(1f)) { upi = false }
+                PayOption(Icons.Filled.QrCode2, if (session.razorpayEnabled && !session.offline) "UPI" else "UPI (QR)", pay == PayMode.Upi, Modifier.weight(1f)) { pay = PayMode.Upi }
+                PayOption(Icons.Filled.Payments, "Cash", pay == PayMode.Cash, Modifier.weight(1f)) { pay = PayMode.Cash }
+                PayOption(Icons.AutoMirrored.Filled.CallSplit, "Mixed", pay == PayMode.Mixed, Modifier.weight(1f)) { pay = PayMode.Mixed }
             }
-            SaffronButton("Complete Sale (${formatRupees(total)})", enabled = ready, onClick = { onPay(upi) })
+            SaffronButton("Complete Sale (${formatRupees(total)})", enabled = ready, onClick = { onPay(pay) })
         }
     }
 }
