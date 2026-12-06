@@ -14,14 +14,14 @@ android {
     }
 
     namespace = "com.iskcon.bbt"
-    compileSdk = 35
+    compileSdk = 36
 
     defaultConfig {
         applicationId = "com.iskcon.bbt"
         minSdk = 26
-        targetSdk = 35
-        versionCode = 15
-        versionName = "2.2.0"
+        targetSdk = 36
+        versionCode = 16
+        versionName = "2.3.0"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 

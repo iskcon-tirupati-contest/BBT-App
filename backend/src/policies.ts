@@ -1,0 +1,148 @@
+// Public policy pages (Play Store privacy URL, Razorpay website review): privacy, terms, refund, shipping, contact.
+// Organisation details come from env so they can be corrected without a code change:
+//   POLICY_ORG, POLICY_ADDRESS, POLICY_EMAIL, POLICY_PHONE, POLICY_UPDATED (YYYY-MM-DD)
+import { Controller, Get, Header } from '@nestjs/common';
+
+const esc = (s: string) => s.replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c] as string));
+
+function org() {
+  return {
+    name: esc(process.env.POLICY_ORG || 'ISKCON Tirupati'),
+    address: esc(process.env.POLICY_ADDRESS || 'Tirupati, Andhra Pradesh, India'),
+    email: esc(process.env.POLICY_EMAIL || ''),
+    phone: esc(process.env.POLICY_PHONE || ''),
+    updated: esc(process.env.POLICY_UPDATED || '2026-12-06'),
+  };
+}
+
+function contactLines(): string {
+  const o = org();
+  return `<p><strong>${o.name}</strong><br>${o.address}` +
+    (o.email ? `<br>Email: <a href="mailto:${o.email}">${o.email}</a>` : '') +
+    (o.phone ? `<br>Phone: <a href="tel:${o.phone}">${o.phone}</a>` : '') +
+    (!o.email && !o.phone ? '<br>Please contact the temple office or the book stall manager.' : '') + '</p>';
+}
+
+const NAV = [['policies', 'All policies'], ['privacy', 'Privacy'], ['terms', 'Terms'], ['refund', 'Refunds & cancellation'], ['shipping', 'Delivery'], ['contact', 'Contact']];
+
+function page(slug: string, title: string, body: string): string {
+  const o = org();
+  const nav = NAV.map(([s, l]) => s === slug ? `<strong>${l}</strong>` : `<a href="/${s}">${l}</a>`).join(' · ');
+  return `<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>${title} | BBT Book Distribution, ${o.name}</title>
+<style>
+body{margin:0;font-family:system-ui,-apple-system,Segoe UI,Roboto,sans-serif;background:#FBF4E8;color:#1A2238;line-height:1.6}
+header{background:linear-gradient(135deg,#0A1A33,#13294B,#1F3B68);color:#fff;padding:28px 20px 22px;border-bottom:3px solid #D9A441}
+header h1{margin:0;font-family:Georgia,serif;font-size:26px}header p{margin:4px 0 0;color:#F3DDA8;font-size:14px;letter-spacing:1px}
+main{max-width:760px;margin:0 auto;padding:20px}nav{font-size:14px;margin-bottom:18px}a{color:#E0661A}
+h2{font-family:Georgia,serif;color:#13294B;border-left:4px solid #F08A24;padding-left:10px}h3{color:#13294B;margin-bottom:4px}
+.card{background:#fff;border:1px solid #F3DDA8;border-radius:14px;padding:4px 20px 14px}footer{text-align:center;color:#5B4A35;font-size:13px;padding:24px}
+</style></head><body><header><h1>BBT Book Distribution</h1><p>${o.name.toUpperCase()}</p></header>
+<main><nav>${nav}</nav><div class="card"><h2>${title}</h2><p><em>Last updated: ${o.updated}</em></p>${body}</div></main>
+<footer>&copy; ${new Date().getFullYear()} ${o.name}. Books of the Bhaktivedanta Book Trust.</footer></body></html>`;
+}
+
+@Controller()
+export class PoliciesApi {
+  @Get('policies') @Header('Content-Type', 'text/html; charset=utf-8') @Header('Cache-Control', 'public, max-age=3600')
+  index() {
+    const o = org();
+    return page('policies', 'Policies', `
+<p>${o.name} distributes the books of the Bhaktivedanta Book Trust (BBT) at book stalls in and around Tirupati. Sales at the stalls are recorded with the
+<strong>BBT Tirupati</strong> point-of-sale app used by our staff. Customers pay at the stall in cash or by UPI.</p>
+<ul><li><a href="/privacy">Privacy policy</a></li><li><a href="/terms">Terms and conditions</a></li>
+<li><a href="/refund">Refund and cancellation policy</a></li><li><a href="/shipping">Delivery policy</a></li><li><a href="/contact">Contact us</a></li></ul>`);
+  }
+
+  @Get('privacy') @Header('Content-Type', 'text/html; charset=utf-8') @Header('Cache-Control', 'public, max-age=3600')
+  privacy() {
+    const o = org();
+    return page('privacy', 'Privacy policy', `
+<p>This policy explains what information the BBT Tirupati app and its server collect, why, and how it is protected. The app is used only by
+authorised staff of ${o.name} to record book sales at our stalls. It is not offered to the general public.</p>
+<h3>Information about staff</h3>
+<p>For each staff account we store a name, username, employee code, role, the stalls the person works at, and a securely hashed password.
+We record which staff member made each sale, stock movement and shift action, so that stock and money can be reconciled and incentives calculated.</p>
+<h3>Information about customers</h3>
+<p>We do <strong>not</strong> collect customers' names, phone numbers, addresses or card details. A sale record contains the books, quantities,
+prices, the payment method (cash or UPI), the stall and the time. For UPI payments made with a QR code generated through our payment partner
+Razorpay, we keep the payment reference and amount returned by Razorpay so the payment can be matched to the sale. UPI payments are processed by
+Razorpay and the customer's bank under their own privacy policies; we never see the customer's UPI PIN or bank account details.</p>
+<h3>Camera</h3>
+<p>The app uses the phone camera only to scan book barcodes. Barcode reading happens on the phone; camera images are not stored or sent to our server.</p>
+<h3>Receipts</h3>
+<p>A staff member can share a sale receipt with a customer through the phone's share menu (for example WhatsApp). The receipt contains only the
+sale details listed above. It is sent only when the staff member chooses to share it, to the recipient they choose.</p>
+<h3>Offline use</h3>
+<p>When there is no network, sales are kept temporarily on the staff phone and sent to the server automatically when the connection returns.</p>
+<h3>How we use and share information</h3>
+<p>Information is used only to run book distribution: recording sales, managing stock, closing shifts, preventing fraud, and staff incentives.
+We do not sell information or use it for advertising. We share it only with service providers who help us run the service (cloud hosting, and
+Razorpay for UPI payments), or when required by law.</p>
+<h3>Security and retention</h3>
+<p>All traffic between the app and the server is encrypted (HTTPS). Access is limited by role, sessions expire automatically, and the database is
+backed up daily. Sales and stock records are kept as long as required for accounting and legal purposes. Staff accounts are deactivated when
+someone leaves; their past sales records are kept for accounting.</p>
+<h3>Your choices</h3>
+<p>Staff may ask the administrator to see or correct their account details, or to deactivate their account. Customers with any question about a
+payment or a receipt can contact us using the details below.</p>
+<h3>Changes</h3><p>We may update this policy; the date above shows the latest version.</p>
+<h3>Contact</h3>${contactLines()}`);
+  }
+
+  @Get('terms') @Header('Content-Type', 'text/html; charset=utf-8') @Header('Cache-Control', 'public, max-age=3600')
+  terms() {
+    const o = org();
+    return page('terms', 'Terms and conditions', `
+<p>These terms apply to purchases of books at book stalls operated by ${o.name}, and to use of the BBT Tirupati staff app.</p>
+<h3>Purchases at our stalls</h3>
+<ul><li>All books are sold in person at our stalls. Prices are in Indian Rupees and are as shown at the stall and on the receipt.</li>
+<li>Payment is accepted in cash or by UPI. A sale is complete when the payment is received in full; a UPI payment is complete only when it is
+confirmed by the payment system, not on the basis of a screenshot.</li>
+<li>Every sale has a receipt number (for example BBT-000123). Please keep it for any return.</li>
+<li>Returns and refunds are covered by our <a href="/refund">refund and cancellation policy</a>.</li></ul>
+<h3>Staff app</h3>
+<ul><li>The app may be used only by staff authorised by ${o.name}, with their own username and password, which must not be shared.</li>
+<li>Staff must record every sale truthfully in the app at the time of sale, and must never mark a UPI payment as received unless the app
+confirms it.</li><li>We may suspend an account that is misused.</li></ul>
+<h3>Liability</h3>
+<p>We take care to keep the app and records accurate, but the service is provided as is. Our liability for any purchase is limited to the amount
+paid for it.</p>
+<h3>Governing law</h3><p>These terms are governed by the laws of India. Courts at Tirupati, Andhra Pradesh have jurisdiction.</p>
+<h3>Contact</h3>${contactLines()}`);
+  }
+
+  @Get('refund') @Header('Content-Type', 'text/html; charset=utf-8') @Header('Cache-Control', 'public, max-age=3600')
+  refund() {
+    return page('refund', 'Refund and cancellation policy', `
+<h3>Cancelling a purchase</h3>
+<p>If you change your mind before leaving the stall, the stall staff can cancel the sale and return your money in full, by the same method you paid.</p>
+<h3>Returns</h3>
+<ul><li>Books may be returned within <strong>30 days</strong> of purchase at the <strong>same stall</strong>, with the receipt number.</li>
+<li>Books must be unused and in the condition they were sold in. Part of a purchase may be returned.</li>
+<li>Returns are handled by the stall manager.</li></ul>
+<h3>How refunds are paid</h3>
+<ul><li><strong>Cash purchases</strong> are refunded in cash at the stall, immediately.</li>
+<li><strong>UPI purchases</strong> are refunded in cash at the stall, or back to the original UPI account. UPI refunds normally reach the
+account within 5 to 7 working days, depending on the bank.</li></ul>
+<h3>Failed or duplicate UPI payments</h3>
+<p>If money was debited but the sale did not complete, or you were charged twice, please contact us with the time, amount and UPI reference.
+Such payments are refunded to the original account, normally within 5 to 7 working days.</p>
+<h3>Contact</h3>${contactLines()}`);
+  }
+
+  @Get('shipping') @Header('Content-Type', 'text/html; charset=utf-8') @Header('Cache-Control', 'public, max-age=3600')
+  shipping() {
+    return page('shipping', 'Delivery policy', `
+<p>All sales are made in person at our book stalls. Books are handed over to the customer at the stall as soon as the payment is complete.
+We do not ship or courier books, so no delivery charges or delivery times apply.</p>
+<h3>Contact</h3>${contactLines()}`);
+  }
+
+  @Get('contact') @Header('Content-Type', 'text/html; charset=utf-8') @Header('Cache-Control', 'public, max-age=3600')
+  contact() {
+    return page('contact', 'Contact us', `
+<p>For questions about a purchase, a receipt, a refund or a UPI payment, please contact:</p>${contactLines()}
+<p>Please mention your receipt number (for example BBT-000123) or, for a UPI payment, the date, time, amount and UPI reference.</p>`);
+  }
+}

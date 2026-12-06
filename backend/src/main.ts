@@ -11,10 +11,11 @@ import { InventoryApi } from './inventory';
 import { SalesApi } from './sales';
 import { CheckoutApi, razorpayMode } from './checkout';
 import { OnboardingApi } from './onboarding';
+import { PoliciesApi } from './policies';
 import { pool, hash, uuid, str, qty, day, password, verify, auth, admin, access, assertLocationAccess, tx, operation, location, move, money, lockedShift, equalCredit, num } from './core';
 import type { Actor } from './core';
 // Route order matters: OnboardingApi (barcodes/coverage) must come before CheckoutApi (barcodes/:code).
-@Module({controllers:[CoreApi,SellingApi,ImportsApi,InventoryApi,SalesApi,AfterSalesApi,OnboardingApi,CheckoutApi]}) class AppModule{}
+@Module({controllers:[CoreApi,SellingApi,ImportsApi,InventoryApi,SalesApi,AfterSalesApi,OnboardingApi,CheckoutApi,PoliciesApi]}) class AppModule{}
 const loginLimits=new Map<string,{count:number,until:number}>();
 const LOGIN_LIMIT_MAX_KEYS=5000;
 function clientIp(req:any):string{

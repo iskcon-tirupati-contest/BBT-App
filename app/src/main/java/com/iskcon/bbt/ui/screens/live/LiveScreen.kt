@@ -592,6 +592,10 @@ private fun LoginPane(
         }
         Spacer(Modifier.height(16.dp))
         Text("ISKCON Tirupati", color = GoldSoft.copy(alpha = 0.7f), style = MaterialTheme.typography.labelMedium, letterSpacing = 2.sp)
+        val uri = androidx.compose.ui.platform.LocalUriHandler.current
+        androidx.compose.material3.TextButton(onClick = { runCatching { uri.openUri("$LIVE_API_BASE/privacy") } }) {
+            Text("Privacy policy · Terms", color = GoldSoft.copy(alpha = 0.85f), style = MaterialTheme.typography.labelMedium)
+        }
     }
 }
 
