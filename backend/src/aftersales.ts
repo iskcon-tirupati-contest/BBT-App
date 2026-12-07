@@ -25,6 +25,10 @@ export function receiptText(s: any): string {
     out.push(l.title.slice(0, w));
     out.push(pad(`  ${l.quantity} x ${rupees(l.pricePaise)}`, rupees(l.lineTotalPaise)));
   }
+  if (s.discountPaise > 0) {
+    out.push(line, pad('SUBTOTAL', rupees(s.grossPaise)), pad('DISCOUNT', '-' + rupees(s.discountPaise)));
+    if (s.discountReason) out.push(('  ' + s.discountReason).slice(0, w));
+  }
   out.push(line, pad('TOTAL', rupees(s.totalPaise)));
   for (const p of s.payments) out.push(pad(`  Paid by ${p.method.toUpperCase()}`, rupees(p.amountPaise)));
   if (s.voidedAt) out.push(line, '*** SALE CANCELLED ***', `Refunded ${rupees(s.totalPaise)}`);
@@ -79,12 +83,22 @@ export class AfterSalesApi {
       if (sale.voided_at) throw new ConflictException('This sale was cancelled (voided); nothing to return');
       if (Date.now() - new Date(sale.created_at).getTime() > RETURN_WINDOW_DAYS * 86400000) throw new ConflictException(`Returns are accepted within ${RETURN_WINDOW_DAYS} days`);
       const left = await returnable(c, saleId);
-      let refund = 0;
+      let refundGross = 0;
       for (const x of want) {
         const l = left.get(x.book);
         if (!l) throw new BadRequestException('Book is not on this sale');
         if (x.q > l.sold - l.returned) throw new ConflictException(`Only ${l.sold - l.returned} of ${l.title} can still be returned`);
-        refund += x.q * l.price;
+        refundGross += x.q * l.price;
+      }
+      // A discounted sale refunds in proportion to what was actually paid; the last return pays out the exact remainder.
+      const gross = [...left.values()].reduce((t, l) => t + l.sold * l.price, 0);
+      const discount = num(sale.discount_paise);
+      let refund = refundGross;
+      if (discount > 0 && gross > 0) {
+        const paid = gross - discount;
+        const unitsAfter = [...left.values()].reduce((t, l) => t + l.sold - l.returned, 0) - want.reduce((t: number, x: any) => t + x.q, 0);
+        const prev = num((await c.query('SELECT COALESCE(SUM(refund_paise),0) AS r FROM sale_returns WHERE sale_id=$1', [saleId])).rows[0].r);
+        refund = unitsAfter === 0 ? paid - prev : Number((BigInt(refundGross) * BigInt(paid)) / BigInt(gross));
       }
       if (!Number.isSafeInteger(refund) || refund <= 0) throw new BadRequestException('Nothing to refund');
       const money = (await c.query(SHIFT_MONEY_SQL, [shiftId])).rows[0];

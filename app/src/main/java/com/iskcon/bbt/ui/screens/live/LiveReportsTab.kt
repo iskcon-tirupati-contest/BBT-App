@@ -181,6 +181,7 @@ private fun SalesHistory(
                         if (sale.optLong("receiptNo") > 0) Muted("Receipt BBT-%06d".format(sale.optLong("receiptNo")))
                         if (voided) StatusChip("Voided", Tone.Bad)
                         else if (returned > 0) StatusChip("Returned ${formatRupees(returned)}", Tone.Warn)
+                        if (sale.optLong("discountPaise") > 0) Muted("Discount ${formatRupees(sale.optLong("discountPaise"))}")
                     }
                     Text(
                         formatRupees(sale.optLong("totalPaise")), style = MaterialTheme.typography.titleLarge, color = if (voided) Color.Gray else Navy,
@@ -209,6 +210,10 @@ private fun SaleActions(
     onConfirm: (Boolean) -> Unit
 ) {
     var showReceipt by remember { mutableStateOf(false) }
+    if (detail.optLong("discountPaise") > 0) Muted(
+        "List ${formatRupees(detail.optLong("grossPaise"))} − discount ${formatRupees(detail.optLong("discountPaise"))}" +
+            detail.optString("discountReason").takeIf { it.isNotBlank() && it != "null" }?.let { " ($it)" }.orEmpty()
+    )
     val pays = detail.optJSONArray("payments")
     if (pays != null && pays.length() > 1) Muted((0 until pays.length()).joinToString(" + ") { i ->
         pays.getJSONObject(i).let { "${it.optString("method").uppercase()} ${formatRupees(it.optLong("amountPaise"))}" }

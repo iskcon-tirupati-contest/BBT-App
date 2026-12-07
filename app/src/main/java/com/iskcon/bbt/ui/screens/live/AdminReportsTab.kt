@@ -135,6 +135,7 @@ private fun SalesSummary(r: JSONObject) {
             Text(formatRupees(t.optLong("total_paise")), style = MaterialTheme.typography.headlineSmall)
             Text("Cash ${formatRupees(t.optLong("cash_paise"))} • UPI ${formatRupees(t.optLong("upi_paise"))}")
             Text("${t.optInt("books")} books • ${t.optInt("txns")} sales • ${t.optInt("voided")} voided")
+            if (t.optLong("discount_paise") > 0) Text("Discounts given ${formatRupees(t.optLong("discount_paise"))} on ${t.optInt("discounted")} sales", color = MaterialTheme.colorScheme.onSurfaceVariant)
             if (t.optLong("refund_paise") > 0) Text(
                 "Returns −${formatRupees(t.optLong("refund_paise"))} (${t.optInt("books_returned")} books) • Net ${formatRupees(t.optLong("net_paise"))}",
                 color = MaterialTheme.colorScheme.error
@@ -150,7 +151,8 @@ private fun SalesSummary(r: JSONObject) {
             Muted(
                 "${d.optInt("books")} books, ${d.optInt("txns")} sales • cash ${formatRupees(d.optLong("cash_paise"))}, UPI ${formatRupees(d.optLong("upi_paise"))}" +
                     (if (d.optInt("voided") > 0) " • ${d.optInt("voided")} voided" else "") +
-                    (if (d.optLong("refund_paise") > 0) " • returns −${formatRupees(d.optLong("refund_paise"))}" else "")
+                    (if (d.optLong("refund_paise") > 0) " • returns −${formatRupees(d.optLong("refund_paise"))}" else "") +
+                    (if (d.optLong("discount_paise") > 0) " • discount ${formatRupees(d.optLong("discount_paise"))}" else "")
             )
         }
     }

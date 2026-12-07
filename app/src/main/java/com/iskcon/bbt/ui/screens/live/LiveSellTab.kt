@@ -95,7 +95,6 @@ import java.net.URL
 import java.time.Duration
 import java.time.Instant
 
-private enum class PayMode { None, Cash, Upi, Mixed }
 
 /** Upper-case letters and digits only, the same rule the server uses for barcodes. */
 private fun normCode(s: String) = s.uppercase().filter { it.isLetterOrDigit() }
@@ -112,6 +111,13 @@ private fun stockRowMatches(row: JSONObject, code: String): Boolean {
 
 private fun cartLinesJson(session: LiveSession) = JSONArray().also { arr ->
     session.cart.forEach { arr.put(JSONObject().put("bookId", it.bookId).put("quantity", it.quantity)) }
+}
+
+/** Adds the cart's discount (if any) to a sale or Razorpay body. */
+private fun JSONObject.withDiscount(session: LiveSession): JSONObject {
+    val d = session.cartDiscountPaise
+    if (d > 0) put("discountPaise", d).put("discountReason", session.discountReason.ifBlank { "Discount" })
+    return this
 }
 
 /**
@@ -215,6 +221,7 @@ fun SellTab(
                     onSubmitSale(
                         JSONObject().put("requestId", newRequestId()).put("locationId", session.stallId)
                             .put("shiftId", shift.getString("id")).put("paymentMethod", "cash").put("lines", cartLinesJson(session))
+                            .withDiscount(session)
                     )
                     mode = PayMode.None
                 }
@@ -229,7 +236,7 @@ fun SellTab(
                 RazorpayScreen(
                     session = session, run = run, submit = submit, cashPaise = mixedCash,
                     onDone = { saleId ->
-                        mode = PayMode.None; mixedCash = 0; session.cart.clear(); run { refreshAll() }
+                        mode = PayMode.None; mixedCash = 0; session.clearCart(); LiveSellBridge.showCart = false; run { refreshAll() }
                         if (saleId != null) receiptFor = saleId
                     },
                     onCash = { mixedCash = 0; mode = PayMode.Cash },
@@ -240,14 +247,16 @@ fun SellTab(
                     lastChange = 0
                     val shift = session.openShift ?: return@StallQrScreen
                     val body = JSONObject().put("requestId", newRequestId()).put("locationId", session.stallId)
-                        .put("shiftId", shift.getString("id")).put("qrCodeId", qrId).put("lines", cartLinesJson(session))
+                        .put("shiftId", shift.getString("id")).put("qrCodeId", qrId).put("lines", cartLinesJson(session)).withDiscount(session)
                     if (mixedCash > 0) body.put("paymentMethod", "mixed").put("cashPaise", mixedCash) else body.put("paymentMethod", "upi")
                     onSubmitSale(body)
                     mixedCash = 0
                     mode = PayMode.None
                 }
             }
-            PayMode.None -> {
+            PayMode.None -> if (LiveSellBridge.showCart && session.cart.isNotEmpty()) {
+                CartReview(session, onAddMore = { LiveSellBridge.showCart = false }, onScanMore = onOpenScanner)
+            } else {
                 ScanInput(
                     value = query,
                     onValueChange = { query = it },
@@ -310,13 +319,22 @@ fun SellTab(
             }
         }
     }
+    LaunchedEffect(session.cart.isEmpty()) { if (session.cart.isEmpty()) LiveSellBridge.showCart = false }
+    val cartReady = mode == PayMode.None && session.cart.isNotEmpty() && session.stallId.isNotEmpty()
     AnimatedVisibility(
-        visible = mode == PayMode.None && session.cart.isNotEmpty() && session.stallId.isNotEmpty(),
+        visible = cartReady && !LiveSellBridge.showCart,
+        enter = slideInVertically { it } + fadeIn(),
+        exit = slideOutVertically { it } + fadeOut()
+    ) {
+        ViewCartBar(session) { LiveSellBridge.showCart = true }
+    }
+    AnimatedVisibility(
+        visible = cartReady && LiveSellBridge.showCart,
         enter = slideInVertically { it } + fadeIn(),
         exit = slideOutVertically { it } + fadeOut()
     ) {
         val ready = session.canRecordSale && !session.busy && session.cart.all { it.quantity in 1..it.stockQty && it.pricePaise > 0 }
-        SalePanel(session, ready, onPay = { m -> mixedCash = 0; mode = m })
+        CheckoutPanel(session, ready, onPay = { m -> mixedCash = 0; mode = m })
     }
     }
 
@@ -518,7 +536,7 @@ private fun RazorpayScreen(
         val shift = session.openShift ?: return
         run {
             val body = JSONObject().put("requestId", newRequestId()).put("locationId", session.stallId)
-                .put("shiftId", shift.getString("id")).put("lines", cartLinesJson(session))
+                .put("shiftId", shift.getString("id")).put("lines", cartLinesJson(session)).withDiscount(session)
             if (cashPaise > 0) body.put("cashPaise", cashPaise)
             order = submit("/payments/razorpay/start", body)
         }
@@ -600,64 +618,3 @@ private fun EmptyState(title: String, body: String) {
     }
 }
 
-/** "Current Sale" panel under the list: fold-out lines, total, UPI/Cash choice and the big Complete Sale button. */
-@Composable
-private fun SalePanel(session: LiveSession, ready: Boolean, onPay: (PayMode) -> Unit) {
-    var open by remember { mutableStateOf(false) }
-    var pay by remember { mutableStateOf(PayMode.Upi) }
-    val books = session.cart.sumOf { it.quantity }
-    val total = session.cartEstimatePaise
-    Surface(
-        color = Color.White, shadowElevation = 14.dp,
-        shape = RoundedCornerShape(topStart = 22.dp, topEnd = 22.dp),
-        border = BorderStroke(0.8.dp, GoldSoft),
-        modifier = Modifier.fillMaxWidth()
-    ) {
-        Column(Modifier.padding(horizontal = 16.dp, vertical = 12.dp).animateContentSize(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Row(Modifier.fillMaxWidth().clickable { open = !open }, verticalAlignment = Alignment.CenterVertically) {
-                Icon(Icons.Filled.ShoppingCart, contentDescription = null, tint = SaffronDeep)
-                Text("  Current Sale", style = MaterialTheme.typography.titleMedium, color = Navy, modifier = Modifier.weight(1f))
-                Text("$books ${if (books == 1) "book" else "books"}", color = Navy)
-                Icon(if (open) Icons.Filled.KeyboardArrowDown else Icons.Filled.KeyboardArrowUp, contentDescription = if (open) "Hide lines" else "Show lines", tint = Navy)
-            }
-            if (open) {
-                Column(Modifier.heightIn(max = 180.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    session.cart.toList().forEachIndexed { index, line ->
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Text("${line.title} × ${line.quantity}", modifier = Modifier.weight(1f), maxLines = 1, color = Ink)
-                            Text(formatRupees(line.pricePaise.toLong() * line.quantity), color = Ink)
-                            IconButton(onClick = {
-                                if (line.quantity <= 1) session.cart.removeAt(index) else session.cart[index] = line.copy(quantity = line.quantity - 1)
-                            }, modifier = Modifier.size(32.dp)) {
-                                Icon(if (line.quantity <= 1) Icons.Filled.Delete else Icons.Filled.Remove, contentDescription = "Less", tint = Danger, modifier = Modifier.size(18.dp))
-                            }
-                        }
-                    }
-                    TextButton(onClick = { session.cart.clear() }) { Text("Clear sale", color = Danger) }
-                }
-            }
-            HorizontalDivider(color = GoldSoft)
-            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                Text("Total Payable", style = MaterialTheme.typography.titleMedium, color = Navy, modifier = Modifier.weight(1f))
-                Text(formatRupees(total), style = MaterialTheme.typography.headlineMedium, color = Navy, fontWeight = FontWeight.Bold)
-            }
-            Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).border(1.dp, GoldSoft, RoundedCornerShape(12.dp))) {
-                PayOption(Icons.Filled.QrCode2, if (session.razorpayEnabled && !session.offline) "UPI" else "UPI (QR)", pay == PayMode.Upi, Modifier.weight(1f)) { pay = PayMode.Upi }
-                PayOption(Icons.Filled.Payments, "Cash", pay == PayMode.Cash, Modifier.weight(1f)) { pay = PayMode.Cash }
-                PayOption(Icons.AutoMirrored.Filled.CallSplit, "Mixed", pay == PayMode.Mixed, Modifier.weight(1f)) { pay = PayMode.Mixed }
-            }
-            SaffronButton("Complete Sale (${formatRupees(total)})", enabled = ready, onClick = { onPay(pay) })
-        }
-    }
-}
-
-@Composable
-private fun PayOption(icon: androidx.compose.ui.graphics.vector.ImageVector, label: String, selected: Boolean, modifier: Modifier, onClick: () -> Unit) {
-    Row(
-        modifier.height(46.dp).background(if (selected) Navy else Color.White).clickable(onClick = onClick),
-        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.Center
-    ) {
-        Icon(icon, contentDescription = null, tint = if (selected) Gold else Navy)
-        Text("  $label", color = if (selected) Color.White else Navy, style = MaterialTheme.typography.titleMedium)
-    }
-}

@@ -83,13 +83,21 @@ export class SalesApi {
         COALESCE(SUM(r.refund_paise),0) AS refund_paise, COALESCE(SUM((SELECT SUM(quantity) FROM sale_return_lines WHERE return_id=r.id)),0)::int AS books_returned
       FROM sale_returns r WHERE ${IST_DAY('r.created_at')} BETWEEN $1::date AND $2::date AND ($3::uuid IS NULL OR r.location_id=$3)
       GROUP BY 1, r.location_id`, args)).rows;
+    // Discounts given (live sales only), by day and stall.
+    const discounts = (await pool.query(`SELECT ${IST_DAY('s.created_at')}::text AS day, s.location_id,
+        COALESCE(SUM(s.discount_paise),0)::bigint AS discount_paise, count(*) FILTER (WHERE s.discount_paise > 0)::int AS discounted
+      FROM live_sales s WHERE ${where} GROUP BY 1, s.location_id`, args)).rows;
     const refundKey = (d: string, l: string) => `${d}|${l}`;
+    const discountBy = new Map<string, any>(discounts.map((r: any) => [refundKey(r.day, r.location_id), r]));
     const refundBy = new Map<string, any>(refunds.map((r: any) => [refundKey(r.day, r.location_id), r]));
     for (const r of byDay) {
       const x = refundBy.get(refundKey(r.day, r.location_id));
       r.refund_paise = x ? num(x.refund_paise) : 0;
       r.books_returned = x ? x.books_returned : 0;
       r.net_paise = r.total_paise - r.refund_paise;
+      const dd = discountBy.get(refundKey(r.day, r.location_id));
+      r.discount_paise = dd ? num(dd.discount_paise) : 0;
+      r.discounted = dd ? dd.discounted : 0;
     }
     const totals = byDay.reduce((t: any, r: any) => ({
       txns: t.txns + r.txns, voided: t.voided + r.voided, books: t.books + r.books,
@@ -98,6 +106,8 @@ export class SalesApi {
     totals.refund_paise = refunds.reduce((t: number, r: any) => t + num(r.refund_paise), 0);
     totals.books_returned = refunds.reduce((t: number, r: any) => t + r.books_returned, 0);
     totals.net_paise = totals.total_paise - totals.refund_paise;
+    totals.discount_paise = discounts.reduce((t: number, r: any) => t + num(r.discount_paise), 0);
+    totals.discounted = discounts.reduce((t: number, r: any) => t + r.discounted, 0);
     return { from, to, locationId: loc, totals, byDay, byTitle };
   }
 

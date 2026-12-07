@@ -131,7 +131,10 @@ fun LiveScreen() {
         session.shifts = rows(request("/shifts", session.token))
         session.qrs = rows(request("/payment-qr-codes", session.token))
         session.directory = runCatching { rows(request("/locations/directory", session.token)) }.getOrDefault(session.locations)
-        session.razorpayEnabled = runCatching { JSONObject(request("/payments/config", session.token)).optBoolean("razorpay") }.getOrDefault(false)
+        runCatching { JSONObject(request("/payments/config", session.token)) }.getOrNull().let { cfg ->
+            session.razorpayEnabled = cfg?.optBoolean("razorpay") ?: false
+            if (cfg != null && cfg.has("discountMaxPct")) session.discountMaxPct = cfg.optInt("discountMaxPct", 10)
+        }
         if (session.isSuperAdmin) {
             session.staff = rows(request("/staff", session.token))
             session.overview = JSONObject(request("/admin/overview", session.token))
@@ -249,7 +252,7 @@ fun LiveScreen() {
                     session.message = "Server rejected it: ${e.message}"
                 }
                 clearPending()
-                if (p.optString("path") == "/sales") session.cart.clear()
+                if (p.optString("path") == "/sales") session.clearCart()
                 refreshAll()
             }
         },
@@ -370,7 +373,8 @@ fun LiveScreen() {
     val submitSale: (JSONObject) -> Unit = { body ->
         run {
             val response = submit("/sales", body)
-            session.cart.clear()
+            session.clearCart()
+            LiveSellBridge.showCart = false
             if (response.optBoolean("offline")) {
                 session.message = "No network: sale saved on this phone, it will sync automatically"
             } else {
@@ -444,7 +448,7 @@ fun LiveScreen() {
                     session = session,
                     onSelectStall = { id ->
                         session.stallId = id
-                        session.cart.clear()
+                        session.clearCart()
                         run { refreshDashboard() }
                     },
                     onGo = { session.selectedTab = it },
@@ -497,7 +501,7 @@ fun LiveScreen() {
             cartBooks = session.cart.sumOf { it.quantity },
             cartTotal = formatRupees(session.cartEstimatePaise),
             onCode = { LiveSellBridge.scanQueue.add(it) },
-            onClose = { scanning = false }
+            onClose = { scanning = false; if (session.cart.isNotEmpty()) LiveSellBridge.showCart = true }
         )
     }
     }
@@ -614,4 +618,6 @@ object LiveSellBridge {
     /** Codes from the camera scan screen, consumed by the Sell tab in order. */
     val scanQueue = mutableStateListOf<String>()
     var scanResult by mutableStateOf<ScanResult?>(null)
+    /** Sell tab shows the cart review screen instead of the catalogue (opened from the cart bar or scanner Done). */
+    var showCart by mutableStateOf(false)
 }

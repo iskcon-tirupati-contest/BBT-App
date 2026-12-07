@@ -64,6 +64,37 @@ export function parsePayment(b: any, requireQr: boolean): { method: PayMethod; q
   return { method, qr, cashPaise };
 }
 
+/**
+ * Largest discount a role may give, as % of the cart's list total. Seller 10, stall manager 25, admin 50
+ * by default; override with DISCOUNT_MAX_PCT_SELLER / _MANAGER / _ADMIN.
+ */
+export function discountMaxPct(role: string): number {
+  const env = (k: string, d: number) => { const v = Number(process.env[k]); return Number.isFinite(v) && v >= 0 && v <= 100 ? v : d; };
+  if (role === 'super_admin') return env('DISCOUNT_MAX_PCT_ADMIN', 50);
+  if (role === 'stall_manager') return env('DISCOUNT_MAX_PCT_MANAGER', 25);
+  if (role === 'seller') return env('DISCOUNT_MAX_PCT_SELLER', 10);
+  return 0;
+}
+
+/** Body fields discountPaise (whole sale, paise) and discountReason (required when there is a discount). */
+export function parseDiscount(b: any): { discountPaise: number; discountReason: string | null } {
+  const d = b?.discountPaise === undefined || b?.discountPaise === null ? 0 : b.discountPaise;
+  if (!Number.isSafeInteger(d) || d < 0) throw new BadRequestException('discountPaise must be a whole amount in paise, 0 or more');
+  if (d === 0) return { discountPaise: 0, discountReason: null };
+  const reason = typeof b.discountReason === 'string' ? b.discountReason.trim().slice(0, 200) : '';
+  if (!reason) throw new BadRequestException('Give a reason for the discount');
+  return { discountPaise: d, discountReason: reason };
+}
+
+/** Checks a discount against the role limit and returns the amount payable (list total - discount). */
+export function applyDiscount(gross: number, discount: number, maxPct: number): number {
+  if (discount <= 0) return gross;
+  const limit = Math.floor((gross * maxPct) / 100);
+  if (discount > limit) throw new ForbiddenException(`Discount is more than your limit of ${maxPct}% (₹${(limit / 100).toFixed(2)} on this sale)`);
+  if (discount >= gross) throw new BadRequestException('Discount must be less than the total');
+  return gross - discount;
+}
+
 /** Offline sales send when the phone rang them; accepted within the last 3 days (1 hour of phone clock drift allowed). */
 export function parseClientTime(v: any): Date | null {
   if (v === undefined || v === null || v === '') return null;
@@ -76,20 +107,24 @@ export function parseClientTime(v: any): Date | null {
 export async function insertSale(c: PoolClient, a: Actor, p: {
   id: string; locationId: string; shiftId: string; method: PayMethod; lines: SaleLine[];
   qrCodeId?: string | null; razorpayPaymentId?: string | null; expectedTotal?: number; cashPaise?: number; clientCreatedAt?: Date | null;
+  /** Whole-sale discount; discountMaxPct is the seller's limit (Razorpay settle passes 100: checked at QR start). */
+  discountPaise?: number; discountReason?: string | null; discountMaxPct?: number;
 }): Promise<number> {
   const shift = await openShiftFor(c, a.id, p.locationId, p.shiftId);
   if (p.qrCodeId && !(await c.query("SELECT 1 FROM payment_qr_codes WHERE id=$1 AND location_id=$2 AND purpose='books' AND active_from<=now() AND (active_until IS NULL OR active_until>now())", [p.qrCodeId, p.locationId])).rowCount)
     throw new BadRequestException('Invalid stall QR');
-  await c.query('INSERT INTO sales(id,location_id,seller_id,payment_method,shift_id,client_created_at) VALUES($1,$2,$3,$4,$5,$6)',
-    [p.id, p.locationId, a.id, p.method, p.shiftId, p.clientCreatedAt ?? null]);
-  let total = 0;
+  const discount = p.discountPaise ?? 0;
+  await c.query('INSERT INTO sales(id,location_id,seller_id,payment_method,shift_id,client_created_at,discount_paise,discount_reason) VALUES($1,$2,$3,$4,$5,$6,$7,$8)',
+    [p.id, p.locationId, a.id, p.method, p.shiftId, p.clientCreatedAt ?? null, discount, discount > 0 ? p.discountReason ?? null : null]);
+  let gross = 0;
   for (const x of p.lines) {
     const book = await priced(c, x.book, shift.business_date);
     await move(c, a, p.locationId, x.book, -x.q, 'sale', p.id);
     await c.query('INSERT INTO sale_lines VALUES($1,$2,$3,$4,$5)', [p.id, x.book, x.q, book.price, book.title]);
-    total += x.q * book.price;
+    gross += x.q * book.price;
   }
-  if (!Number.isSafeInteger(total) || total <= 0) throw new BadRequestException('Invalid sale total');
+  if (!Number.isSafeInteger(gross) || gross <= 0) throw new BadRequestException('Invalid sale total');
+  const total = applyDiscount(gross, discount, p.discountMaxPct ?? 0);
   if (p.expectedTotal !== undefined && total !== p.expectedTotal) throw new ConflictException(`Price changed: paid ${p.expectedTotal}, cart now ${total} paise`);
   const pay = 'INSERT INTO sale_payments(sale_id,method,amount_paise,qr_code_id,razorpay_payment_id) VALUES($1,$2,$3,$4,$5)';
   if (p.method === 'mixed') {
@@ -188,6 +223,7 @@ export async function settleOrder(orderId: string, pay: Payment) {
       await insertSale(c, { id: o.seller_id, role: 'seller' }, {
         id: o.id, locationId: o.location_id, shiftId: o.shift_id, method: cash > 0 ? 'mixed' : 'upi', lines,
         razorpayPaymentId: pay.id, expectedTotal: pay.amount + cash, cashPaise: cash,
+        discountPaise: num(o.discount_paise), discountReason: o.discount_reason, discountMaxPct: 100,
       });
       await c.query('RELEASE SAVEPOINT sale');
       await c.query("UPDATE razorpay_orders SET status='paid', sale_id=id, razorpay_payment_id=$2, paid_amount_paise=$3, updated_at=now() WHERE id=$1", [orderId, pay.id, pay.amount]);
@@ -238,8 +274,8 @@ function verifySignature(raw: Buffer | undefined, signature: string | undefined)
 export class CheckoutApi {
   @Get('payments/config')
   async config(@Headers('authorization') h: string) {
-    await auth(h);
-    return { razorpay: razorpayEnabled(), razorpayMode: razorpayMode(), orderMinutes: ORDER_MINUTES };
+    const a = await auth(h);
+    return { razorpay: razorpayEnabled(), razorpayMode: razorpayMode(), orderMinutes: ORDER_MINUTES, discountMaxPct: discountMaxPct(a.role) };
   }
 
   /** Find the book for a scanned barcode (EAN-13/ISBN-10 aware). */
@@ -274,6 +310,7 @@ export class CheckoutApi {
     // Mixed: the customer pays cashPaise in cash; the QR is for the rest. Cash is recorded only when the QR is paid.
     const cash = b.cashPaise === undefined || b.cashPaise === null ? 0 : b.cashPaise;
     if (!Number.isSafeInteger(cash) || cash < 0) throw new BadRequestException('Invalid cashPaise');
+    const disc = parseDiscount(b);
     if (!razorpayEnabled()) throw new ServiceUnavailableException('Razorpay is not configured');
     return operation(a, b, 'razorpayStart', async (c, id) => {
       await access(c, a, l, ['seller', 'stall_manager']);
@@ -285,19 +322,20 @@ export class CheckoutApi {
         if (have < x.q) throw new ConflictException(`Only ${have} in stock: ${book.title}`);
         total += x.q * book.price;
       }
+      total = applyDiscount(total, disc.discountPaise, discountMaxPct(a.role));
       if (cash >= total) throw new BadRequestException('Cash part must be less than the total; use cash payment instead');
       const upi = total - cash;
       const stall = (await c.query('SELECT name FROM locations WHERE id=$1', [l])).rows[0].name;
       const expires = new Date(Date.now() + ORDER_MINUTES * 60000);
-      await c.query('INSERT INTO razorpay_orders(id,location_id,shift_id,seller_id,lines,amount_paise,expires_at,cash_paise) VALUES($1,$2,$3,$4,$5,$6,$7,$8)',
-        [id, l, sid, a.id, JSON.stringify(lines), upi, expires, cash]);
+      await c.query('INSERT INTO razorpay_orders(id,location_id,shift_id,seller_id,lines,amount_paise,expires_at,cash_paise,discount_paise,discount_reason) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)',
+        [id, l, sid, a.id, JSON.stringify(lines), upi, expires, cash, disc.discountPaise, disc.discountReason]);
       const qr = await rzp('POST', '/v1/payments/qr_codes', {
         type: 'upi_qr', name: `BBT ${stall}`.slice(0, 40), usage: 'single_use', fixed_amount: true, payment_amount: upi,
         description: `Books order ${id}`, close_by: Math.floor(expires.getTime() / 1000), notes: { order_id: id },
       });
       if (!qr?.id) throw new ServiceUnavailableException('Razorpay did not return a QR');
       await c.query('UPDATE razorpay_orders SET qr_id=$2, qr_image_url=$3 WHERE id=$1', [id, String(qr.id), qr.image_url ? String(qr.image_url) : null]);
-      return { orderId: id, status: 'pending', amountPaise: upi, cashPaise: cash, totalPaise: total, qrImageUrl: qr.image_url ?? null, expiresAt: expires.toISOString() };
+      return { orderId: id, status: 'pending', amountPaise: upi, cashPaise: cash, totalPaise: total, discountPaise: disc.discountPaise, qrImageUrl: qr.image_url ?? null, expiresAt: expires.toISOString() };
     });
   }
 

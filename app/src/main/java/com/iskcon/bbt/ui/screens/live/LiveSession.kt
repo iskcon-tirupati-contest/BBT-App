@@ -75,6 +75,18 @@ class LiveSession {
         get() = role == "super_admin"
 
     val cart = mutableStateListOf<CartLine>()
+    /** Whole-sale discount on the current cart (paise) and its reason; cleared with the cart. */
+    var discountPaise by mutableStateOf(0L)
+    var discountReason by mutableStateOf("")
+    /** Largest discount this person may give, % of the list total (from /payments/config). */
+    var discountMaxPct by mutableStateOf(10)
+
+    /** Empties the cart and its discount (after a sale, on stall change, on logout). */
+    fun clearCart() {
+        cart.clear()
+        discountPaise = 0L
+        discountReason = ""
+    }
 
     val stallLocations: List<JSONObject>
         get() = locations.filter { it.optString("kind") == "stall" }
@@ -121,8 +133,17 @@ class LiveSession {
     val stallStock: List<JSONObject>
         get() = stock.filter { it.optString("location_id") == stallId }
 
-    val cartEstimatePaise: Long
+    /** List-price total of the cart, before discount. */
+    val cartGrossPaise: Long
         get() = cart.sumOf { it.pricePaise.toLong() * it.quantity }
+
+    /** Discount actually applied: never more than the role limit or the total (it shrinks if books are removed). */
+    val cartDiscountPaise: Long
+        get() = discountPaise.coerceIn(0L, minOf(cartGrossPaise * discountMaxPct / 100, maxOf(0L, cartGrossPaise - 1)))
+
+    /** Amount the customer pays: list total minus discount. */
+    val cartEstimatePaise: Long
+        get() = cartGrossPaise - cartDiscountPaise
 
     fun clearSessionData() {
         razorpayEnabled = false
@@ -153,7 +174,7 @@ class LiveSession {
         countDetail = null
         ledger = null
         inventorySection = InventorySection.Stock
-        cart.clear()
+        clearCart()
         selectedTab = LiveTab.Home
         adminTab = AdminTab.Home
         message = ""

@@ -1,0 +1,348 @@
+package com.iskcon.bbt.ui.screens.live
+
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.CallSplit
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
+import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.DeleteOutline
+import androidx.compose.material.icons.filled.LocalOffer
+import androidx.compose.material.icons.filled.Payments
+import androidx.compose.material.icons.filled.QrCode2
+import androidx.compose.material.icons.filled.QrCodeScanner
+import androidx.compose.material.icons.filled.Remove
+import androidx.compose.material.icons.filled.ShoppingCart
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextDecoration
+import androidx.compose.ui.unit.dp
+import com.iskcon.bbt.ui.theme.Danger
+import com.iskcon.bbt.ui.theme.Gold
+import com.iskcon.bbt.ui.theme.GoldSoft
+import com.iskcon.bbt.ui.theme.Navy
+import com.iskcon.bbt.ui.theme.Saffron
+import com.iskcon.bbt.ui.theme.SaffronDeep
+import com.iskcon.bbt.ui.theme.SaffronSoft
+import com.iskcon.bbt.ui.theme.Success
+
+/** How the customer pays for the cart. */
+internal enum class PayMode { None, Cash, Upi, Mixed }
+
+private val discountReasons = listOf("Bulk purchase", "Devotee", "Damaged copy", "Festival offer", "Manager approved")
+
+/**
+ * Cart review, shown instead of the catalogue: each book with − qty + and remove, "add more" and "scan more",
+ * a discount card and the bill. The pay panel sits under it ([CheckoutPanel]).
+ */
+@Composable
+internal fun CartReview(session: LiveSession, onAddMore: () -> Unit, onScanMore: () -> Unit) {
+    var confirmClear by remember { mutableStateOf(false) }
+    val books = session.cart.sumOf { it.quantity }
+
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        IconButton(onClick = onAddMore) { Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back to books", tint = Navy) }
+        Column(Modifier.weight(1f)) {
+            Text("Your cart", style = MaterialTheme.typography.titleLarge, color = Navy)
+            Muted("$books ${if (books == 1) "book" else "books"} • ${session.cart.size} ${if (session.cart.size == 1) "title" else "titles"}")
+        }
+        TextButton(onClick = { confirmClear = true }) { Text("Clear", color = Danger) }
+    }
+
+    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+        OutlinedButton(onClick = onAddMore, modifier = Modifier.weight(1f), border = BorderStroke(1.dp, GoldSoft)) {
+            Icon(Icons.Filled.Add, contentDescription = null, tint = SaffronDeep, modifier = Modifier.size(18.dp))
+            Text(" Add books", color = Navy)
+        }
+        OutlinedButton(onClick = onScanMore, modifier = Modifier.weight(1f), border = BorderStroke(1.dp, GoldSoft)) {
+            Icon(Icons.Filled.QrCodeScanner, contentDescription = null, tint = SaffronDeep, modifier = Modifier.size(18.dp))
+            Text(" Scan more", color = Navy)
+        }
+    }
+
+    session.cart.toList().forEachIndexed { index, line ->
+        CartLineCard(
+            line,
+            modifier = Modifier.staggerIn(index.coerceAtMost(6), 40),
+            onLess = {
+                val i = session.cart.indexOfFirst { it.bookId == line.bookId }
+                if (i >= 0) { val l = session.cart[i]; if (l.quantity <= 1) session.cart.removeAt(i) else session.cart[i] = l.copy(quantity = l.quantity - 1) }
+            },
+            onMore = {
+                val i = session.cart.indexOfFirst { it.bookId == line.bookId }
+                if (i >= 0) { val l = session.cart[i]; if (l.quantity < l.stockQty) session.cart[i] = l.copy(quantity = l.quantity + 1) }
+            },
+            onRemove = { session.cart.removeAll { it.bookId == line.bookId } }
+        )
+    }
+
+    DiscountCard(session)
+    BillSummary(session)
+    Spacer(Modifier.height(4.dp))
+
+    if (confirmClear) AlertDialog(
+        onDismissRequest = { confirmClear = false },
+        title = { Text("Clear this sale?") },
+        text = { Text("All $books books and any discount will be removed from the cart.") },
+        confirmButton = { TextButton(onClick = { confirmClear = false; session.clearCart() }) { Text("Clear", color = Danger) } },
+        dismissButton = { TextButton(onClick = { confirmClear = false }) { Text("Keep") } }
+    )
+}
+
+@Composable
+private fun CartLineCard(line: CartLine, modifier: Modifier, onLess: () -> Unit, onMore: () -> Unit, onRemove: () -> Unit) {
+    Card(
+        modifier.fillMaxWidth().animateContentSize(),
+        shape = RoundedCornerShape(18.dp),
+        colors = CardDefaults.cardColors(containerColor = Color.White),
+        border = BorderStroke(0.6.dp, GoldSoft),
+        elevation = CardDefaults.cardElevation(2.dp)
+    ) {
+        Row(Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            BookTile(line.title, line.language, size = 56.dp)
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text(line.title, style = MaterialTheme.typography.titleMedium, color = Navy, maxLines = 2)
+                LanguagePill(line.language)
+                Text("${formatRupees(line.pricePaise)} each", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text(formatRupees(line.pricePaise.toLong() * line.quantity), style = MaterialTheme.typography.titleMedium, color = Navy, fontWeight = FontWeight.Bold)
+            }
+            Column(horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                IconButton(onClick = onRemove, modifier = Modifier.size(30.dp)) {
+                    Icon(Icons.Filled.DeleteOutline, contentDescription = "Remove ${line.title}", tint = Danger)
+                }
+                // Swiggy-style pill stepper
+                Row(
+                    Modifier.clip(RoundedCornerShape(12.dp)).border(1.dp, Saffron, RoundedCornerShape(12.dp)).background(SaffronSoft.copy(alpha = 0.5f)),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Box(Modifier.size(34.dp).bouncyClick(onClick = onLess), contentAlignment = Alignment.Center) {
+                        Icon(if (line.quantity <= 1) Icons.Filled.DeleteOutline else Icons.Filled.Remove, contentDescription = "Less", tint = SaffronDeep, modifier = Modifier.size(18.dp))
+                    }
+                    Text("${line.quantity}", color = Navy, fontWeight = FontWeight.Bold, textAlign = TextAlign.Center, modifier = Modifier.width(26.dp))
+                    Box(Modifier.size(34.dp).bouncyClick(enabled = line.quantity < line.stockQty, onClick = onMore), contentAlignment = Alignment.Center) {
+                        Icon(Icons.Filled.Add, contentDescription = "More", tint = if (line.quantity < line.stockQty) SaffronDeep else Color(0xFFCDBFA9), modifier = Modifier.size(18.dp))
+                    }
+                }
+                if (line.quantity >= line.stockQty) Text("Max stock", style = MaterialTheme.typography.labelSmall, color = Danger)
+            }
+        }
+    }
+}
+
+/** "Add discount" card: amount in ₹ or %, quick % chips, a reason (required), limited to the person's role limit. */
+@Composable
+private fun DiscountCard(session: LiveSession) {
+    val gross = session.cartGrossPaise
+    val maxPaise = gross * session.discountMaxPct / 100
+    val applied = session.cartDiscountPaise
+    var open by remember { mutableStateOf(false) }
+    var percentMode by remember { mutableStateOf(false) }
+    var amountText by remember { mutableStateOf("") }
+    var reason by remember { mutableStateOf(session.discountReason) }
+
+    val entered: Long = amountText.toLongOrNull()?.let { if (percentMode) gross * it.coerceAtMost(100) / 100 else it * 100 } ?: 0L
+    val tooMuch = entered > maxPaise || (entered >= gross && gross > 0)
+    val canApply = entered > 0 && !tooMuch && reason.isNotBlank()
+
+    Card(
+        Modifier.fillMaxWidth().animateContentSize(),
+        shape = RoundedCornerShape(18.dp),
+        colors = CardDefaults.cardColors(containerColor = if (applied > 0) Success.copy(alpha = 0.07f) else Color.White),
+        border = BorderStroke(if (applied > 0) 1.dp else 0.6.dp, if (applied > 0) Success.copy(alpha = 0.5f) else GoldSoft)
+    ) {
+        Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Row(Modifier.fillMaxWidth().clickable(enabled = session.discountMaxPct > 0) { open = !open }, verticalAlignment = Alignment.CenterVertically) {
+                Box(Modifier.size(36.dp).clip(CircleShape).background(Brush.linearGradient(listOf(Gold, SaffronDeep))), contentAlignment = Alignment.Center) {
+                    Icon(Icons.Filled.LocalOffer, contentDescription = null, tint = Color.White, modifier = Modifier.size(18.dp))
+                }
+                Column(Modifier.weight(1f).padding(start = 12.dp)) {
+                    if (applied > 0) {
+                        Text("Discount ${formatRupees(applied)} applied", color = Success, fontWeight = FontWeight.Bold)
+                        Muted(session.discountReason)
+                    } else {
+                        Text(if (session.discountMaxPct > 0) "Add discount" else "Discount not allowed", color = Navy, fontWeight = FontWeight.Bold)
+                        Muted(if (session.discountMaxPct > 0) "Up to ${session.discountMaxPct}% (${formatRupees(maxPaise)}) • reason needed" else "Ask the stall manager")
+                    }
+                }
+                if (applied > 0) TextButton(onClick = { session.discountPaise = 0; session.discountReason = ""; amountText = ""; open = false }) { Text("Remove", color = Danger) }
+                else if (session.discountMaxPct > 0) Icon(if (open) Icons.Filled.Close else Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = null, tint = Navy)
+            }
+            AnimatedVisibility(open && applied == 0L, enter = expandVertically() + fadeIn(), exit = shrinkVertically() + fadeOut()) {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                        RoyalChip("₹ Amount", !percentMode) { percentMode = false; amountText = "" }
+                        RoyalChip("% Percent", percentMode) { percentMode = true; amountText = "" }
+                    }
+                    OutlinedTextField(
+                        amountText, { v -> amountText = v.filter { it.isDigit() }.take(if (percentMode) 3 else 6) },
+                        label = { Text(if (percentMode) "Discount %" else "Discount ₹") }, singleLine = true,
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), modifier = Modifier.fillMaxWidth(),
+                        isError = tooMuch,
+                        supportingText = {
+                            when {
+                                tooMuch -> Text("More than your limit (${formatRupees(maxPaise)})", color = Danger)
+                                entered > 0 -> Text("Customer pays ${formatRupees(gross - entered)}")
+                                else -> {}
+                            }
+                        }
+                    )
+                    Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        listOf(5, 10, 15, 20, 25).filter { it <= session.discountMaxPct }.forEach { p ->
+                            RoyalChip("$p%", percentMode && amountText == "$p") { percentMode = true; amountText = "$p" }
+                        }
+                    }
+                    Text("Reason", style = MaterialTheme.typography.labelLarge, color = Navy)
+                    Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        discountReasons.forEach { r -> RoyalChip(r, reason == r) { reason = r } }
+                    }
+                    OutlinedTextField(reason, { reason = it.take(200) }, label = { Text("Or type a reason") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                    SaffronButton(
+                        if (entered > 0 && !tooMuch) "Apply ${formatRupees(entered)} off" else "Apply discount",
+                        enabled = canApply,
+                        onClick = { session.discountPaise = entered; session.discountReason = reason.trim(); open = false },
+                        icon = Icons.Filled.LocalOffer
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun BillSummary(session: LiveSession) {
+    val gross = session.cartGrossPaise
+    val discount = session.cartDiscountPaise
+    Card(
+        Modifier.fillMaxWidth(), shape = RoundedCornerShape(18.dp),
+        colors = CardDefaults.cardColors(containerColor = Color.White), border = BorderStroke(0.6.dp, GoldSoft)
+    ) {
+        Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Text("Bill details", style = MaterialTheme.typography.titleMedium, color = Navy, fontWeight = FontWeight.Bold)
+            BillRow("Books total (${session.cart.sumOf { it.quantity }})", formatRupees(gross))
+            if (discount > 0) BillRow("Discount", "−" + formatRupees(discount), Success)
+            HorizontalDivider(color = GoldSoft)
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text("To pay", style = MaterialTheme.typography.titleMedium, color = Navy, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+                if (discount > 0) Text(formatRupees(gross) + "  ", color = MaterialTheme.colorScheme.onSurfaceVariant, textDecoration = TextDecoration.LineThrough)
+                AnimatedRupees(session.cartEstimatePaise, MaterialTheme.typography.titleLarge, Navy, fontWeight = FontWeight.Bold)
+            }
+            if (discount > 0) Surface(color = Success.copy(alpha = 0.1f), shape = RoundedCornerShape(10.dp)) {
+                Text("Customer saves ${formatRupees(discount)} on this sale", color = Success, style = MaterialTheme.typography.labelLarge, modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp))
+            }
+        }
+    }
+}
+
+@Composable
+private fun BillRow(label: String, value: String, color: Color = Navy) {
+    Row {
+        Text(label, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.weight(1f))
+        Text(value, color = color, fontWeight = FontWeight.Medium)
+    }
+}
+
+/** Green bar under the catalogue, like a food-app basket: "3 books • ₹1,050   View cart →". */
+@Composable
+internal fun ViewCartBar(session: LiveSession, onOpen: () -> Unit) {
+    val books = session.cart.sumOf { it.quantity }
+    Row(
+        Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp).bouncyClick(onClick = onOpen)
+            .shadow(10.dp, RoundedCornerShape(18.dp)).clip(RoundedCornerShape(18.dp))
+            .background(Brush.horizontalGradient(listOf(Success, Color(0xFF167A42))))
+            .padding(horizontal = 16.dp, vertical = 12.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Box(Modifier.size(38.dp).clip(CircleShape).background(Color.White.copy(alpha = 0.2f)), contentAlignment = Alignment.Center) {
+            Icon(Icons.Filled.ShoppingCart, contentDescription = null, tint = Color.White)
+        }
+        Column(Modifier.weight(1f).padding(start = 12.dp)) {
+            Text("$books ${if (books == 1) "book" else "books"} • ${formatRupees(session.cartEstimatePaise)}", color = Color.White, fontWeight = FontWeight.Bold)
+            Text(if (session.cartDiscountPaise > 0) "Discount ${formatRupees(session.cartDiscountPaise)} applied" else "Review, change quantities, discount", color = Color.White.copy(alpha = 0.85f), style = MaterialTheme.typography.bodySmall)
+        }
+        Text("View cart", color = Color.White, fontWeight = FontWeight.Bold)
+        Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = null, tint = Color.White)
+    }
+}
+
+/** Pay panel under the cart: amount to pay, UPI / Cash / Mixed and the Complete Sale button. */
+@Composable
+internal fun CheckoutPanel(session: LiveSession, ready: Boolean, onPay: (PayMode) -> Unit) {
+    var pay by remember { mutableStateOf(PayMode.Upi) }
+    val total = session.cartEstimatePaise
+    Surface(
+        color = Color.White, shadowElevation = 14.dp,
+        shape = RoundedCornerShape(topStart = 22.dp, topEnd = 22.dp),
+        border = BorderStroke(0.8.dp, GoldSoft),
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Column(Modifier.padding(horizontal = 16.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).border(1.dp, GoldSoft, RoundedCornerShape(12.dp))) {
+                PayOption(Icons.Filled.QrCode2, if (session.razorpayEnabled && !session.offline) "UPI" else "UPI (QR)", pay == PayMode.Upi, Modifier.weight(1f)) { pay = PayMode.Upi }
+                PayOption(Icons.Filled.Payments, "Cash", pay == PayMode.Cash, Modifier.weight(1f)) { pay = PayMode.Cash }
+                PayOption(Icons.AutoMirrored.Filled.CallSplit, "Mixed", pay == PayMode.Mixed, Modifier.weight(1f)) { pay = PayMode.Mixed }
+            }
+            SaffronButton("Complete Sale (${formatRupees(total)})", enabled = ready, onClick = { onPay(pay) })
+        }
+    }
+}
+
+@Composable
+private fun PayOption(icon: ImageVector, label: String, selected: Boolean, modifier: Modifier, onClick: () -> Unit) {
+    Row(
+        modifier.height(46.dp).background(if (selected) Navy else Color.White).clickable(onClick = onClick),
+        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.Center
+    ) {
+        Icon(icon, contentDescription = null, tint = if (selected) Gold else Navy)
+        Text("  $label", color = if (selected) Color.White else Navy, style = MaterialTheme.typography.titleMedium)
+    }
+}

@@ -141,7 +141,7 @@ fun ScanScreen(result: ScanResult?, cartBooks: Int, cartTotal: String, onCode: (
                 Text("Point the camera at the book's barcode", color = Color.White, modifier = Modifier.padding(horizontal = 18.dp, vertical = 10.dp))
             }
             SaffronButton(
-                text = if (cartBooks > 0) "Done • $cartBooks ${if (cartBooks == 1) "book" else "books"} • $cartTotal" else "Done",
+                text = if (cartBooks > 0) "Review cart • $cartBooks ${if (cartBooks == 1) "book" else "books"} • $cartTotal" else "Done",
                 enabled = true, onClick = onClose, icon = Icons.Filled.CheckCircle
             )
         }

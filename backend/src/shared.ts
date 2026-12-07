@@ -39,7 +39,7 @@ export async function returnable(c: PoolClient | typeof pool, saleId: string): P
 
 export async function saleDetailFor(a: Actor, id: string) {
   const s = (await pool.query(`SELECT s.*, l.name AS location_name, w.username, w.display_name,
-      (SELECT COALESCE(SUM(quantity::bigint*price_paise),0) FROM sale_lines WHERE sale_id=s.id) AS total_paise
+      (SELECT COALESCE(SUM(quantity::bigint*price_paise),0) FROM sale_lines WHERE sale_id=s.id) AS gross_paise
     FROM sales s JOIN locations l ON l.id=s.location_id JOIN staff w ON w.id=s.seller_id WHERE s.id=$1`, [id])).rows[0];
   if (!s) throw new NotFoundException('Unknown sale');
   await assertCanSeeSale(a, s);
@@ -56,7 +56,8 @@ export async function saleDetailFor(a: Actor, id: string) {
   return {
     id: s.id, receiptNo: num(s.receipt_no), locationId: s.location_id, locationName: s.location_name, sellerId: s.seller_id,
     seller: s.display_name || s.username, paymentMethod: s.payment_method, shiftId: s.shift_id, createdAt: s.created_at,
-    clientCreatedAt: s.client_created_at, voidedAt: s.voided_at, voidReason: s.void_reason, totalPaise: num(s.total_paise),
+    clientCreatedAt: s.client_created_at, voidedAt: s.voided_at, voidReason: s.void_reason, grossPaise: num(s.gross_paise), discountPaise: num(s.discount_paise),
+    discountReason: s.discount_reason ?? null, totalPaise: num(s.gross_paise) - num(s.discount_paise),
     returnedPaise: returns.reduce((t: number, r: any) => t + r.refundPaise, 0), lines, payments: pays, payment: pays[0] ?? null, returns,
   };
 }
