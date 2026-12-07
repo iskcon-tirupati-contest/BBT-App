@@ -23,7 +23,7 @@ function contactLines(): string {
     (!o.email && !o.phone ? '<br>Please contact the temple office or the book stall manager.' : '') + '</p>';
 }
 
-const NAV = [['policies', 'All policies'], ['privacy', 'Privacy'], ['terms', 'Terms'], ['refund', 'Refunds & cancellation'], ['shipping', 'Delivery'], ['contact', 'Contact']];
+const NAV = [['policies', 'All policies'], ['privacy', 'Privacy'], ['terms', 'Terms'], ['refund', 'Refunds & cancellation'], ['shipping', 'Delivery'], ['contact', 'Contact'], ['delete-account', 'Delete account']];
 
 function page(slug: string, title: string, body: string): string {
   const o = org();
@@ -143,6 +143,36 @@ We do not ship or courier books, so no delivery charges or delivery times apply.
   contact() {
     return page('contact', 'Contact us', `
 <p>For questions about a purchase, a receipt, a refund or a UPI payment, please contact:</p>${contactLines()}
-<p>Please mention your receipt number (for example BBT-000123) or, for a UPI payment, the date, time, amount and UPI reference.</p>`);
+<p>Please mention your receipt number (for example BBT-000123) or, for a UPI payment, the date, time, amount and UPI reference.</p>
+<p>Staff who want their app account removed can use our <a href="/delete-account">account deletion</a> page.</p>`);
+  }
+
+  @Get('delete-account') @Header('Content-Type', 'text/html; charset=utf-8') @Header('Cache-Control', 'public, max-age=3600')
+  deleteAccount() {
+    const o = org();
+    return page('delete-account', 'Request account deletion', `
+<p>The <strong>BBT Tirupati</strong> app is used only by authorised staff of ${o.name}. Staff accounts are created by temple administrators; there is no public self-sign-up.</p>
+<h3>How to request deletion of your staff account</h3>
+<ol>
+<li>Email <a href="mailto:${o.email || 'iskcon.tirupati.contest@gmail.com'}">${o.email || 'iskcon.tirupati.contest@gmail.com'}</a>
+${o.phone ? ` or call <a href="tel:${o.phone.replace(/[^\d+]/g, '') || o.phone}">${o.phone}</a>` : ''}
+ with the subject line <strong>BBT app account deletion</strong>.</li>
+<li>Include your <strong>username</strong> and <strong>display name</strong> as shown in the app (My account), and the stalls you work at if you know them.</li>
+<li>We will confirm the request and deactivate the account. Typical turnaround is <strong>7 working days</strong>.</li>
+</ol>
+<h3>What we delete</h3>
+<ul>
+<li>Login access (the account is deactivated so you can no longer sign in).</li>
+<li>Session tokens and the ability to use the app.</li>
+<li>Optional profile fields that are not needed for accounting (for example display name on the staff record may be anonymised).</li>
+</ul>
+<h3>What we keep, and for how long</h3>
+<ul>
+<li><strong>Sales, stock movements, shift closings and receipts</strong> that were recorded while the account was active are kept for temple accounting, audit and legal record-keeping. These rows may still reference the former staff id. They are not used for advertising.</li>
+<li>Retention of financial and stock records follows temple and Indian accounting requirements (typically several years).</li>
+</ul>
+<h3>Partial data requests</h3>
+<p>If you only need a correction (for example a wrong display name) and do not want the account closed, say so in the same email. We can update details without deleting the account.</p>
+<h3>Contact</h3>${contactLines()}`);
   }
 }

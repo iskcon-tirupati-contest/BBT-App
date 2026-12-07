@@ -6,6 +6,7 @@ import { API } from './helpers.mjs';
 for (const [path, heading] of [
   ['/policies', 'Policies'], ['/privacy', 'Privacy policy'], ['/terms', 'Terms and conditions'],
   ['/refund', 'Refund and cancellation policy'], ['/shipping', 'Delivery policy'], ['/contact', 'Contact us'],
+  ['/delete-account', 'Request account deletion'],
 ]) {
   test(`policy page ${path} is public HTML`, async () => {
     const res = await fetch(API + path);
