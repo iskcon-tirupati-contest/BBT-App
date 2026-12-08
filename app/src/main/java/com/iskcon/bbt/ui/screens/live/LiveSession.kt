@@ -39,6 +39,8 @@ class LiveSession {
     var pending by mutableStateOf("")
     var selectedTab by mutableStateOf(LiveTab.Home)
     var adminTab by mutableStateOf(AdminTab.Home)
+    /** True while a full-screen admin page (e.g. one stall's allocation) is open: the bottom bar hides. */
+    var adminFullScreen by mutableStateOf(false)
 
     var locations by mutableStateOf(emptyList<JSONObject>())
     var stock by mutableStateOf(emptyList<JSONObject>())

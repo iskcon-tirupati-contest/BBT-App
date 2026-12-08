@@ -1,5 +1,11 @@
 package com.iskcon.bbt.ui.screens.live
 
+import androidx.compose.animation.togetherWith
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -60,6 +66,7 @@ private data class RefDraft(
     var address: String = ""
 )
 
+/** Staff Directory: list → profile (history, read-only) → edit details. Shifts are assigned in Allocate. */
 @Composable
 fun AdminStaffTab(
     session: LiveSession,
@@ -67,130 +74,44 @@ fun AdminStaffTab(
     submit: suspend (String, JSONObject) -> JSONObject,
     refreshAll: suspend () -> Unit
 ) {
-    var editingId by remember { mutableStateOf<String?>(null) } // null = list; "" = create; uuid = edit
-    if (editingId != null) {
-        StaffEditor(
-            session = session,
-            staffId = editingId!!.ifBlank { null },
-            existing = editingId!!.takeIf { it.isNotBlank() }?.let { id -> session.staff.firstOrNull { it.optString("id") == id } },
-            run = run,
-            submit = submit,
-            refreshAll = refreshAll,
-            onBack = { editingId = null }
-        )
-    } else {
-        StaffDirectory(
-            session = session,
-            run = run,
-            submit = submit,
-            refreshAll = refreshAll,
-            onCreate = { editingId = "" },
-            onEdit = { editingId = it }
-        )
-    }
-}
-
-@Composable
-private fun StaffDirectory(
-    session: LiveSession,
-    run: (suspend () -> Unit) -> Unit,
-    submit: suspend (String, JSONObject) -> JSONObject,
-    refreshAll: suspend () -> Unit,
-    onCreate: () -> Unit,
-    onEdit: (String) -> Unit
-) {
-    var query by remember { mutableStateOf("") }
-    val filtered = session.staff.filter {
-        val q = query.trim()
-        if (q.isEmpty()) true
-        else listOf("full_name", "display_name", "username", "mobile", "employee_code", "role")
-            .any { k -> it.optString(k).contains(q, ignoreCase = true) }
-    }
-
-    Column(
-        Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp),
-        verticalArrangement = Arrangement.spacedBy(10.dp)
-    ) {
-        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            Text("Staff", style = MaterialTheme.typography.headlineMedium, color = Navy, modifier = Modifier.weight(1f))
-            Button(onClick = onCreate, enabled = !session.busy) {
-                Icon(Icons.Filled.Add, contentDescription = null)
-                Text(" Create")
-            }
+    var viewingId by remember { mutableStateOf<String?>(null) }
+    var editingId by remember { mutableStateOf<String?>(null) } // null = not editing; "" = create; uuid = edit
+    val screen = when { editingId != null -> 2; viewingId != null -> 1; else -> 0 }
+    AnimatedContent(
+        targetState = screen,
+        transitionSpec = {
+            if (targetState > initialState) (slideInHorizontally { it } + fadeIn()) togetherWith (slideOutHorizontally { -it / 3 } + fadeOut())
+            else (slideInHorizontally { -it / 3 } + fadeIn()) togetherWith (slideOutHorizontally { it } + fadeOut())
+        },
+        label = "staffNav"
+    ) { page ->
+        when (page) {
+            2 -> StaffEditor(
+                session = session,
+                staffId = editingId!!.ifBlank { null },
+                existing = editingId!!.takeIf { it.isNotBlank() }?.let { id -> session.staff.firstOrNull { it.optString("id") == id } },
+                run = run,
+                submit = submit,
+                refreshAll = refreshAll,
+                onBack = { editingId = null }
+            )
+            1 -> StaffProfileScreen(
+                session = session,
+                staffId = viewingId.orEmpty(),
+                run = run,
+                submit = submit,
+                refreshAll = refreshAll,
+                onEdit = { editingId = viewingId },
+                onBack = { viewingId = null }
+            )
+            else -> StaffDirectoryList(
+                session = session,
+                onCreate = { editingId = "" },
+                onOpen = { viewingId = it },
+                onRefresh = { run { refreshAll() } },
+                footer = { StaffBulkImport(session = session, run = run, submit = submit, refreshAll = refreshAll) }
+            )
         }
-        OutlinedTextField(
-            query, { query = it }, label = { Text("Search name, mobile, username") },
-            singleLine = true, modifier = Modifier.fillMaxWidth()
-        )
-        Text("${filtered.size} people", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-
-        if (filtered.isEmpty()) {
-            Text("No staff yet. Tap Create to add someone.", color = MaterialTheme.colorScheme.onSurfaceVariant)
-        }
-        filtered.forEach { member ->
-            val id = member.optString("id")
-            val role = member.optString("role")
-            val active = member.optBoolean("active", true)
-            val name = member.optString("full_name").ifBlank {
-                member.optString("display_name").ifBlank { member.optString("username") }
-            }
-            val isSelf = id == session.actorId
-            val editable = role != "super_admin"
-
-            Card(
-                modifier = Modifier.fillMaxWidth(),
-                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)
-            ) {
-                Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Text(name, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold, color = Navy)
-                    Text(
-                        "@${member.optString("username")} · $role · ${if (active) "active" else "inactive"}",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = if (active) Success else Danger
-                    )
-                    val mobile = member.optString("mobile")
-                    if (mobile.isNotBlank()) Text("Mobile: $mobile", style = MaterialTheme.typography.bodySmall)
-                    val join = member.optString("date_of_joining")
-                    if (join.isNotBlank()) Text("Joined: $join", style = MaterialTheme.typography.bodySmall)
-                    val stalls = member.optJSONArray("location_names").toStringList()
-                    Text(
-                        if (stalls.isEmpty()) "No stalls assigned"
-                        else "Stalls: ${stalls.joinToString(", ")}",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                    if (editable) {
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            OutlinedButton(enabled = !session.busy, onClick = { onEdit(id) }) {
-                                Icon(Icons.Filled.Edit, contentDescription = null, modifier = Modifier.padding(end = 4.dp))
-                                Text("Edit")
-                            }
-                            OutlinedButton(
-                                enabled = !session.busy && session.pending.isEmpty() && !isSelf,
-                                onClick = {
-                                    run {
-                                        submit(
-                                            "/staff/active",
-                                            JSONObject()
-                                                .put("requestId", UUID.randomUUID().toString())
-                                                .put("staffId", id)
-                                                .put("active", !active)
-                                        )
-                                        session.message =
-                                            if (active) "Deactivated ${member.optString("username")}"
-                                            else "Activated ${member.optString("username")}"
-                                        refreshAll()
-                                    }
-                                }
-                            ) { Text(if (active) "Deactivate" else "Activate") }
-                        }
-                    }
-                }
-            }
-        }
-
-        StaffBulkImport(session = session, run = run, submit = submit, refreshAll = refreshAll)
-        TextButton(onClick = { run { refreshAll() } }) { Text("Refresh") }
     }
 }
 
@@ -205,6 +126,7 @@ private fun StaffEditor(
     onBack: () -> Unit
 ) {
     val creating = staffId == null
+    androidx.activity.compose.BackHandler(onBack = onBack)
     val stalls = session.locations.filter { it.optString("kind") == "stall" || it.optString("kind") == "godown" }
 
     var username by remember { mutableStateOf(existing?.optString("username").orEmpty()) }

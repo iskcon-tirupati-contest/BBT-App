@@ -1,6 +1,19 @@
 package com.iskcon.bbt.ui.screens.live
 
 import androidx.compose.animation.AnimatedContent
+import kotlinx.coroutines.delay
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.draw.shadow
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.material.icons.filled.Assessment
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Spring
@@ -37,7 +50,6 @@ import androidx.compose.material.icons.filled.Dashboard
 import androidx.compose.material.icons.filled.Groups
 import androidx.compose.material.icons.filled.Inventory
 import androidx.compose.material.icons.filled.MoreHoriz
-import androidx.compose.material.icons.filled.Schedule
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
@@ -63,12 +75,12 @@ import com.iskcon.bbt.ui.theme.Navy
 import com.iskcon.bbt.ui.theme.NavyDeep
 import org.json.JSONObject
 
-private val moreTabs = setOf(AdminTab.Books, AdminTab.Stalls, AdminTab.Reports, AdminTab.Profile)
+private val moreTabs = setOf(AdminTab.Staff, AdminTab.Books, AdminTab.Stalls, AdminTab.Profile)
 
 private fun adminTitle(tab: AdminTab): String = when (tab) {
     AdminTab.Home -> "Dashboard"
     AdminTab.Stock -> "Inventory"
-    AdminTab.Staff -> "Staff"
+    AdminTab.Staff -> "Staff Directory"
     AdminTab.Shifts -> "Staff Allocation"
     AdminTab.Books -> "Books & prices"
     AdminTab.Stalls -> "Stalls & QR codes"
@@ -87,33 +99,46 @@ fun AdminShell(
 ) = BbtAdminTheme {
     val moreSelected = session.adminTab in moreTabs
 
+    // A status line clears itself after a few seconds so it never eats list space for long.
+    LaunchedEffect(session.message) {
+        if (session.message.isNotEmpty()) { delay(5000); session.message = "" }
+    }
+    // Leaving the Allocate tab always brings the bar back.
+    LaunchedEffect(session.adminTab) { if (session.adminTab != AdminTab.Shifts) session.adminFullScreen = false }
+
     Scaffold(
-        modifier = Modifier.fillMaxSize().background(Ivory).statusBarsPadding().navigationBarsPadding().imePadding(),
+        modifier = Modifier.fillMaxSize().background(Ivory).statusBarsPadding().imePadding(),
         containerColor = Ivory,
         bottomBar = {
-            AdminNavBar(
-                selectedIndex = when {
-                    session.adminTab == AdminTab.Home -> 0
-                    session.adminTab == AdminTab.Stock -> 1
-                    session.adminTab == AdminTab.Staff -> 2
-                    session.adminTab == AdminTab.Shifts -> 3
-                    else -> 4
-                },
-                onSelect = { i ->
-                    session.adminTab = when (i) {
-                        0 -> AdminTab.Home
-                        1 -> AdminTab.Stock
-                        2 -> AdminTab.Staff
-                        3 -> AdminTab.Shifts
-                        else -> if (moreSelected) session.adminTab else AdminTab.Reports
+            AnimatedVisibility(
+                !session.adminFullScreen,
+                enter = slideInVertically { it } + fadeIn(),
+                exit = slideOutVertically { it } + fadeOut()
+            ) {
+                AdminNavBar(
+                    selectedIndex = when {
+                        session.adminTab == AdminTab.Home -> 0
+                        session.adminTab == AdminTab.Stock -> 1
+                        session.adminTab == AdminTab.Shifts -> 2
+                        session.adminTab == AdminTab.Reports -> 3
+                        else -> 4
+                    },
+                    onSelect = { i ->
+                        session.adminTab = when (i) {
+                            0 -> AdminTab.Home
+                            1 -> AdminTab.Stock
+                            2 -> AdminTab.Shifts
+                            3 -> AdminTab.Reports
+                            else -> if (moreSelected) session.adminTab else AdminTab.Staff
+                        }
                     }
-                }
-            )
+                )
+            }
         }
     ) { padding ->
-        Column(Modifier.fillMaxSize().padding(padding)) {
+        Column(Modifier.fillMaxSize().padding(padding).then(if (session.adminFullScreen) Modifier.navigationBarsPadding() else Modifier)) {
             AnimatedVisibility(
-                session.adminTab != AdminTab.Home && session.adminTab != AdminTab.Shifts,
+                session.adminTab !in setOf(AdminTab.Home, AdminTab.Shifts, AdminTab.Staff),
                 enter = expandVertically() + fadeIn(),
                 exit = shrinkVertically() + fadeOut()
             ) {
@@ -126,8 +151,8 @@ fun AdminShell(
                     Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 10.dp),
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    listOf(AdminTab.Reports, AdminTab.Books, AdminTab.Stalls, AdminTab.Profile).forEach { t ->
-                        AdminChip(adminTitle(t).substringBefore(" &"), session.adminTab == t) { session.adminTab = t }
+                    listOf(AdminTab.Staff, AdminTab.Books, AdminTab.Stalls, AdminTab.Profile).forEach { t ->
+                        AdminChip(adminTitle(t).substringBefore(" &").removeSuffix(" Directory"), session.adminTab == t) { session.adminTab = t }
                     }
                 }
             }
@@ -159,7 +184,7 @@ fun AdminShell(
                     AdminTab.Profile -> AdminProfileTab(session = session, onRefresh = { run { refreshAll() } }, onLogout = onLogout)
                 }
             }
-            if (session.message.isNotEmpty()) {
+            AnimatedVisibility(session.message.isNotEmpty(), enter = expandVertically() + fadeIn(), exit = shrinkVertically() + fadeOut()) {
                 Text(
                     session.message,
                     modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
@@ -209,43 +234,79 @@ private data class AdminNavItem(val icon: ImageVector, val label: String)
 private val adminNavItems = listOf(
     AdminNavItem(Icons.Filled.Dashboard, "Home"),
     AdminNavItem(Icons.Filled.Inventory, "Inventory"),
-    AdminNavItem(Icons.Filled.Groups, "Staff"),
-    AdminNavItem(Icons.Filled.Schedule, "Allocate"),
+    AdminNavItem(Icons.Filled.Groups, "Allocate"),
+    AdminNavItem(Icons.Filled.Assessment, "Reports"),
     AdminNavItem(Icons.Filled.MoreHoriz, "More")
 )
+private const val CENTER = 2
 
-/** Navy bottom bar; a gold pill slides under the selected item with a spring. */
+/**
+ * Edge-to-edge navy bar with rounded top corners. Allocate is a raised gold disc in the middle
+ * (ringed in the page colour, so it looks cut into the bar); a gold dash slides under the other items.
+ */
 @Composable
 private fun AdminNavBar(selectedIndex: Int, onSelect: (Int) -> Unit) {
-    Surface(
-        Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp),
-        color = NavyDeep, shape = RoundedCornerShape(24.dp), shadowElevation = 14.dp
-    ) {
-        BoxWithConstraints(Modifier.fillMaxWidth().height(64.dp)) {
-            val slot = maxWidth / adminNavItems.size
-            val x by animateDpAsState(
-                slot * selectedIndex,
-                spring(dampingRatio = 0.7f, stiffness = Spring.StiffnessMediumLow),
-                label = "pill"
-            )
-            Box(
-                Modifier.offset(x = x + 8.dp, y = 8.dp).width(slot - 16.dp).height(48.dp)
-                    .clip(RoundedCornerShape(16.dp))
-                    .background(Brush.verticalGradient(listOf(Color(0xFFE9BE5E), Gold)))
-            )
-            Row(Modifier.fillMaxSize()) {
-                adminNavItems.forEachIndexed { i, item ->
-                    val selected = i == selectedIndex
-                    val tint by animateColorAsState(if (selected) NavyDeep else GoldSoft.copy(alpha = 0.75f), tween(220), label = "navTint")
-                    Column(
-                        Modifier.weight(1f).fillMaxHeight().bouncyClick { onSelect(i) },
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.Center
-                    ) {
-                        Icon(item.icon, contentDescription = item.label, tint = tint, modifier = Modifier.size(22.dp))
-                        Text(item.label, color = tint, style = MaterialTheme.typography.labelSmall, fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal, maxLines = 1)
+    val lift = 26.dp
+    Box(Modifier.fillMaxWidth()) {
+        Surface(
+            Modifier.fillMaxWidth().padding(top = lift),
+            color = NavyDeep,
+            shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
+            shadowElevation = 16.dp
+        ) {
+            Column(Modifier.navigationBarsPadding()) {
+                Box(Modifier.fillMaxWidth().height(1.dp).background(Brush.horizontalGradient(listOf(Color.Transparent, Gold.copy(alpha = 0.6f), Color.Transparent))))
+                BoxWithConstraints(Modifier.fillMaxWidth().height(64.dp)) {
+                    val slot = maxWidth / adminNavItems.size
+                    val x by animateDpAsState(slot * selectedIndex, spring(dampingRatio = 0.7f, stiffness = Spring.StiffnessMediumLow), label = "dash")
+                    val dashAlpha by animateFloatAsState(if (selectedIndex == CENTER) 0f else 1f, tween(200), label = "dashAlpha")
+                    Box(
+                        Modifier.offset(x = x + slot / 2 - 14.dp, y = 56.dp).width(28.dp).height(3.dp)
+                            .graphicsLayer { alpha = dashAlpha }
+                            .clip(RoundedCornerShape(50)).background(Gold)
+                    )
+                    Row(Modifier.fillMaxSize()) {
+                        adminNavItems.forEachIndexed { i, item ->
+                            if (i == CENTER) { Box(Modifier.weight(1f)); return@forEachIndexed }
+                            val selected = i == selectedIndex
+                            val tint by animateColorAsState(if (selected) Gold else Color.White.copy(alpha = 0.78f), tween(220), label = "navTint")
+                            val scale by animateFloatAsState(if (selected) 1.12f else 1f, spring(dampingRatio = 0.5f), label = "navScale")
+                            Column(
+                                Modifier.weight(1f).fillMaxHeight().bouncyClick { onSelect(i) },
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.Center
+                            ) {
+                                Icon(item.icon, contentDescription = item.label, tint = tint, modifier = Modifier.size(24.dp).graphicsLayer { scaleX = scale; scaleY = scale })
+                                Text(item.label, color = tint, style = MaterialTheme.typography.labelSmall, fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal, maxLines = 1)
+                            }
+                        }
                     }
                 }
+            }
+        }
+        CenterAllocate(selectedIndex == CENTER, Modifier.align(Alignment.TopCenter)) { onSelect(CENTER) }
+    }
+}
+
+@Composable
+private fun CenterAllocate(selected: Boolean, modifier: Modifier, onClick: () -> Unit) {
+    val glow by rememberInfiniteTransition(label = "glow").animateFloat(
+        0.25f, 0.6f, infiniteRepeatable(tween(1600), RepeatMode.Reverse), label = "glowA"
+    )
+    val scale by animateFloatAsState(if (selected) 1.06f else 1f, spring(dampingRatio = 0.5f), label = "discScale")
+    Box(modifier.size(84.dp).graphicsLayer { scaleX = scale; scaleY = scale }, contentAlignment = Alignment.Center) {
+        if (selected) Box(Modifier.size(84.dp).clip(CircleShape).background(Gold.copy(alpha = glow * 0.45f)))
+        Box(
+            Modifier.size(74.dp).shadow(12.dp, CircleShape, ambientColor = Gold, spotColor = Gold)
+                .clip(CircleShape).background(Ivory).padding(5.dp)
+                .clip(CircleShape)
+                .background(Brush.verticalGradient(listOf(Color(0xFFFFD976), Color(0xFFF5B83D), Color(0xFFE09A1F))))
+                .bouncyClick(onClick = onClick),
+            contentAlignment = Alignment.Center
+        ) {
+            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                Icon(Icons.Filled.Groups, contentDescription = "Allocate", tint = NavyDeep, modifier = Modifier.size(26.dp))
+                Text("Allocate", color = NavyDeep, style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold, maxLines = 1)
             }
         }
     }

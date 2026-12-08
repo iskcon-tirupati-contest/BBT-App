@@ -21,6 +21,15 @@ import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.animateContentSize
+import androidx.compose.runtime.key
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -83,8 +92,6 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -144,7 +151,7 @@ private val TileGreen = listOf(Color(0xFFF1FAF2), Color(0xFFDDF2E0))
 private val TileAmber = listOf(Color(0xFFFFF8E6), Color(0xFFFDEBC0))
 private val TileRed = listOf(Color(0xFFFFF1F1), Color(0xFFFBD9D9))
 private val Amber = Color(0xFFF2A100)
-private val Muted2 = Color(0xFF64748B)
+internal val Muted2 = Color(0xFF64748B)
 private val Lavender = Color(0xFF6B5FD3)
 private const val TARGET_PER_STALL = 2
 
@@ -620,7 +627,7 @@ private fun StaffOverview(workers: List<JSONObject>, tiles: List<StallTile>, onO
         workers.sortedBy { if (at.containsKey(it.optString("id"))) 1 else 0 }.forEachIndexed { i, w ->
             val tile = at[w.optString("id")]
             PersonRow(w, Modifier.staggerIn(i.coerceAtMost(10), 30), onClick = tile?.let { { onOpen(it.locationId) } }) {
-                if (tile != null) Chip(tile.name, Success) else Chip("Unallocated", Danger)
+                if (tile != null) RoyalTag(tile.name, Success) else RoyalTag("Unallocated", Danger)
             }
         }
     }
@@ -713,7 +720,13 @@ private fun EmptyNote(text: String) {
 
 // ---------------------------------------------------------------- stall detail
 
-/** Full-screen "Allocate Staff" for one stall: shift switch, assigned list (× to remove), add list with filters, Save. */
+/**
+ * Full-screen "Allocate Staff" for one stall, laid out so the add list stays on screen:
+ * stall name and status sit in the top bar, the shift is a slim switch, assigned people are one chip row,
+ * the search box and filters stay pinned while the list scrolls, and Save slides up only after a change.
+ * The admin bottom bar hides while this screen is open.
+ */
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun StallDetail(
     session: LiveSession,
@@ -732,113 +745,103 @@ private fun StallDetail(
     val editable = !locked && (shiftStatus.isBlank() || shiftStatus == "scheduled" || shiftStatus == "open")
     var draft by remember(stallId, dayShift, date, tile.memberIds) { mutableStateOf(tile.memberIds) }
     var query by remember { mutableStateOf("") }
-    var filter by remember { mutableStateOf(0) } // 0 All, 1 Available, 2 This stall
+    var filter by remember { mutableStateOf(1) } // 0 All, 1 Available, 2 Worked already (free now and linked to this stall)
     var confirmLeave by remember { mutableStateOf<(() -> Unit)?>(null) }
     val dirty = draft != tile.memberIds
+
+    DisposableEffect(Unit) {
+        session.adminFullScreen = true
+        onDispose { session.adminFullScreen = false }
+    }
 
     val elsewhere: Map<String, String> = tilesByShift[dayShift].orEmpty()
         .filter { it.locationId != stallId }
         .flatMap { t -> t.memberIds.map { it to t.name } }.toMap()
     fun byId(id: String) = workers.firstOrNull { it.optString("id") == id } ?: session.staff.firstOrNull { it.optString("id") == id }
+    fun linkedHere(w: JSONObject) = w.optJSONArray("location_ids").toStringList().contains(stallId)
     fun matches(w: JSONObject) = query.isBlank() || listOf("full_name", "display_name", "username", "employee_code", "mobile").any { w.optString(it).contains(query.trim(), ignoreCase = true) }
     val candidates = workers.filter { it.optString("id") !in draft && matches(it) }
     val available = candidates.filter { it.optString("id") !in elsewhere }
-    val homeStall = candidates.filter { it.optJSONArray("location_ids").toStringList().contains(stallId) }
-    val shown = when (filter) { 1 -> available; 2 -> homeStall; else -> candidates }
-        .sortedBy { if (it.optString("id") in elsewhere) 1 else 0 }
+    val workedHere = available.filter(::linkedHere)
+    val shown = when (filter) { 1 -> available; 2 -> workedHere; else -> candidates }
+        .sortedWith(compareBy({ if (it.optString("id") in elsewhere) 1 else 0 }, { if (linkedHere(it)) 0 else 1 }, { staffLabel(it).lowercase() }))
+    val counts = DayShift.values().associateWith { k ->
+        if (k == dayShift) draft.size else tilesByShift[k]?.firstOrNull { it.locationId == stallId }?.memberIds?.size ?: 0
+    }
 
     fun guard(next: () -> Unit) { if (dirty && editable) confirmLeave = next else next() }
     androidx.activity.compose.BackHandler { guard(onClose) }
 
     Column(Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(NavyDeep, Navy)))) {
-        Row(Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+        Row(Modifier.fillMaxWidth().padding(start = 4.dp, end = 12.dp, top = 6.dp, bottom = 8.dp), verticalAlignment = Alignment.CenterVertically) {
             IconButton(onClick = { guard(onClose) }) { Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back", tint = Color.White) }
             Column(Modifier.weight(1f)) {
-                Text("Allocate Staff", color = Color.White, style = MaterialTheme.typography.titleLarge, fontFamily = FontFamily.Serif)
-                Text(date.format(DateTimeFormatter.ofPattern("EEE, d MMM yyyy")), color = GoldSoft, style = MaterialTheme.typography.bodySmall)
+                Text(tile.name, color = Color.White, style = MaterialTheme.typography.titleLarge, fontFamily = FontFamily.Serif, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text("Allocate staff • " + date.format(DateTimeFormatter.ofPattern("EEE, d MMM")), color = GoldSoft, style = MaterialTheme.typography.bodySmall)
+                    if (tile.live) { Spacer(Modifier.width(8.dp)); PulseDot(Success, 6.dp); Text(" Live", color = Color(0xFF7BE0A4), style = MaterialTheme.typography.labelSmall) }
+                }
             }
             if (!editable) Surface(color = Color.White.copy(alpha = 0.14f), shape = RoundedCornerShape(50)) {
                 Row(Modifier.padding(horizontal = 10.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
                     Icon(Icons.Filled.Lock, contentDescription = null, tint = GoldSoft, modifier = Modifier.size(14.dp))
                     Text(" View only", color = GoldSoft, style = MaterialTheme.typography.labelMedium)
                 }
+            } else AnimatedContent(draft.isNotEmpty(), label = "allocChip") { ok ->
+                if (ok) RoyalTag("✓ Allocated", Success, solid = true) else RoyalTag("Unallocated", Danger, solid = true)
             }
-            Spacer(Modifier.width(8.dp))
         }
+        ShiftSwitch(dayShift, counts) { k -> if (k != dayShift) guard { onShift(k) } }
 
-        Column(
-            Modifier.fillMaxSize().clip(RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp)).background(AllocCream)
-        ) {
-            LazyColumn(
-                Modifier.weight(1f),
-                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 16.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                item(key = "head") {
-                    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                        StallHeaderCard(tile, draft.size)
-                        Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                            DayShift.values().forEach { k ->
-                                val n = tilesByShift[k]?.firstOrNull { it.locationId == stallId }?.memberIds?.size ?: 0
-                                ShiftCard(k, selected = k == dayShift, staffCount = if (k == dayShift) draft.size else n, modifier = Modifier.weight(1f)) { if (k != dayShift) guard { onShift(k) } }
-                            }
-                        }
-                        if (!editable) Text(
-                            if (locked) "This date has passed. Allocation is kept as history and can't be changed." else "This shift is closed and can't be changed.",
-                            color = Muted2, style = MaterialTheme.typography.bodySmall
-                        )
-                        SectionTitleRow("Assigned Staff (${draft.size})", null)
-                    }
+        Column(Modifier.fillMaxSize().clip(RoundedCornerShape(topStart = 26.dp, topEnd = 26.dp)).background(AllocCream)) {
+            LazyColumn(Modifier.weight(1f), contentPadding = PaddingValues(bottom = 14.dp)) {
+                item(key = "assigned") {
+                    AssignedStrip(draft, editable, nameOf = { id -> byId(id)?.let(::staffLabel) ?: tile.memberNames.getOrNull(tile.memberIds.indexOf(id)) ?: "Staff" }) { draft = draft - it }
                 }
-                if (draft.isEmpty()) item(key = "none") {
-                    Text("No one assigned yet. Add staff below.", color = Muted2, modifier = Modifier.padding(vertical = 8.dp).animateItem())
-                }
-                items(draft, key = { "a-$it" }) { id ->
-                    val w = byId(id)
-                    AssignedRow(
-                        name = w?.let(::staffLabel) ?: tile.memberNames.getOrNull(tile.memberIds.indexOf(id)) ?: "Staff",
-                        code = w?.optString("employee_code").orEmpty(),
-                        editable = editable,
-                        modifier = Modifier.animateItem()
-                    ) { draft = draft - id }
+                if (!editable) item(key = "locked") {
+                    Text(
+                        if (locked) "This date has passed. Allocation is kept as history and can't be changed." else "This shift is closed and can't be changed.",
+                        color = Muted2, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(horizontal = 16.dp)
+                    )
                 }
                 if (editable) {
-                    item(key = "add-head") {
-                        Column(Modifier.padding(top = 8.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                            Box(Modifier.fillMaxWidth().height(1.dp).background(GoldSoft))
-                            SectionTitleRow("Add Staff", Icons.Filled.PersonAdd)
-                            OutlinedTextField(
-                                query, { query = it }, singleLine = true, placeholder = { Text("Search staff…") },
-                                leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null, tint = Navy) },
-                                trailingIcon = { if (query.isNotEmpty()) IconButton(onClick = { query = "" }) { Icon(Icons.Filled.Close, contentDescription = "Clear") } },
-                                shape = RoundedCornerShape(26.dp),
-                                colors = OutlinedTextFieldDefaults.colors(focusedContainerColor = Color.White, unfocusedContainerColor = Color.White, unfocusedBorderColor = GoldSoft, focusedBorderColor = Navy),
-                                modifier = Modifier.fillMaxWidth()
-                            )
+                    stickyHeader(key = "search") {
+                        Column(Modifier.fillMaxWidth().background(AllocCream).padding(start = 14.dp, end = 14.dp, top = 4.dp, bottom = 8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            CompactSearch(query) { query = it }
                             Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                AdminChip("All", filter == 0) { filter = 0 }
                                 AdminChip("Available (${available.size})", filter == 1) { filter = 1 }
-                                AdminChip("This Stall (${homeStall.size})", filter == 2) { filter = 2 }
+                                AdminChip("Worked already (${workedHere.size})", filter == 2) { filter = 2 }
+                                AdminChip("All (${candidates.size})", filter == 0) { filter = 0 }
                             }
                         }
                     }
-                    if (shown.isEmpty()) item(key = "no-cand") { Text("No matching staff", color = Muted2, modifier = Modifier.padding(8.dp).animateItem()) }
+                    if (shown.isEmpty()) item(key = "no-cand") {
+                        Text(if (query.isBlank()) "Everyone free is already assigned" else "No matching staff", color = Muted2, modifier = Modifier.padding(16.dp).animateItem())
+                    }
                     items(shown, key = { "c-${it.optString("id")}" }) { w ->
-                        val busyAt = elsewhere[w.optString("id")]
-                        CandidateRow(w, busyAt, Modifier.animateItem()) { draft = draft + w.optString("id") }
+                        CandidateRow(w, elsewhere[w.optString("id")], linkedHere(w), Modifier.padding(horizontal = 14.dp, vertical = 4.dp).animateItem()) {
+                            draft = draft + w.optString("id")
+                        }
                     }
                 }
             }
-            if (editable) Box(Modifier.fillMaxWidth().background(Color.White).padding(horizontal = 16.dp, vertical = 12.dp)) {
-                SaffronButton(
-                    when {
-                        !dirty -> "Save Allocation"
-                        draft.isEmpty() -> "Save: clear this stall"
-                        else -> "Save Allocation (${draft.size})"
-                    },
-                    enabled = dirty && !session.busy && session.pending.isEmpty(),
-                    onClick = { onSave(tile, draft) }
-                )
+            AnimatedVisibility(
+                editable && dirty,
+                enter = slideInVertically { it } + fadeIn(),
+                exit = slideOutVertically { it } + fadeOut()
+            ) {
+                Surface(color = Color.White, shadowElevation = 12.dp) {
+                    Row(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+                        TextButton(onClick = { draft = tile.memberIds }) { Text("Undo", color = Muted2) }
+                        Spacer(Modifier.width(8.dp))
+                        SaffronButton(
+                            if (draft.isEmpty()) "Save: clear stall" else "Save (${draft.size})",
+                            enabled = !session.busy && session.pending.isEmpty(),
+                            onClick = { onSave(tile, draft) },
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
+                }
             }
         }
     }
@@ -854,58 +857,113 @@ private fun StallDetail(
     }
 }
 
+/** Slim Morning / Evening switch on the navy header; a coloured pill slides to the chosen shift. */
 @Composable
-private fun StallHeaderCard(tile: StallTile, count: Int) {
-    Surface(shape = RoundedCornerShape(20.dp), color = Color.White, shadowElevation = 4.dp, modifier = Modifier.fillMaxWidth().staggerIn(0)) {
-        Row(Modifier.padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
-            Box(Modifier.size(54.dp).clip(RoundedCornerShape(14.dp)).background(Color(0xFFFFF3DC)), contentAlignment = Alignment.Center) {
-                Icon(Icons.Filled.Storefront, contentDescription = null, tint = Color(0xFFD08A1E), modifier = Modifier.size(30.dp))
-            }
-            Column(Modifier.weight(1f).padding(horizontal = 12.dp)) {
-                Text(tile.name, color = Navy, fontWeight = FontWeight.Bold, style = MaterialTheme.typography.titleLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    if (tile.code.isNotBlank()) Text(tile.code + "  ", color = Muted2, style = MaterialTheme.typography.bodyMedium)
-                    if (tile.live) { PulseDot(Success, 6.dp); Text("Shift live", color = Success, style = MaterialTheme.typography.labelMedium) }
+private fun ShiftSwitch(selected: DayShift, counts: Map<DayShift, Int>, onSelect: (DayShift) -> Unit) {
+    BoxWithConstraints(
+        Modifier.fillMaxWidth().padding(start = 14.dp, end = 14.dp, bottom = 12.dp).height(50.dp)
+            .clip(RoundedCornerShape(50)).background(Color.White.copy(alpha = 0.10f))
+    ) {
+        val half = maxWidth / 2
+        val x by animateDpAsState(if (selected == DayShift.Morning) 0.dp else half, spring(dampingRatio = 0.75f, stiffness = Spring.StiffnessMediumLow), label = "shiftPill")
+        Box(
+            Modifier.offset(x = x).width(half).fillMaxHeight().padding(4.dp).clip(RoundedCornerShape(50))
+                .background(Brush.horizontalGradient(if (selected == DayShift.Morning) MorningGrad else EveningGrad))
+        )
+        Row(Modifier.fillMaxSize()) {
+            DayShift.values().forEach { k ->
+                val sel = k == selected
+                val fg by animateColorAsState(if (sel) Navy else Color.White.copy(alpha = 0.85f), tween(220), label = "shiftFg")
+                Row(
+                    Modifier.weight(1f).fillMaxHeight().bouncyClick { onSelect(k) },
+                    verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.Center
+                ) {
+                    Icon(k.icon, contentDescription = null, tint = if (!sel) fg else if (k == DayShift.Morning) SaffronDeep else Lavender, modifier = Modifier.size(20.dp))
+                    Column(Modifier.padding(start = 8.dp)) {
+                        Text(k.label.substringBefore(' ') + " • ${counts[k] ?: 0}", color = fg, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold)
+                        Text(k.range, color = fg.copy(alpha = 0.75f), style = MaterialTheme.typography.labelSmall, maxLines = 1)
+                    }
                 }
             }
-            AnimatedContent(count > 0, label = "allocChip") { ok ->
-                if (ok) Chip("✓ Allocated", Success, solid = true) else Chip("Unallocated", Danger, solid = true)
+        }
+    }
+}
+
+/** Assigned people as one scrollable row of pills (tap × to remove), with a 2-per-stall progress hint. */
+@Composable
+private fun AssignedStrip(ids: List<String>, editable: Boolean, nameOf: (String) -> String, onRemove: (String) -> Unit) {
+    Column(Modifier.fillMaxWidth().padding(start = 14.dp, end = 14.dp, top = 14.dp, bottom = 10.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text("Assigned", color = Navy, fontWeight = FontWeight.Bold, style = MaterialTheme.typography.titleSmall)
+            Text("  ${ids.size} of $TARGET_PER_STALL", color = Muted2, style = MaterialTheme.typography.labelMedium)
+            Spacer(Modifier.weight(1f))
+            val progress by animateFloatAsState((ids.size.toFloat() / TARGET_PER_STALL).coerceAtMost(1f), tween(400), label = "fill")
+            Box(Modifier.width(72.dp).height(6.dp).clip(RoundedCornerShape(50)).background(GoldSoft.copy(alpha = 0.5f))) {
+                Box(Modifier.fillMaxHeight().fillMaxWidth(progress).clip(RoundedCornerShape(50)).background(tileAccent(ids.size)))
+            }
+        }
+        Spacer(Modifier.height(8.dp))
+        AnimatedContent(ids.isEmpty(), label = "assignedEmpty") { empty ->
+            if (empty) Surface(
+                shape = RoundedCornerShape(50), color = Color.White,
+                border = BorderStroke(1.dp, GoldSoft), modifier = Modifier.fillMaxWidth()
+            ) {
+                Text(
+                    if (editable) "No one yet — tap + on a name below" else "No one was assigned",
+                    color = Muted2, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp)
+                )
+            } else Row(
+                Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).animateContentSize(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                ids.forEach { id ->
+                    key(id) { AssignedPill(nameOf(id), editable, Modifier.staggerIn(0)) { onRemove(id) } }
+                }
             }
         }
     }
 }
 
 @Composable
-private fun SectionTitleRow(title: String, icon: ImageVector?) {
-    Row(verticalAlignment = Alignment.CenterVertically) {
-        if (icon != null) Icon(icon, contentDescription = null, tint = Navy, modifier = Modifier.size(22.dp).padding(end = 2.dp))
-        Text(if (icon != null) " $title" else title, color = Navy, fontWeight = FontWeight.Bold, style = MaterialTheme.typography.titleMedium)
-    }
-}
-
-@Composable
-private fun AssignedRow(name: String, code: String, editable: Boolean, modifier: Modifier, onRemove: () -> Unit) {
-    Surface(shape = RoundedCornerShape(16.dp), color = Color.White, shadowElevation = 2.dp, modifier = modifier.fillMaxWidth()) {
-        Row(Modifier.padding(horizontal = 12.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
-            Avatar(name)
-            Column(Modifier.weight(1f).padding(start = 12.dp)) {
-                Text(name, color = Navy, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                if (code.isNotBlank() && code != "null") Text(code, color = Muted2, style = MaterialTheme.typography.bodySmall)
-            }
+private fun AssignedPill(name: String, editable: Boolean, modifier: Modifier, onRemove: () -> Unit) {
+    Surface(shape = RoundedCornerShape(50), color = Color.White, shadowElevation = 2.dp, border = BorderStroke(1.dp, Gold.copy(alpha = 0.55f)), modifier = modifier) {
+        Row(Modifier.padding(start = 4.dp, end = if (editable) 4.dp else 14.dp, top = 4.dp, bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+            Avatar(name, 32.dp)
+            Text(name.substringBefore(' '), color = Navy, fontWeight = FontWeight.SemiBold, style = MaterialTheme.typography.bodyMedium, maxLines = 1, modifier = Modifier.padding(start = 8.dp, end = 6.dp))
             if (editable) Box(
-                Modifier.size(34.dp).clip(RoundedCornerShape(10.dp)).background(Color(0xFFEDEBFF)).bouncyClick(onClick = onRemove),
+                Modifier.size(28.dp).clip(CircleShape).background(Color(0xFFEDEBFF)).bouncyClick(onClick = onRemove),
                 contentAlignment = Alignment.Center
-            ) { Icon(Icons.Filled.Close, contentDescription = "Remove $name", tint = Lavender, modifier = Modifier.size(20.dp)) }
+            ) { Icon(Icons.Filled.Close, contentDescription = "Remove $name", tint = Lavender, modifier = Modifier.size(16.dp)) }
+        }
+    }
+}
+
+/** 46dp search pill (lighter than a Material text field, so more of the list fits). */
+@Composable
+internal fun CompactSearch(query: String, hint: String = "Search staff by name, code, mobile", onChange: (String) -> Unit) {
+    Surface(shape = RoundedCornerShape(50), color = Color.White, border = BorderStroke(1.dp, GoldSoft), shadowElevation = 1.dp) {
+        Row(Modifier.fillMaxWidth().height(46.dp).padding(start = 14.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+            Icon(Icons.Filled.Search, contentDescription = null, tint = Navy, modifier = Modifier.size(20.dp))
+            Box(Modifier.weight(1f).padding(horizontal = 10.dp), contentAlignment = Alignment.CenterStart) {
+                if (query.isEmpty()) Text(hint, color = Muted2, style = MaterialTheme.typography.bodyMedium)
+                BasicTextField(
+                    query, onChange, singleLine = true,
+                    textStyle = MaterialTheme.typography.bodyLarge.copy(color = Navy),
+                    cursorBrush = SolidColor(Navy),
+                    modifier = Modifier.fillMaxWidth()
+                )
+            }
+            if (query.isNotEmpty()) IconButton(onClick = { onChange("") }) { Icon(Icons.Filled.Close, contentDescription = "Clear", tint = Muted2) }
         }
     }
 }
 
 @Composable
-private fun CandidateRow(w: JSONObject, busyAt: String?, modifier: Modifier, onAdd: () -> Unit) {
-    PersonRow(w, modifier.graphicsLayer { alpha = if (busyAt == null) 1f else 0.6f }, onClick = null) {
-        if (busyAt != null) Chip("At $busyAt", Muted2)
+private fun CandidateRow(w: JSONObject, busyAt: String?, workedHere: Boolean, modifier: Modifier, onAdd: () -> Unit) {
+    PersonRow(w, modifier.graphicsLayer { alpha = if (busyAt == null) 1f else 0.6f }, onClick = if (busyAt == null) onAdd else null, compact = true, tag = if (workedHere && busyAt == null) "Worked here" else null) {
+        if (busyAt != null) RoyalTag("At $busyAt", Muted2)
         else Box(
-            Modifier.size(38.dp).shadow(3.dp, RoundedCornerShape(12.dp), ambientColor = Gold, spotColor = Gold).clip(RoundedCornerShape(12.dp))
+            Modifier.size(36.dp).shadow(3.dp, RoundedCornerShape(12.dp), ambientColor = Gold, spotColor = Gold).clip(RoundedCornerShape(12.dp))
                 .background(Brush.verticalGradient(listOf(Color(0xFFFFF4D6), Color(0xFFFFE3A0))))
                 .border(1.5.dp, Color(0xFFE0A12A), RoundedCornerShape(12.dp))
                 .bouncyClick(onClick = onAdd),
@@ -915,17 +973,20 @@ private fun CandidateRow(w: JSONObject, busyAt: String?, modifier: Modifier, onA
 }
 
 @Composable
-private fun PersonRow(w: JSONObject, modifier: Modifier, onClick: (() -> Unit)?, trailing: @Composable () -> Unit) {
+private fun PersonRow(w: JSONObject, modifier: Modifier, onClick: (() -> Unit)?, compact: Boolean = false, tag: String? = null, trailing: @Composable () -> Unit) {
     val name = staffLabel(w)
     Surface(shape = RoundedCornerShape(16.dp), color = Color.White, shadowElevation = 1.dp, modifier = modifier.fillMaxWidth().then(if (onClick != null) Modifier.bouncyClick(onClick = onClick) else Modifier)) {
-        Row(Modifier.padding(horizontal = 12.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
-            Avatar(name)
+        Row(Modifier.padding(horizontal = 12.dp, vertical = if (compact) 7.dp else 10.dp), verticalAlignment = Alignment.CenterVertically) {
+            Avatar(name, if (compact) 38.dp else 46.dp)
             Column(Modifier.weight(1f).padding(start = 12.dp)) {
                 Text(name, color = Navy, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                Text(
-                    listOf(w.optString("employee_code").takeIf { it.isNotBlank() && it != "null" }, roleLabel(w.optString("role"))).filterNotNull().joinToString(" • "),
-                    color = Muted2, style = MaterialTheme.typography.bodySmall
-                )
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        listOf(w.optString("employee_code").takeIf { it.isNotBlank() && it != "null" }, roleLabel(w.optString("role"))).filterNotNull().joinToString(" • "),
+                        color = Muted2, style = MaterialTheme.typography.bodySmall
+                    )
+                    if (tag != null) { Spacer(Modifier.width(6.dp)); RoyalTag(tag, Success) }
+                }
             }
             trailing()
         }
@@ -939,17 +1000,17 @@ private val avatarGrads = listOf(
 
 /** Round initials avatar; the colour is stable per name. */
 @Composable
-private fun Avatar(name: String) {
+internal fun Avatar(name: String, size: androidx.compose.ui.unit.Dp = 46.dp) {
     val initials = name.trim().split(Regex("\\s+")).filter { it.isNotEmpty() }.take(2).joinToString("") { it.first().uppercase() }.ifBlank { "?" }
     val grad = avatarGrads[(name.hashCode() and 0x7fffffff) % avatarGrads.size]
     Box(
-        Modifier.size(46.dp).shadow(3.dp, CircleShape).clip(CircleShape).background(Brush.linearGradient(grad)).border(2.dp, Color.White, CircleShape),
+        Modifier.size(size).shadow(3.dp, CircleShape).clip(CircleShape).background(Brush.linearGradient(grad)).border(2.dp, Color.White, CircleShape),
         contentAlignment = Alignment.Center
-    ) { Text(initials, color = Color.White, fontWeight = FontWeight.Bold, fontFamily = FontFamily.Serif) }
+    ) { Text(initials, color = Color.White, fontWeight = FontWeight.Bold, fontFamily = FontFamily.Serif, fontSize = (size.value * 0.36f).sp) }
 }
 
 @Composable
-private fun Chip(text: String, color: Color, solid: Boolean = false) {
+internal fun RoyalTag(text: String, color: Color, solid: Boolean = false) {
     Surface(shape = RoundedCornerShape(50), color = if (solid) color else color.copy(alpha = 0.12f)) {
         Text(text, color = if (solid) Color.White else color, style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold, modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp), maxLines = 1)
     }
@@ -957,7 +1018,7 @@ private fun Chip(text: String, color: Color, solid: Boolean = false) {
 
 // ---------------------------------------------------------------- data helpers (unchanged behaviour)
 
-private fun staffLabel(s: JSONObject): String =
+internal fun staffLabel(s: JSONObject): String =
     s.optString("full_name").takeIf { it.isNotBlank() && it != "null" }
         ?: s.optString("display_name").takeIf { it.isNotBlank() && it != "null" }
         ?: s.optString("username")

@@ -10,7 +10,7 @@ Builds on the uncommitted allocation work already in the tree (staff profiles, `
   Stalls / Allocated / Unallocated strip (count-up); **Auto Allocate** (fills stalls below 2, home-stall staff first) and
   **Copy Yesterday** (fills empty stalls from yesterday's same shift) with a confirm list;
   full-screen **Allocate Staff** detail (slides in): stall card, shift switch, Assigned list with ×, Add Staff with search and
-  All / Available / This Stall chips (busy people shown "At Stall X"), animated rows, Save with success burst, discard guard, back button.
+  All / Available / Worked already chips (busy people shown "At Stall X"), animated rows, Save with success burst, discard guard, back button.
 - Backend `core-api.ts`: `/shifts/allocate` and `/shifts/members` refuse dates before today (IST) with 409 "Past dates are locked".
 - New test `backend/test/allocation.test.mjs`.
 - Version 2.5.0 (23).
