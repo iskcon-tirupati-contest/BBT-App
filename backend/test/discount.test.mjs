@@ -36,13 +36,17 @@ test('config tells each role its discount limit', async () => {
   assert.equal((await ok(get('/payments/config', S.mgr))).discountMaxPct, 25);
 });
 
-test('discount validation: reason required, role limits, no negatives', async () => {
+test('discount validation: reason optional, role limits, no negatives', async () => {
   const two = lines([S.gita, 2]); // 60000
-  await status(sell({ paymentMethod: 'cash', lines: two, discountPaise: 3000 }), 400); // no reason
   await status(sell({ paymentMethod: 'cash', lines: two, discountPaise: -100, discountReason: 'x' }), 400);
   await status(sell({ paymentMethod: 'cash', lines: two, discountPaise: 6001, discountReason: 'Bulk' }), 403); // seller max 10% = 6000
   await status(post('/payments/razorpay/start', { requestId: rid(), locationId: S.stall, shiftId: S.shift, lines: two, discountPaise: 6001, discountReason: 'Bulk' }, S.seller), 403);
-  assert.equal(await qtyAt(S.stall, S.gita), 10); // nothing sold by the refused attempts
+  // Reason may be omitted; a small in-limit discount is accepted.
+  const s = await ok(sell({ paymentMethod: 'cash', lines: lines([S.ssr, 1]), discountPaise: 500 }));
+  assert.equal(s.totalPaise, 4500);
+  assert.equal(s.discountPaise, 500);
+  assert.equal(await qtyAt(S.stall, S.gita), 10); // gita untouched by the refused attempts
+  assert.equal(await qtyAt(S.stall, S.ssr), 9);
 });
 
 test('seller cash sale with 10% discount: payment, detail and receipt show the net total', async () => {
@@ -81,7 +85,7 @@ test('returns on a discounted sale refund in proportion; the last one pays the e
 
 test('sales summary reports discounts given', async () => {
   const r = await ok(get(`/reports/sales-summary?from=${istDay()}&to=${istDay()}&locationId=${S.stall}`, S.admin));
-  assert.equal(r.totals.discount_paise, 16000);
-  assert.equal(r.totals.discounted, 2);
-  assert.equal(r.totals.total_paise, 54000 + 30000); // payments are already net of discount
+  assert.equal(r.totals.discount_paise, 16500); // 500 (no reason) + 6000 + 10000
+  assert.equal(r.totals.discounted, 3);
+  assert.equal(r.totals.total_paise, 4500 + 54000 + 30000); // payments are already net of discount
 });

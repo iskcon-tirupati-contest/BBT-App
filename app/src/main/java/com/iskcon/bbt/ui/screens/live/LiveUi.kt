@@ -117,6 +117,7 @@ private fun pendingLabel(pending: String): String = runCatching {
     when (JSONObject(pending).optString("path")) {
         "/sales" -> "A sale"
         "/payments/razorpay/start" -> "A UPI payment request"
+        "/payments/razorpay/emi/start" -> "An EMI payment link"
         "/sales/void" -> "A sale void"
         else -> "A request"
     }

@@ -69,7 +69,7 @@ export class SalesApi {
         count(*) FILTER (WHERE s.voided_at IS NOT NULL)::int AS voided,
         COALESCE(SUM((SELECT SUM(quantity) FROM sale_lines WHERE sale_id=s.id)) FILTER (WHERE s.voided_at IS NULL),0)::int AS books,
         COALESCE(SUM(p.amount_paise) FILTER (WHERE s.voided_at IS NULL AND p.method='cash'),0) AS cash_paise,
-        COALESCE(SUM(p.amount_paise) FILTER (WHERE s.voided_at IS NULL AND p.method='upi'),0) AS upi_paise
+        COALESCE(SUM(p.amount_paise) FILTER (WHERE s.voided_at IS NULL AND p.method IN ('upi','emi')),0) AS upi_paise
       FROM sales s JOIN locations l ON l.id=s.location_id LEFT JOIN sale_payments p ON p.sale_id=s.id
       WHERE ${where} GROUP BY 1, s.location_id, l.name ORDER BY 1 DESC, l.name`, args)).rows
       .map((r: any) => ({ ...r, cash_paise: num(r.cash_paise), upi_paise: num(r.upi_paise), total_paise: num(r.cash_paise) + num(r.upi_paise) }));

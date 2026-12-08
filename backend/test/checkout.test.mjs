@@ -7,7 +7,7 @@ import { API, db, rid, istDay, get, post, ok, status, login, adminLogin, qtyAt, 
 
 const S = {};
 const RZP_PORT = Number(process.env.RZP_PORT || 4299);
-const fake = { n: 0, qrs: new Map(), payments: new Map(), failNext: false };
+const fake = { n: 0, qrs: new Map(), links: new Map(), payments: new Map(), linkPayments: new Map(), failNext: false };
 
 const server = http.createServer((req, res) => {
   let body = '';
@@ -20,7 +20,33 @@ const server = http.createServer((req, res) => {
       const b = JSON.parse(body);
       const id = `qr_test_${++fake.n}`;
       fake.qrs.set(id, { ...b, closed: false });
-      return send(200, { id, image_url: `http://127.0.0.1:${RZP_PORT}/qr/${id}.png`, payment_amount: b.payment_amount, status: 'active' });
+      return send(200, {
+        id,
+        image_url: `http://127.0.0.1:${RZP_PORT}/qr/${id}.png`,
+        image_content: `upi://pay?pa=bbt@rzp&pn=BBT&am=${(b.payment_amount / 100).toFixed(2)}&cu=INR&tr=${id}`,
+        payment_amount: b.payment_amount,
+        status: 'active',
+      });
+    }
+    if (req.method === 'POST' && req.url === '/v1/payment_links') {
+      const b = JSON.parse(body);
+      const id = `plink_test_${++fake.n}`;
+      fake.links.set(id, { ...b, status: 'created', cancelled: false });
+      return send(200, { id, short_url: `http://127.0.0.1:${RZP_PORT}/pay/${id}`, amount: b.amount, status: 'created' });
+    }
+    const linkGet = req.url.match(/^\/v1\/payment_links\/([^/]+)$/);
+    if (linkGet && req.method === 'GET') {
+      const id = linkGet[1], link = fake.links.get(id);
+      if (!link) return send(404, { error: { description: 'not found' } });
+      const payments = fake.linkPayments.get(id) || [];
+      return send(200, { id, status: payments.length ? 'paid' : (link.cancelled ? 'cancelled' : 'created'), payments, short_url: `http://127.0.0.1:${RZP_PORT}/pay/${id}` });
+    }
+    const linkCancel = req.url.match(/^\/v1\/payment_links\/([^/]+)\/cancel$/);
+    if (linkCancel && req.method === 'POST') {
+      const id = linkCancel[1], link = fake.links.get(id);
+      if (!link) return send(404, { error: { description: 'not found' } });
+      link.cancelled = true; link.status = 'cancelled';
+      return send(200, { id, status: 'cancelled' });
     }
     const m = req.url.match(/^\/v1\/payments\/qr_codes\/([^/]+)\/(payments|close)$/);
     if (m && m[2] === 'payments' && req.method === 'GET') return send(200, { items: fake.payments.get(m[1]) || [] });
@@ -87,6 +113,7 @@ test('Razorpay order: QR for exact total, nothing sold until paid, webhook settl
   S.o1 = o.orderId;
   assert.deepEqual([o.status, o.amountPaise], ['pending', 60000]);
   assert.match(o.qrImageUrl, /qr_test_/);
+  assert.match(o.qrPayload, /^upi:\/\//);
   const qr = await qrOf(S.o1);
   assert.equal(fake.qrs.get(qr).payment_amount, 60000);
   assert.equal(fake.qrs.get(qr).usage, 'single_use');
@@ -138,6 +165,48 @@ test('cancel closes the QR; Razorpay outage creates no order', async () => {
   assert.equal((await db.query('SELECT count(*)::int AS n FROM razorpay_orders')).rows[0].n, before);
 });
 
+test('EMI payment link: under-min rejected; paid webhook settles as emi; cancel closes the link', async () => {
+  const cfg = await ok(get('/payments/config', S.seller));
+  assert.equal(cfg.emi, true);
+  assert.equal(cfg.emiMinPaise, 10000);
+  // Discounted SSR (₹99.99) is under the test EMI floor of ₹100.
+  await status(post('/payments/razorpay/emi/start', {
+    requestId: rid(), locationId: S.stall, shiftId: S.shift, lines: lines([S.ssr, 1]), discountPaise: 1, discountReason: 'Test',
+  }, S.seller), 400);
+
+  const o = await ok(post('/payments/razorpay/emi/start', { requestId: rid(), locationId: S.stall, shiftId: S.shift, lines: lines([S.ssr, 1]) }, S.seller));
+  assert.deepEqual([o.status, o.channel, o.amountPaise], ['pending', 'emi_link', 10000]);
+  assert.match(o.paymentLinkUrl, /plink_test_/);
+  const linkId = (await db.query('SELECT payment_link_id FROM razorpay_orders WHERE id=$1', [o.orderId])).rows[0].payment_link_id;
+  assert.ok(fake.links.has(linkId));
+
+  const raw = JSON.stringify({
+    event: 'payment_link.paid',
+    payload: {
+      payment_link: { entity: { id: linkId } },
+      payment: { entity: { id: 'pay_emi_1', amount: 10000, status: 'captured' } },
+    },
+  });
+  const wh = await fetch(API + '/webhooks/razorpay', {
+    method: 'POST', body: raw,
+    headers: { 'content-type': 'application/json', 'x-razorpay-signature': createHmac('sha256', process.env.RAZORPAY_WEBHOOK_SECRET).update(raw).digest('hex') },
+  });
+  assert.equal(wh.status, 201);
+  const done = await ok(orderStatus(o.orderId));
+  assert.deepEqual([done.status, done.saleId, done.paymentId], ['paid', o.orderId, 'pay_emi_1']);
+  assert.equal((await db.query('SELECT payment_method FROM sales WHERE id=$1', [o.orderId])).rows[0].payment_method, 'emi');
+  assert.deepEqual(
+    (await db.query('SELECT method, amount_paise, razorpay_payment_id FROM sale_payments WHERE sale_id=$1', [o.orderId])).rows,
+    [{ method: 'emi', amount_paise: '10000', razorpay_payment_id: 'pay_emi_1' }],
+  );
+  assert.equal(await qtyAt(S.stall, S.ssr), 7);
+
+  const cancel = await ok(post('/payments/razorpay/emi/start', { requestId: rid(), locationId: S.stall, shiftId: S.shift, lines: lines([S.ssr, 1]) }, S.seller));
+  const cancelLink = (await db.query('SELECT payment_link_id FROM razorpay_orders WHERE id=$1', [cancel.orderId])).rows[0].payment_link_id;
+  assert.equal((await ok(post('/payments/razorpay/cancel', { orderId: cancel.orderId }, S.seller))).status, 'cancelled');
+  assert.equal(fake.links.get(cancelLink).cancelled, true);
+});
+
 test('wrong amount goes to admin review; expiry unblocks shift close; late payment is reviewed', async () => {
   const bad = await ok(start(S.other, lines([S.ssr, 1])));
   assert.equal(await webhook(await qrOf(bad.orderId), 'pay_ck_3', 5000), 201);
@@ -150,15 +219,15 @@ test('wrong amount goes to admin review; expiry unblocks shift close; late payme
   await db.query("UPDATE razorpay_orders SET expires_at=now()-interval '1 minute' WHERE id=$1", [late.orderId]);
   assert.equal((await ok(orderStatus(late.orderId))).status, 'expired');
 
-  // 60000 + 10000 UPI from the first two orders, plus the mixed sale: 5000 cash + 20000 UPI.
-  const closed = await ok(post('/shifts/close', { requestId: rid(), shiftId: S.shift, countedCashPaise: 5000, declaredUpiPaise: 90000 }, S.mgr));
-  assert.deepEqual([closed.totalPaise, closed.cashDifferencePaise, closed.upiDifferencePaise], ['95000', '0', '0']);
+  // Prior UPI/EMI: 60000 + 10000 + 20000 + EMI 10000 = 100000; mixed cash 5000.
+  const closed = await ok(post('/shifts/close', { requestId: rid(), shiftId: S.shift, countedCashPaise: 5000, declaredUpiPaise: 100000 }, S.mgr));
+  assert.deepEqual([closed.totalPaise, closed.cashDifferencePaise, closed.upiDifferencePaise], ['105000', '0', '0']);
 
   assert.equal(await webhook(await qrOf(late.orderId), 'pay_ck_4', 10000), 201);
   const r = await ok(orderStatus(late.orderId));
   assert.equal(r.status, 'needs_review');
   assert.match(r.reviewReason, /Open shift required/);
-  assert.equal(await qtyAt(S.stall, S.ssr), 8);
+  assert.equal(await qtyAt(S.stall, S.ssr), 7); // three SSR sales (UPI×2 + EMI); late payment did not sell
   await assertLedgerInvariant();
 });
 

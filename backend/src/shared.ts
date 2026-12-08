@@ -10,7 +10,7 @@ import type { Actor, PoolClient } from './core';
 export const SHIFT_MONEY_SQL = `SELECT
   COALESCE((SELECT SUM(p.amount_paise) FROM sale_payments p JOIN live_sales s ON s.id=p.sale_id WHERE s.shift_id=$1 AND p.method='cash'),0)
     - COALESCE((SELECT SUM(r.refund_paise) FROM sale_returns r WHERE r.shift_id=$1 AND r.refund_method='cash'),0) AS cash,
-  COALESCE((SELECT SUM(p.amount_paise) FROM sale_payments p JOIN live_sales s ON s.id=p.sale_id WHERE s.shift_id=$1 AND p.method='upi'),0)
+  COALESCE((SELECT SUM(p.amount_paise) FROM sale_payments p JOIN live_sales s ON s.id=p.sale_id WHERE s.shift_id=$1 AND p.method IN ('upi','emi')),0)
     - COALESCE((SELECT SUM(r.refund_paise) FROM sale_returns r WHERE r.shift_id=$1 AND r.refund_method='upi'),0) AS upi`;
 
 /** limit (1-500, default 200) and offset (0-100000) query parameters for long lists. */

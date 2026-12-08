@@ -62,6 +62,8 @@ class LiveSession {
     var countDetail by mutableStateOf<JSONObject?>(null)
     var ledger by mutableStateOf<JSONObject?>(null)
     var razorpayEnabled by mutableStateOf(false)
+    /** Minimum cart total (paise) for bank/card EMI; from /payments/config. */
+    var emiMinPaise by mutableStateOf(300_000L)
 
     /** Sales rung while the network was down, oldest first: {path, actor, payload, at, error?}. Persisted by LiveScreen. */
     val outbox = mutableStateListOf<JSONObject>()
@@ -147,6 +149,7 @@ class LiveSession {
 
     fun clearSessionData() {
         razorpayEnabled = false
+        emiMinPaise = 300_000L
         offline = false
         token = ""
         actorId = ""

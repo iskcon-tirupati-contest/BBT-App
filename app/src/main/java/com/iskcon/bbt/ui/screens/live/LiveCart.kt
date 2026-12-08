@@ -31,6 +31,7 @@ import androidx.compose.material.icons.automirrored.filled.CallSplit
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.CreditCard
 import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.LocalOffer
 import androidx.compose.material.icons.filled.Payments
@@ -51,6 +52,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -77,7 +79,7 @@ import com.iskcon.bbt.ui.theme.SaffronSoft
 import com.iskcon.bbt.ui.theme.Success
 
 /** How the customer pays for the cart. */
-internal enum class PayMode { None, Cash, Upi, Mixed }
+internal enum class PayMode { None, Cash, Upi, Mixed, Emi }
 
 private val discountReasons = listOf("Bulk purchase", "Devotee", "Damaged copy", "Festival offer", "Manager approved")
 
@@ -192,7 +194,7 @@ private fun DiscountCard(session: LiveSession) {
 
     val entered: Long = amountText.toLongOrNull()?.let { if (percentMode) gross * it.coerceAtMost(100) / 100 else it * 100 } ?: 0L
     val tooMuch = entered > maxPaise || (entered >= gross && gross > 0)
-    val canApply = entered > 0 && !tooMuch && reason.isNotBlank()
+    val canApply = entered > 0 && !tooMuch
 
     Card(
         Modifier.fillMaxWidth().animateContentSize(),
@@ -211,7 +213,7 @@ private fun DiscountCard(session: LiveSession) {
                         Muted(session.discountReason)
                     } else {
                         Text(if (session.discountMaxPct > 0) "Add discount" else "Discount not allowed", color = Navy, fontWeight = FontWeight.Bold)
-                        Muted(if (session.discountMaxPct > 0) "Up to ${session.discountMaxPct}% (${formatRupees(maxPaise)}) • reason needed" else "Ask the stall manager")
+                        Muted(if (session.discountMaxPct > 0) "Up to ${session.discountMaxPct}% (${formatRupees(maxPaise)}) • reason optional" else "Ask the stall manager")
                     }
                 }
                 if (applied > 0) TextButton(onClick = { session.discountPaise = 0; session.discountReason = ""; amountText = ""; open = false }) { Text("Remove", color = Danger) }
@@ -241,7 +243,7 @@ private fun DiscountCard(session: LiveSession) {
                             RoyalChip("$p%", percentMode && amountText == "$p") { percentMode = true; amountText = "$p" }
                         }
                     }
-                    Text("Reason", style = MaterialTheme.typography.labelLarge, color = Navy)
+                    Text("Reason (optional)", style = MaterialTheme.typography.labelLarge, color = Navy)
                     Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         discountReasons.forEach { r -> RoyalChip(r, reason == r) { reason = r } }
                     }
@@ -314,11 +316,13 @@ internal fun ViewCartBar(session: LiveSession, onOpen: () -> Unit) {
     }
 }
 
-/** Pay panel under the cart: amount to pay, UPI / Cash / Mixed and the Complete Sale button. */
+/** Pay panel under the cart: amount to pay, UPI / Cash / Mixed / EMI and the Complete Sale button. */
 @Composable
 internal fun CheckoutPanel(session: LiveSession, ready: Boolean, onPay: (PayMode) -> Unit) {
     var pay by remember { mutableStateOf(PayMode.Upi) }
     val total = session.cartEstimatePaise
+    val emiOk = session.razorpayEnabled && !session.offline && total >= session.emiMinPaise
+    LaunchedEffect(emiOk) { if (pay == PayMode.Emi && !emiOk) pay = PayMode.Upi }
     Surface(
         color = Color.White, shadowElevation = 14.dp,
         shape = RoundedCornerShape(topStart = 22.dp, topEnd = 22.dp),
@@ -331,18 +335,46 @@ internal fun CheckoutPanel(session: LiveSession, ready: Boolean, onPay: (PayMode
                 PayOption(Icons.Filled.Payments, "Cash", pay == PayMode.Cash, Modifier.weight(1f)) { pay = PayMode.Cash }
                 PayOption(Icons.AutoMirrored.Filled.CallSplit, "Mixed", pay == PayMode.Mixed, Modifier.weight(1f)) { pay = PayMode.Mixed }
             }
+            if (session.razorpayEnabled && !session.offline) {
+                Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).border(1.dp, GoldSoft, RoundedCornerShape(12.dp))) {
+                    PayOption(
+                        Icons.Filled.CreditCard,
+                        if (emiOk) "EMI (card)" else "EMI (min ${formatRupees(session.emiMinPaise)})",
+                        pay == PayMode.Emi,
+                        Modifier.weight(1f),
+                        enabled = emiOk
+                    ) { pay = PayMode.Emi }
+                }
+            }
             SaffronButton("Complete Sale (${formatRupees(total)})", enabled = ready, onClick = { onPay(pay) })
         }
     }
 }
 
 @Composable
-private fun PayOption(icon: ImageVector, label: String, selected: Boolean, modifier: Modifier, onClick: () -> Unit) {
+private fun PayOption(
+    icon: ImageVector,
+    label: String,
+    selected: Boolean,
+    modifier: Modifier,
+    enabled: Boolean = true,
+    onClick: () -> Unit
+) {
+    val bg = when {
+        !enabled -> Color(0xFFF3EFE6)
+        selected -> Navy
+        else -> Color.White
+    }
+    val fg = when {
+        !enabled -> Navy.copy(alpha = 0.35f)
+        selected -> Color.White
+        else -> Navy
+    }
     Row(
-        modifier.height(46.dp).background(if (selected) Navy else Color.White).clickable(onClick = onClick),
+        modifier.height(46.dp).background(bg).clickable(enabled = enabled, onClick = onClick),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.Center
     ) {
-        Icon(icon, contentDescription = null, tint = if (selected) Gold else Navy)
-        Text("  $label", color = if (selected) Color.White else Navy, style = MaterialTheme.typography.titleMedium)
+        Icon(icon, contentDescription = null, tint = if (selected && enabled) Gold else fg)
+        Text("  $label", color = fg, style = MaterialTheme.typography.titleMedium)
     }
 }

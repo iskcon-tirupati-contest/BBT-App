@@ -134,6 +134,7 @@ fun LiveScreen() {
         runCatching { JSONObject(request("/payments/config", session.token)) }.getOrNull().let { cfg ->
             session.razorpayEnabled = cfg?.optBoolean("razorpay") ?: false
             if (cfg != null && cfg.has("discountMaxPct")) session.discountMaxPct = cfg.optInt("discountMaxPct", 10)
+            if (cfg != null && cfg.has("emiMinPaise")) session.emiMinPaise = cfg.optLong("emiMinPaise", 300_000L)
         }
         if (session.isSuperAdmin) {
             session.staff = rows(request("/staff", session.token))
@@ -465,7 +466,11 @@ fun LiveScreen() {
                     submit = { path, body -> submit(path, body) },
                     refreshAll = { refreshAll() },
                     onSubmitSale = submitSale,
-                    onOpenScanner = { LiveSellBridge.scanResult = null; scanning = true }
+                    onOpenScanner = {
+                        LiveSellBridge.scanResult = null
+                        // Hide soft keyboard before the camera covers Sell, so it does not stay up over the book list.
+                        scanning = true
+                    }
                 )
                 LiveTab.Stock -> StockTab(
                     session = session,

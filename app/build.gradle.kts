@@ -79,6 +79,8 @@ dependencies {
     implementation(libs.androidx.compose.foundation)
     implementation(libs.androidx.compose.animation)
     implementation(libs.androidx.navigation.compose)
+    // Local UPI QR rendering from Razorpay payload (avoids downloading the branded banner PNG).
+    implementation("com.google.zxing:core:3.5.3")
     // Camera barcode scanning via Google Play services (no camera permission; UI provided by Play services).
     implementation("com.google.android.gms:play-services-code-scanner:16.1.0")
     // In-app scan screen (Phase 9): CameraX preview + ML Kit barcode detection (Play services model, small APK).

@@ -35,7 +35,9 @@ node dist/bootstrap-admin.js >/dev/null
 
 # Fake Razorpay (served by test/checkout.test.mjs on RZP_PORT) so payments are tested without the internet.
 export RZP_PORT="${RZP_PORT:-4299}" RAZORPAY_WEBHOOK_SECRET="whsec_test_only"
+# EMI floor is ₹3,000 in production; tests use ₹100 so a single SSR line qualifies.
 RAZORPAY_KEY_ID="rzp_test_fake" RAZORPAY_KEY_SECRET="fake_secret" RAZORPAY_API_URL="http://127.0.0.1:$RZP_PORT" \
+EMI_MIN_PAISE=10000 \
 PORT="$API_PORT" node dist/main.js >"$WORK/api.log" 2>&1 &
 API_PID=$!
 for _ in $(seq 1 50); do

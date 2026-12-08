@@ -52,6 +52,8 @@ import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.dp
@@ -73,10 +75,22 @@ fun ScanInput(
     label: String,
     onCameraError: (String) -> Unit,
     modifier: Modifier = Modifier,
-    onCamera: (() -> Unit)? = null
+    onCamera: (() -> Unit)? = null,
+    /** Keep focus for hardware wedge scanners, but do not pop the soft keyboard over the catalogue. */
+    autofocus: Boolean = true
 ) {
     val focus = remember { FocusRequester() }
     val context = LocalContext.current
+    val keyboard = LocalSoftwareKeyboardController.current
+    val focusManager = LocalFocusManager.current
+    fun openCamera() {
+        keyboard?.hide()
+        focusManager.clearFocus(force = true)
+        if (onCamera != null) onCamera()
+        else GmsBarcodeScanning.getClient(context).startScan()
+            .addOnSuccessListener { b -> b.rawValue?.let(onSubmit) }
+            .addOnFailureListener { onCameraError("Camera scan unavailable: ${it.message}") }
+    }
     Row(modifier, verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         OutlinedTextField(
             value = value,
@@ -90,7 +104,7 @@ fun ScanInput(
                 focusedBorderColor = Gold, unfocusedBorderColor = GoldSoft
             ),
             keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-            keyboardActions = KeyboardActions(onSearch = { onSubmit(value) }),
+            keyboardActions = KeyboardActions(onSearch = { keyboard?.hide(); onSubmit(value) }),
             modifier = Modifier.weight(1f).focusRequester(focus).onPreviewKeyEvent { e ->
                 if (e.key == Key.Enter || e.key == Key.NumPadEnter) {
                     if (e.type == KeyEventType.KeyUp) onSubmit(value)
@@ -99,19 +113,19 @@ fun ScanInput(
             }
         )
         Surface(
-            onClick = {
-                if (onCamera != null) onCamera()
-                else GmsBarcodeScanning.getClient(context).startScan()
-                    .addOnSuccessListener { b -> b.rawValue?.let(onSubmit) }
-                    .addOnFailureListener { onCameraError("Camera scan unavailable: ${it.message}") }
-            },
+            onClick = { openCamera() },
             shape = RoundedCornerShape(14.dp), color = Color.White, border = BorderStroke(1.dp, GoldSoft), shadowElevation = 2.dp,
             modifier = Modifier.size(54.dp)
         ) {
             Box(contentAlignment = Alignment.Center) { Icon(Icons.Filled.QrCodeScanner, contentDescription = "Scan with camera", tint = Navy, modifier = Modifier.size(28.dp)) }
         }
     }
-    LaunchedEffect(Unit) { runCatching { focus.requestFocus() } }
+    // Focus for USB/Bluetooth wedge scanners, then immediately hide the soft keyboard so it does not cover the book list.
+    LaunchedEffect(autofocus) {
+        if (!autofocus) return@LaunchedEffect
+        runCatching { focus.requestFocus() }
+        keyboard?.hide()
+    }
 }
 
 /** Splits pasted spreadsheet text (tab- or comma-separated) into rows, dropping blank lines and a header row. */

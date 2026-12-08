@@ -8,6 +8,8 @@
 import { Body, Controller, Get, Post, Headers, Param, Query, Req, BadRequestException, ConflictException, ForbiddenException, NotFoundException, ServiceUnavailableException, UnauthorizedException } from '@nestjs/common';
 import type { RawBodyRequest } from '@nestjs/common';
 import { createHmac, timingSafeEqual } from 'node:crypto';
+import { PNG } from 'pngjs';
+import jsQR from 'jsqr';
 import { pool, uuid, qty, auth, admin, access, location, move, operation, tx, num } from './core';
 import type { Actor, PoolClient } from './core';
 
@@ -25,8 +27,17 @@ const PRICE_AT = `SELECT b.title, COALESCE((SELECT p.price_paise FROM product_pr
   WHERE p.book_id=b.id AND pl.name='STANDARD' AND pl.active AND p.effective_from<=$2 ORDER BY p.effective_from DESC LIMIT 1), b.price_paise) AS price_paise
   FROM books b WHERE b.id=$1 AND b.active`;
 
-async function priced(c: PoolClient, book: string, businessDate: any): Promise<{ title: string; price: number }> {
-  const r = (await c.query(PRICE_AT, [book, businessDate])).rows[0];
+/** IST calendar date for live selling prices (same clock the stock/cart UI uses). */
+function istToday(): string {
+  return new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' });
+}
+
+/**
+ * Selling price for a book. Uses IST "today", not shift.business_date — overnight open shifts
+ * would otherwise keep yesterday's price until the shift is closed (cart showed new, EMI charged old).
+ */
+async function priced(c: PoolClient, book: string, _asOfDate?: any): Promise<{ title: string; price: number }> {
+  const r = (await c.query(PRICE_AT, [book, istToday()])).rows[0];
   if (!r) throw new BadRequestException('Invalid book');
   if (!Number.isSafeInteger(r.price_paise) || r.price_paise <= 0) throw new BadRequestException('Selling price not configured for ' + r.title);
   return { title: r.title, price: r.price_paise };
@@ -45,7 +56,13 @@ async function openShiftFor(c: PoolClient, sellerId: string, locationId: string,
  * Writes a sale, its lines, stock movements and the payment. Caller has already checked the actor may sell
  * at this stall. expectedTotal (Razorpay) aborts the sale if prices changed after the QR was shown.
  */
-export type PayMethod = 'cash' | 'upi' | 'mixed';
+export type PayMethod = 'cash' | 'upi' | 'mixed' | 'emi';
+
+/** Minimum cart total (paise) for bank/card EMI via Payment Link. Override with EMI_MIN_PAISE. */
+export function emiMinPaise(): number {
+  const v = Number(process.env.EMI_MIN_PAISE);
+  return Number.isSafeInteger(v) && v >= 0 ? v : 300000; // ₹3,000
+}
 
 /**
  * Body fields for a sale's payment: paymentMethod cash | upi | mixed; qrCodeId for stall-QR UPI; cashPaise for the
@@ -76,14 +93,13 @@ export function discountMaxPct(role: string): number {
   return 0;
 }
 
-/** Body fields discountPaise (whole sale, paise) and discountReason (required when there is a discount). */
+/** Body fields discountPaise (whole sale, paise) and optional discountReason. */
 export function parseDiscount(b: any): { discountPaise: number; discountReason: string | null } {
   const d = b?.discountPaise === undefined || b?.discountPaise === null ? 0 : b.discountPaise;
   if (!Number.isSafeInteger(d) || d < 0) throw new BadRequestException('discountPaise must be a whole amount in paise, 0 or more');
   if (d === 0) return { discountPaise: 0, discountReason: null };
   const reason = typeof b.discountReason === 'string' ? b.discountReason.trim().slice(0, 200) : '';
-  if (!reason) throw new BadRequestException('Give a reason for the discount');
-  return { discountPaise: d, discountReason: reason };
+  return { discountPaise: d, discountReason: reason || null };
 }
 
 /** Checks a discount against the role limit and returns the amount payable (list total - discount). */
@@ -220,8 +236,9 @@ export async function settleOrder(orderId: string, pay: Payment) {
     try {
       const lines: SaleLine[] = o.lines.map((l: any) => ({ book: l.book, q: l.q }));
       const cash = num(o.cash_paise);
+      const method: PayMethod = cash > 0 ? 'mixed' : o.channel === 'emi_link' ? 'emi' : 'upi';
       await insertSale(c, { id: o.seller_id, role: 'seller' }, {
-        id: o.id, locationId: o.location_id, shiftId: o.shift_id, method: cash > 0 ? 'mixed' : 'upi', lines,
+        id: o.id, locationId: o.location_id, shiftId: o.shift_id, method, lines,
         razorpayPaymentId: pay.id, expectedTotal: pay.amount + cash, cashPaise: cash,
         discountPaise: num(o.discount_paise), discountReason: o.discount_reason, discountMaxPct: 100,
       });
@@ -235,15 +252,28 @@ export async function settleOrder(orderId: string, pay: Payment) {
   });
 }
 
-/** Asks Razorpay whether the QR was paid; settles or expires the order. Throttled to one check per 3 s. */
+/** Asks Razorpay whether the QR / Payment Link was paid; settles or expires the order. Throttled to one check per 3 s. */
 async function refreshOrder(orderId: string) {
   const o = (await pool.query('SELECT * FROM razorpay_orders WHERE id=$1', [orderId])).rows[0];
-  if (!o || o.status !== 'pending' || !o.qr_id) return;
+  if (!o || o.status !== 'pending') return;
   if (o.checked_at && Date.now() - new Date(o.checked_at).getTime() < 3000) return;
   await pool.query('UPDATE razorpay_orders SET checked_at=now() WHERE id=$1', [orderId]);
-  const r = await rzp('GET', `/v1/payments/qr_codes/${encodeURIComponent(o.qr_id)}/payments`);
-  const paid = (r?.items || []).find((p: any) => p.status === 'captured');
-  if (paid) { await settleOrder(orderId, { id: String(paid.id), amount: Number(paid.amount) }); return; }
+  if (o.channel === 'emi_link' && o.payment_link_id) {
+    const link = await rzp('GET', `/v1/payment_links/${encodeURIComponent(o.payment_link_id)}`);
+    const paid = (link?.payments || []).find((p: any) => p.status === 'captured')
+      || (link?.status === 'paid' && link?.payments?.[0]);
+    if (paid?.payment_id || paid?.id) {
+      await settleOrder(orderId, {
+        id: String(paid.payment_id || paid.id),
+        amount: Number(paid.amount ?? o.amount_paise),
+      });
+      return;
+    }
+  } else if (o.qr_id) {
+    const r = await rzp('GET', `/v1/payments/qr_codes/${encodeURIComponent(o.qr_id)}/payments`);
+    const paid = (r?.items || []).find((p: any) => p.status === 'captured');
+    if (paid) { await settleOrder(orderId, { id: String(paid.id), amount: Number(paid.amount) }); return; }
+  }
   await pool.query("UPDATE razorpay_orders SET status='expired', updated_at=now() WHERE id=$1 AND status='pending' AND expires_at<now()", [orderId]);
 }
 
@@ -258,9 +288,30 @@ async function orderFor(a: Actor, orderId: string) {
 }
 
 const view = (o: any) => ({
-  orderId: o.id, status: o.status, amountPaise: num(o.amount_paise), cashPaise: num(o.cash_paise), qrImageUrl: o.qr_image_url, expiresAt: o.expires_at,
+  orderId: o.id, status: o.status, channel: o.channel || 'upi_qr', amountPaise: num(o.amount_paise), cashPaise: num(o.cash_paise),
+  qrImageUrl: o.qr_image_url, paymentLinkUrl: o.payment_link_url, expiresAt: o.expires_at,
   saleId: o.sale_id, paymentId: o.razorpay_payment_id, reviewReason: o.review_reason,
 });
+
+/** Prefer Razorpay's image_content; otherwise download the branded PNG and decode the UPI string (so the phone can draw a local QR instantly). */
+async function qrPayloadFrom(qr: any): Promise<string | null> {
+  const direct = typeof qr?.image_content === 'string' ? qr.image_content.trim() : '';
+  if (direct.startsWith('upi://')) return direct;
+  const url = typeof qr?.image_url === 'string' ? qr.image_url.trim() : '';
+  if (!url) return null;
+  try {
+    const res = await fetch(url, { signal: AbortSignal.timeout(8000) });
+    if (!res.ok) return null;
+    const buf = Buffer.from(await res.arrayBuffer());
+    if (buf.length < 100 || buf[0] !== 0x89) return null; // PNG only
+    const png = PNG.sync.read(buf);
+    const code = jsQR(new Uint8ClampedArray(png.data.buffer, png.data.byteOffset, png.data.byteLength), png.width, png.height);
+    const data = code?.data?.trim() || '';
+    return data.startsWith('upi://') ? data : null;
+  } catch {
+    return null;
+  }
+}
 
 function verifySignature(raw: Buffer | undefined, signature: string | undefined): boolean {
   const secret = process.env.RAZORPAY_WEBHOOK_SECRET;
@@ -275,7 +326,10 @@ export class CheckoutApi {
   @Get('payments/config')
   async config(@Headers('authorization') h: string) {
     const a = await auth(h);
-    return { razorpay: razorpayEnabled(), razorpayMode: razorpayMode(), orderMinutes: ORDER_MINUTES, discountMaxPct: discountMaxPct(a.role) };
+    return {
+      razorpay: razorpayEnabled(), razorpayMode: razorpayMode(), orderMinutes: ORDER_MINUTES,
+      discountMaxPct: discountMaxPct(a.role), emi: razorpayEnabled(), emiMinPaise: emiMinPaise(),
+    };
   }
 
   /** Find the book for a scanned barcode (EAN-13/ISBN-10 aware). */
@@ -327,15 +381,75 @@ export class CheckoutApi {
       const upi = total - cash;
       const stall = (await c.query('SELECT name FROM locations WHERE id=$1', [l])).rows[0].name;
       const expires = new Date(Date.now() + ORDER_MINUTES * 60000);
-      await c.query('INSERT INTO razorpay_orders(id,location_id,shift_id,seller_id,lines,amount_paise,expires_at,cash_paise,discount_paise,discount_reason) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)',
-        [id, l, sid, a.id, JSON.stringify(lines), upi, expires, cash, disc.discountPaise, disc.discountReason]);
+      await c.query('INSERT INTO razorpay_orders(id,location_id,shift_id,seller_id,lines,amount_paise,expires_at,cash_paise,discount_paise,discount_reason,channel) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)',
+        [id, l, sid, a.id, JSON.stringify(lines), upi, expires, cash, disc.discountPaise, disc.discountReason, 'upi_qr']);
       const qr = await rzp('POST', '/v1/payments/qr_codes', {
         type: 'upi_qr', name: `BBT ${stall}`.slice(0, 40), usage: 'single_use', fixed_amount: true, payment_amount: upi,
         description: `Books order ${id}`, close_by: Math.floor(expires.getTime() / 1000), notes: { order_id: id },
       });
       if (!qr?.id) throw new ServiceUnavailableException('Razorpay did not return a QR');
+      const qrPayload = await qrPayloadFrom(qr);
       await c.query('UPDATE razorpay_orders SET qr_id=$2, qr_image_url=$3 WHERE id=$1', [id, String(qr.id), qr.image_url ? String(qr.image_url) : null]);
-      return { orderId: id, status: 'pending', amountPaise: upi, cashPaise: cash, totalPaise: total, discountPaise: disc.discountPaise, qrImageUrl: qr.image_url ?? null, expiresAt: expires.toISOString() };
+      return {
+        orderId: id, status: 'pending', channel: 'upi_qr', amountPaise: upi, cashPaise: cash, totalPaise: total, discountPaise: disc.discountPaise,
+        qrImageUrl: qr.image_url ?? null, qrPayload, expiresAt: expires.toISOString(),
+      };
+    });
+  }
+
+  /**
+   * Create a Razorpay Payment Link for bank/card EMI. Customer opens the link on their phone, picks an EMI plan,
+   * and pays. The sale is written only when Razorpay reports the link paid (webhook or poll).
+   */
+  @Post('payments/razorpay/emi/start')
+  async emiStart(@Headers('authorization') h: string, @Body() b: any) {
+    const a = await auth(h);
+    const l = uuid(b.locationId), sid = uuid(b.shiftId), lines = parseSaleLines(b.lines);
+    const disc = parseDiscount(b);
+    if (!razorpayEnabled()) throw new ServiceUnavailableException('Razorpay is not configured');
+    return operation(a, b, 'razorpayEmiStart', async (c, id) => {
+      await access(c, a, l, ['seller', 'stall_manager']);
+      const shift = await openShiftFor(c, a.id, l, sid);
+      let total = 0;
+      for (const x of lines) {
+        const book = await priced(c, x.book, shift.business_date);
+        const have = (await c.query('SELECT quantity FROM stock WHERE location_id=$1 AND book_id=$2', [l, x.book])).rows[0]?.quantity ?? 0;
+        if (have < x.q) throw new ConflictException(`Only ${have} in stock: ${book.title}`);
+        total += x.q * book.price;
+      }
+      total = applyDiscount(total, disc.discountPaise, discountMaxPct(a.role));
+      const min = emiMinPaise();
+      if (total < min) throw new BadRequestException(`EMI needs at least ₹${(min / 100).toFixed(0)} (this cart is ₹${(total / 100).toFixed(2)})`);
+      const stall = (await c.query('SELECT name FROM locations WHERE id=$1', [l])).rows[0].name;
+      // Payment Links on this Razorpay account require customer.name and expire_by ≥ 15 minutes.
+      const customerName = (typeof b.customerName === 'string' ? b.customerName.trim() : '').slice(0, 50) || 'Walk-in customer';
+      const customerContact = (typeof b.customerPhone === 'string' ? b.customerPhone.replace(/\D/g, '') : '').slice(-10);
+      const expires = new Date(Date.now() + Math.max(ORDER_MINUTES, 16) * 60000);
+      await c.query('INSERT INTO razorpay_orders(id,location_id,shift_id,seller_id,lines,amount_paise,expires_at,cash_paise,discount_paise,discount_reason,channel) VALUES($1,$2,$3,$4,$5,$6,$7,0,$8,$9,$10)',
+        [id, l, sid, a.id, JSON.stringify(lines), total, expires, disc.discountPaise, disc.discountReason, 'emi_link']);
+      const customer: Record<string, string> = { name: customerName };
+      if (customerContact.length === 10) customer.contact = `+91${customerContact}`;
+      const link = await rzp('POST', '/v1/payment_links', {
+        amount: total,
+        currency: 'INR',
+        accept_partial: false,
+        expire_by: Math.floor(expires.getTime() / 1000),
+        reference_id: id.replace(/-/g, '').slice(0, 40),
+        description: `Books EMI · ${stall}`.slice(0, 2048),
+        customer,
+        notify: { sms: false, email: false },
+        reminder_enable: false,
+        notes: { order_id: id, channel: 'emi' },
+        // Card checkout surfaces bank EMI when EMI is enabled on the Razorpay account.
+        options: { checkout: { method: { card: true, netbanking: false, wallet: false, upi: false } } },
+      });
+      if (!link?.id || !link?.short_url) throw new ServiceUnavailableException('Razorpay did not return a Payment Link');
+      await c.query('UPDATE razorpay_orders SET payment_link_id=$2, payment_link_url=$3 WHERE id=$1',
+        [id, String(link.id), String(link.short_url)]);
+      return {
+        orderId: id, status: 'pending', channel: 'emi_link', amountPaise: total, cashPaise: 0, totalPaise: total,
+        discountPaise: disc.discountPaise, paymentLinkUrl: link.short_url, paymentLinkId: link.id, expiresAt: expires.toISOString(),
+      };
     });
   }
 
@@ -349,7 +463,7 @@ export class CheckoutApi {
     return view(await orderFor(a, id));
   }
 
-  /** Customer gave up or switched to cash. Checks for a late payment first; then closes the QR. */
+  /** Customer gave up or switched to cash. Checks for a late payment first; then closes the QR / cancels the Payment Link. */
   @Post('payments/razorpay/cancel')
   async cancel(@Headers('authorization') h: string, @Body() b: any) {
     const a = await auth(h);
@@ -359,7 +473,10 @@ export class CheckoutApi {
     await refreshOrder(id);
     const o = await orderFor(a, id);
     if (o.status !== 'pending') return view(o);
-    if (o.qr_id) await rzp('POST', `/v1/payments/qr_codes/${encodeURIComponent(o.qr_id)}/close`).catch(() => undefined);
+    if (o.channel === 'emi_link' && o.payment_link_id)
+      await rzp('POST', `/v1/payment_links/${encodeURIComponent(o.payment_link_id)}/cancel`).catch(() => undefined);
+    else if (o.qr_id)
+      await rzp('POST', `/v1/payments/qr_codes/${encodeURIComponent(o.qr_id)}/close`).catch(() => undefined);
     await pool.query("UPDATE razorpay_orders SET status='cancelled', updated_at=now() WHERE id=$1 AND status='pending'", [id]);
     await refreshOrder(id); // a payment that landed while closing still settles (settleOrder ignores status)
     return view(await orderFor(a, id));
@@ -374,17 +491,29 @@ export class CheckoutApi {
     return rows.map(o => ({ ...view(o), locationName: o.location_name, seller: o.seller, paidAmountPaise: num(o.paid_amount_paise), createdAt: o.created_at }));
   }
 
-  /** Razorpay webhook (event qr_code.credited). Signature = HMAC-SHA256(raw body, webhook secret). */
+  /** Razorpay webhook: qr_code.credited (UPI QR) and payment_link.paid (EMI). Signature = HMAC-SHA256(raw body, webhook secret). */
   @Post('webhooks/razorpay')
   async webhook(@Req() req: RawBodyRequest<any>, @Headers('x-razorpay-signature') sig: string, @Body() b: any) {
     if (!verifySignature(req.rawBody, sig)) throw new UnauthorizedException('Bad signature');
-    if (b?.event !== 'qr_code.credited') return { ok: true, ignored: b?.event ?? null };
-    const qrId = b?.payload?.qr_code?.entity?.id, p = b?.payload?.payment?.entity;
-    if (!qrId || !p?.id || p.status !== 'captured') return { ok: true, ignored: 'not captured' };
-    const o = (await pool.query('SELECT id FROM razorpay_orders WHERE qr_id=$1', [String(qrId)])).rows[0];
-    if (!o) return { ok: true, ignored: 'unknown qr' };
-    await settleOrder(o.id, { id: String(p.id), amount: Number(p.amount) });
-    return { ok: true };
+    const event = b?.event;
+    if (event === 'qr_code.credited') {
+      const qrId = b?.payload?.qr_code?.entity?.id, p = b?.payload?.payment?.entity;
+      if (!qrId || !p?.id || p.status !== 'captured') return { ok: true, ignored: 'not captured' };
+      const o = (await pool.query('SELECT id FROM razorpay_orders WHERE qr_id=$1', [String(qrId)])).rows[0];
+      if (!o) return { ok: true, ignored: 'unknown qr' };
+      await settleOrder(o.id, { id: String(p.id), amount: Number(p.amount) });
+      return { ok: true };
+    }
+    if (event === 'payment_link.paid') {
+      const linkId = b?.payload?.payment_link?.entity?.id;
+      const p = b?.payload?.payment?.entity;
+      if (!linkId || !p?.id || (p.status && p.status !== 'captured')) return { ok: true, ignored: 'not captured' };
+      const o = (await pool.query('SELECT id FROM razorpay_orders WHERE payment_link_id=$1', [String(linkId)])).rows[0];
+      if (!o) return { ok: true, ignored: 'unknown payment link' };
+      await settleOrder(o.id, { id: String(p.id), amount: Number(p.amount) });
+      return { ok: true };
+    }
+    return { ok: true, ignored: event ?? null };
   }
 }
 
