@@ -193,7 +193,7 @@ fun AdminHomeTab(
                             listOf<@Composable (Modifier) -> Unit>(
                                 { m -> QuickAction(Icons.Filled.Inventory, "Inventory", NavyTile, m) { onOpen(AdminTab.Stock) } },
                                 { m -> QuickAction(Icons.Filled.Groups, "Staff", GoldTile, m) { onOpen(AdminTab.Staff) } },
-                                { m -> QuickAction(Icons.Filled.Schedule, "Shifts", GreenTile, m) { onOpen(AdminTab.Shifts) } },
+                                { m -> QuickAction(Icons.Filled.Schedule, "Allocate", GreenTile, m) { onOpen(AdminTab.Shifts) } },
                                 { m -> QuickAction(Icons.Filled.Assessment, "Reports", SaffronTile, m) { onOpen(AdminTab.Reports) } },
                                 { m ->
                                     QuickAction(

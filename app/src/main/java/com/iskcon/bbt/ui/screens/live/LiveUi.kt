@@ -118,6 +118,7 @@ private fun pendingLabel(pending: String): String = runCatching {
         "/sales" -> "A sale"
         "/payments/razorpay/start" -> "A UPI payment request"
         "/payments/razorpay/emi/start" -> "An EMI payment link"
+        "/staff/update" -> "A staff profile update"
         "/sales/void" -> "A sale void"
         else -> "A request"
     }

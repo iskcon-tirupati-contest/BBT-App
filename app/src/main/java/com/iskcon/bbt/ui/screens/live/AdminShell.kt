@@ -69,7 +69,7 @@ private fun adminTitle(tab: AdminTab): String = when (tab) {
     AdminTab.Home -> "Dashboard"
     AdminTab.Stock -> "Inventory"
     AdminTab.Staff -> "Staff"
-    AdminTab.Shifts -> "Shifts"
+    AdminTab.Shifts -> "Staff Allocation"
     AdminTab.Books -> "Books & prices"
     AdminTab.Stalls -> "Stalls & QR codes"
     AdminTab.Reports -> "Reports"
@@ -112,7 +112,11 @@ fun AdminShell(
         }
     ) { padding ->
         Column(Modifier.fillMaxSize().padding(padding)) {
-            AnimatedVisibility(session.adminTab != AdminTab.Home, enter = expandVertically() + fadeIn(), exit = shrinkVertically() + fadeOut()) {
+            AnimatedVisibility(
+                session.adminTab != AdminTab.Home && session.adminTab != AdminTab.Shifts,
+                enter = expandVertically() + fadeIn(),
+                exit = shrinkVertically() + fadeOut()
+            ) {
                 AdminTopBar(adminTitle(session.adminTab), session.displayName.ifBlank { session.username }, !session.busy, onLogout)
             }
             PendingBanner(session, pending)
@@ -142,7 +146,13 @@ fun AdminShell(
                     )
                     AdminTab.Stock -> InventoryWorkspace(session = session, run = run, submit = submit, refreshAll = refreshAll)
                     AdminTab.Staff -> AdminStaffTab(session = session, run = run, submit = submit, refreshAll = refreshAll)
-                    AdminTab.Shifts -> AdminShiftsTab(session = session, run = run, submit = submit, refreshAll = refreshAll)
+                    AdminTab.Shifts -> AdminShiftsTab(
+                        session = session,
+                        run = run,
+                        submit = submit,
+                        refreshAll = refreshAll,
+                        onLogout = onLogout
+                    )
                     AdminTab.Books -> AdminBooksTab(session = session, run = run, submit = submit, refreshAll = refreshAll)
                     AdminTab.Stalls -> AdminStallsTab(session = session, run = run, submit = submit, refreshAll = refreshAll)
                     AdminTab.Reports -> AdminReportsTab(session = session, run = run)
@@ -200,7 +210,7 @@ private val adminNavItems = listOf(
     AdminNavItem(Icons.Filled.Dashboard, "Home"),
     AdminNavItem(Icons.Filled.Inventory, "Inventory"),
     AdminNavItem(Icons.Filled.Groups, "Staff"),
-    AdminNavItem(Icons.Filled.Schedule, "Shifts"),
+    AdminNavItem(Icons.Filled.Schedule, "Allocate"),
     AdminNavItem(Icons.Filled.MoreHoriz, "More")
 )
 

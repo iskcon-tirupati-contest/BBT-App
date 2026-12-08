@@ -2,9 +2,33 @@
 import { Body, Controller, Get, Post, Headers, HttpException, BadRequestException, UnauthorizedException, ForbiddenException, ConflictException, ServiceUnavailableException, Query, Param, NotFoundException } from '@nestjs/common';
 import { randomBytes } from 'node:crypto';
 import { pool, hash, uuid, str, qty, day, password, verify, auth, admin, access, assertLocationAccess, tx, operation, location, move, money, lockedShift, equalCredit, num } from './core';
-import type { Actor } from './core';
+import type { Actor, PoolClient } from './core';
 import { asDay, computeShiftShare } from './shared';
 import { razorpayMode } from './checkout';
+import { STAFF_PROFILE_COLS, parseStaffProfile, upsertStaffProfile, mapStaffRow } from './staff-hr';
+
+/** Clear and re-set shift members; for open shifts also refresh rate snapshots. */
+/** Today's date in IST as YYYY-MM-DD: allocation for earlier days is history and stays locked. */
+function istToday(): string { return new Date(Date.now() + 19800000).toISOString().slice(0, 10); }
+const PAST_LOCKED = 'Past dates are locked: allocation can only be changed for today or later';
+
+async function replaceShiftMembers(c: PoolClient, shift: { id: string; status: string; rate_bps?: number | null }, staffIds: string[]) {
+  await c.query('DELETE FROM shift_member_rates WHERE shift_id=$1', [shift.id]);
+  await c.query('DELETE FROM shift_members WHERE shift_id=$1', [shift.id]);
+  for (const worker of staffIds) {
+    await c.query('INSERT INTO shift_members VALUES($1,$2)', [shift.id, worker]);
+  }
+  if (shift.status === 'open' && staffIds.length) {
+    const fallback = Number(shift.rate_bps ?? 0);
+    await c.query(
+      `INSERT INTO shift_member_rates(shift_id,staff_id,rate_bps)
+       SELECT m.shift_id, m.staff_id, COALESCE(w.incentive_rate_bps, $2)
+       FROM shift_members m JOIN staff w ON w.id=m.staff_id WHERE m.shift_id=$1`,
+      [shift.id, fallback]
+    );
+  }
+}
+
 @Controller()
 export class CoreApi {
  /** Uptime check for the server monitor (scripts/healthcheck.sh): database, last migration and payment mode. */
@@ -35,7 +59,8 @@ export class CoreApi {
       WHERE l.kind='stall' AND s.quantity>0 AND b.active AND coalesce((SELECT pp.price_paise FROM product_prices pp JOIN price_lists pl ON pl.id=pp.price_list_id
         WHERE pp.book_id=b.id AND pl.name='STANDARD' AND pl.active AND pp.effective_from<=(now() AT TIME ZONE 'Asia/Kolkata')::date ORDER BY pp.effective_from DESC LIMIT 1), b.price_paise)<=0
       ORDER BY b.sku,l.name`)).rows;const bySku=new Map<string,Record<string,number>>();for(const r of stalls){if(!bySku.has(r.sku))bySku.set(r.sku,{});bySku.get(r.sku)![r.stall]=r.quantity;}return books.map((b:any)=>({sku:b.sku,title:b.title,language:b.language,godown_qty:b.godown_qty,stall_qty:b.stall_qty,stall_quantities:bySku.get(b.sku)||{},selling_price_rupees:null,book_id:b.id}));}
- @Post('staff') async staff(@Headers('authorization') h:string,@Body() b:any){admin(await auth(h));const p=str(b.password,256);let role=b.role==='staff'?'seller':b.role;if(p.length<12||!['godown_manager','stall_manager','seller','auditor'].includes(role)||!Array.isArray(b.locationIds)||b.locationIds.length>100)throw new BadRequestException();const rate=b.incentiveRateBps===undefined||b.incentiveRateBps===null||b.incentiveRateBps===''?null:qty(b.incentiveRateBps,0);if(rate!==null&&rate>10000)throw new BadRequestException('Invalid incentive rate');const display=b.displayName?str(b.displayName,120):null;const code=b.employeeCode?str(b.employeeCode,40):null;return tx(async c=>{const r=(await c.query('INSERT INTO staff(username,password_hash,role,display_name,employee_code,incentive_rate_bps) VALUES($1,$2,$3,$4,$5,$6) RETURNING id,username,role,display_name,employee_code,incentive_rate_bps',[str(b.username,100),password(p),role,display,code,rate])).rows[0];for(const l of new Set(b.locationIds.map(uuid))){if(!(await c.query("SELECT 1 FROM locations WHERE id=$1 AND active",[l])).rowCount)throw new BadRequestException('Invalid location');await c.query('INSERT INTO staff_locations VALUES($1,$2)',[r.id,l]);}return r;});}
+ @Post('staff') async staff(@Headers('authorization') h:string,@Body() b:any){admin(await auth(h));const p=str(b.password,256);let role=b.role==='staff'?'seller':b.role;if(p.length<12||!['godown_manager','stall_manager','seller','auditor'].includes(role)||!Array.isArray(b.locationIds)||b.locationIds.length>100)throw new BadRequestException();const rate=b.incentiveRateBps===undefined||b.incentiveRateBps===null||b.incentiveRateBps===''?null:qty(b.incentiveRateBps,0);if(rate!==null&&rate>10000)throw new BadRequestException('Invalid incentive rate');const profile=parseStaffProfile(b);const display=profile.fullName||(b.displayName?str(b.displayName,120):null);const code=b.employeeCode?str(b.employeeCode,40):null;return tx(async c=>{const r=(await c.query('INSERT INTO staff(username,password_hash,role,display_name,employee_code,incentive_rate_bps) VALUES($1,$2,$3,$4,$5,$6) RETURNING id,username,role,display_name,employee_code,incentive_rate_bps',[str(b.username,100),password(p),role,display,code,rate])).rows[0];for(const l of new Set(b.locationIds.map(uuid))){if(!(await c.query("SELECT 1 FROM locations WHERE id=$1 AND active",[l])).rowCount)throw new BadRequestException('Invalid location');await c.query('INSERT INTO staff_locations VALUES($1,$2)',[r.id,l]);}if(!profile.fullName&&display)profile.fullName=display;await upsertStaffProfile(c,r.id,profile);return r;});}
+ @Post('staff/update') async staffUpdate(@Headers('authorization') h:string,@Body() b:any){const a=await auth(h);admin(a);const worker=uuid(b.staffId);return operation(a,b,'staffUpdate',async(c,id)=>{const cur=(await c.query("SELECT * FROM staff WHERE id=$1 AND role<>'super_admin'",[worker])).rows[0];if(!cur)throw new BadRequestException('Invalid employee');let role=b.role===undefined?cur.role:(b.role==='staff'?'seller':b.role);if(!['godown_manager','stall_manager','seller','auditor'].includes(role))throw new BadRequestException('Invalid role');const profile=parseStaffProfile(b);const display=profile.fullName||(b.displayName!==undefined?(b.displayName?str(b.displayName,120):null):cur.display_name);const code=b.employeeCode!==undefined?(b.employeeCode?str(b.employeeCode,40):null):cur.employee_code;const rate=b.incentiveRateBps===undefined?cur.incentive_rate_bps:(b.incentiveRateBps===null||b.incentiveRateBps===''?null:qty(b.incentiveRateBps,0));if(rate!==null&&rate>10000)throw new BadRequestException('Invalid incentive rate');if(b.password){const p=str(b.password,256);if(p.length<12)throw new BadRequestException('Password must be 12+ characters');await c.query('UPDATE staff SET password_hash=$2 WHERE id=$1',[worker,password(p)]);}await c.query('UPDATE staff SET role=$2,display_name=$3,employee_code=$4,incentive_rate_bps=$5 WHERE id=$1',[worker,role,display,code,rate]);if(Array.isArray(b.locationIds)){if(b.locationIds.length>100)throw new BadRequestException();const ids=[...new Set<string>(b.locationIds.map(uuid))];await c.query('DELETE FROM staff_locations WHERE staff_id=$1',[worker]);for(const l of ids){if(!(await c.query('SELECT 1 FROM locations WHERE id=$1 AND active',[l])).rowCount)throw new BadRequestException('Invalid location');await c.query('INSERT INTO staff_locations VALUES($1,$2)',[worker,l]);}}if(!profile.fullName&&display)profile.fullName=display;await upsertStaffProfile(c,worker,profile);return {id,staffId:worker};});}
  @Post('staff/locations') async staffLocations(@Headers('authorization') h:string,@Body() b:any){const a=await auth(h);admin(a);const worker=uuid(b.staffId);if(!Array.isArray(b.locationIds)||b.locationIds.length>100)throw new BadRequestException();const ids=[...new Set<string>(b.locationIds.map(uuid))];return operation(a,b,'staffLocations',async(c,id)=>{const s=(await c.query("SELECT id,role FROM staff WHERE id=$1 AND role<>'super_admin'",[worker])).rows[0];if(!s)throw new BadRequestException('Invalid employee');await c.query('DELETE FROM staff_locations WHERE staff_id=$1',[worker]);for(const l of ids){if(!(await c.query('SELECT 1 FROM locations WHERE id=$1 AND active',[l])).rowCount)throw new BadRequestException('Invalid location');await c.query('INSERT INTO staff_locations VALUES($1,$2)',[worker,l]);}return {id,staffId:worker,locationIds:ids};});}
  @Post('staff/active') async staffActive(@Headers('authorization') h:string,@Body() b:any){const a=await auth(h);admin(a);const worker=uuid(b.staffId);if(typeof b.active!=='boolean')throw new BadRequestException('active required');return operation(a,b,'staffActive',async(c,id)=>{if(worker===a.id)throw new BadRequestException('Cannot deactivate yourself');const r=await c.query("UPDATE staff SET active=$2 WHERE id=$1 AND role<>'super_admin' RETURNING id,username,active",[worker,b.active]);if(!r.rowCount)throw new BadRequestException('Invalid employee');return {id,staff:r.rows[0]};});}
  @Post('locations/active') async locationActive(@Headers('authorization') h:string,@Body() b:any){const a=await auth(h);admin(a);const loc=uuid(b.locationId);if(typeof b.active!=='boolean')throw new BadRequestException('active required');return operation(a,b,'locationActive',async(c,id)=>{const r=await c.query('UPDATE locations SET active=$2 WHERE id=$1 RETURNING *',[loc,b.active]);if(!r.rowCount)throw new BadRequestException('Invalid location');return {id,location:r.rows[0]};});}
@@ -55,10 +80,77 @@ export class CoreApi {
       WHERE $2 IN ('super_admin','auditor') OR EXISTS(SELECT 1 FROM staff_locations x WHERE x.location_id=s.location_id AND x.staff_id=$1)`,[a.id,a.role])).rows;}
  @Post('receipts') async receipt(@Headers('authorization') h:string,@Body() b:any){const a=await auth(h),l=uuid(b.locationId),book=uuid(b.bookId),q=qty(b.quantity);return operation(a,b,'receipt',async(c,id)=>{await access(c,a,l,['godown_manager']);await location(c,l,'godown');await move(c,a,l,book,q,'receipt',id);return {id};});}
  @Post('transfers') async dispatch(@Headers('authorization') h:string,@Body() b:any){const a=await auth(h),s=uuid(b.sourceId),d=uuid(b.destinationId),book=uuid(b.bookId),q=qty(b.quantity);return operation(a,b,'dispatch',async(c,id)=>{await access(c,a,s,['godown_manager']);await location(c,s,'godown');await location(c,d,'stall');await c.query('INSERT INTO transfers(id,source_id,destination_id,created_by) VALUES($1,$2,$3,$4)',[id,s,d,a.id]);await c.query('INSERT INTO transfer_lines(transfer_id,book_id,dispatched) VALUES($1,$2,$3)',[id,book,q]);await move(c,a,s,book,-q,'dispatch',id);return {id};});}
- @Get('staff') async listStaff(@Headers('authorization') h:string){const a=await auth(h);if(!['super_admin','stall_manager','auditor'].includes(a.role))throw new ForbiddenException();return (await pool.query("SELECT s.id,s.username,s.display_name,s.employee_code,s.role,s.active,CASE WHEN $2 IN ('super_admin','auditor') THEN s.incentive_rate_bps ELSE NULL END AS incentive_rate_bps,ARRAY(SELECT location_id FROM staff_locations WHERE staff_id=s.id) AS location_ids,ARRAY(SELECT l.name FROM staff_locations x JOIN locations l ON l.id=x.location_id WHERE x.staff_id=s.id ORDER BY l.name) AS location_names FROM staff s WHERE $2 IN ('super_admin','auditor') OR EXISTS(SELECT 1 FROM staff_locations x JOIN staff_locations y ON x.location_id=y.location_id WHERE x.staff_id=$1 AND y.staff_id=s.id) ORDER BY username",[a.id,a.role])).rows;}
- @Get('shifts') async shifts(@Headers('authorization') h:string){const a=await auth(h);return (await pool.query("SELECT s.*,l.name AS location_name,ARRAY(SELECT staff_id FROM shift_members WHERE shift_id=s.id) AS member_ids,ARRAY(SELECT w.username FROM shift_members m JOIN staff w ON w.id=m.staff_id WHERE m.shift_id=s.id ORDER BY w.username) AS member_usernames FROM shifts s JOIN locations l ON l.id=s.location_id WHERE $2 IN ('super_admin','auditor') OR EXISTS(SELECT 1 FROM staff_locations x WHERE x.staff_id=$1 AND x.location_id=s.location_id) ORDER BY starts_at DESC LIMIT 500",[a.id,a.role])).rows;}
+ @Get('staff') async listStaff(@Headers('authorization') h:string){const a=await auth(h);if(!['super_admin','stall_manager','auditor'].includes(a.role))throw new ForbiddenException();const rows=(await pool.query(`SELECT s.id,s.username,s.display_name,s.employee_code,s.role,s.active,
+      CASE WHEN $2 IN ('super_admin','auditor') THEN s.incentive_rate_bps ELSE NULL END AS incentive_rate_bps,
+      ARRAY(SELECT location_id FROM staff_locations WHERE staff_id=s.id) AS location_ids,
+      ARRAY(SELECT l.name FROM staff_locations x JOIN locations l ON l.id=x.location_id WHERE x.staff_id=s.id ORDER BY l.name) AS location_names,
+      ${STAFF_PROFILE_COLS}
+      FROM staff s LEFT JOIN staff_profiles p ON p.staff_id=s.id
+      WHERE $2 IN ('super_admin','auditor') OR EXISTS(SELECT 1 FROM staff_locations x JOIN staff_locations y ON x.location_id=y.location_id WHERE x.staff_id=$1 AND y.staff_id=s.id)
+      ORDER BY COALESCE(p.full_name,s.display_name,s.username)`,[a.id,a.role])).rows;
+   return rows.map(mapStaffRow);}
+ @Get('shifts') async shifts(@Headers('authorization') h:string){const a=await auth(h);return (await pool.query(`SELECT s.*,l.name AS location_name,
+      ARRAY(SELECT staff_id FROM shift_members WHERE shift_id=s.id) AS member_ids,
+      ARRAY(SELECT w.username FROM shift_members m JOIN staff w ON w.id=m.staff_id WHERE m.shift_id=s.id ORDER BY w.username) AS member_usernames,
+      ARRAY(SELECT COALESCE(p.full_name,w.display_name,w.username) FROM shift_members m JOIN staff w ON w.id=m.staff_id LEFT JOIN staff_profiles p ON p.staff_id=w.id WHERE m.shift_id=s.id ORDER BY COALESCE(p.full_name,w.display_name,w.username)) AS member_names
+    FROM shifts s JOIN locations l ON l.id=s.location_id
+    WHERE $2 IN ('super_admin','auditor') OR EXISTS(SELECT 1 FROM staff_locations x WHERE x.staff_id=$1 AND x.location_id=s.location_id)
+    ORDER BY starts_at DESC LIMIT 500`,[a.id,a.role])).rows;}
  @Post('shifts') async schedule(@Headers('authorization') h:string,@Body() b:any){const a=await auth(h),l=uuid(b.locationId);const start=str(b.startsAt),end=str(b.endsAt),day=str(b.businessDate);if(!/^\d{4}-\d{2}-\d{2}$/.test(day)||!Number.isFinite(Date.parse(start))||!Number.isFinite(Date.parse(end))||Date.parse(end)<=Date.parse(start)||!/(Z|[+-]\d\d:\d\d)$/.test(start)||!/(Z|[+-]\d\d:\d\d)$/.test(end))throw new BadRequestException('Invalid shift times');return operation(a,b,'schedule',async(c,id)=>{await access(c,a,l,['stall_manager']);await location(c,l,'stall');await c.query('SELECT id FROM locations WHERE id=$1 FOR UPDATE',[l]);if((await c.query('SELECT 1 FROM daily_closings WHERE location_id=$1 AND business_date=$2',[l,day])).rowCount)throw new ConflictException('Day closed');if((await c.query("SELECT 1 FROM shifts WHERE location_id=$1 AND status<>'cancelled' AND starts_at<$3 AND ends_at>$2",[l,start,end])).rowCount)throw new ConflictException('Overlapping shift');await c.query('INSERT INTO shifts(id,location_id,business_date,starts_at,ends_at) VALUES($1,$2,$3,$4,$5)',[id,l,day,start,end]);return {id};});}
- @Post('shifts/members') async members(@Headers('authorization') h:string,@Body() b:any){const a=await auth(h),sid=uuid(b.shiftId);if(!Array.isArray(b.staffIds)||!b.staffIds.length||b.staffIds.length>100)throw new BadRequestException();const ids=[...new Set<string>(b.staffIds.map(uuid))];return operation(a,b,'members',async(c,id)=>{const s=await lockedShift(c,a,sid);if(s.status!=='scheduled')throw new ConflictException('Membership locked');await c.query('DELETE FROM shift_members WHERE shift_id=$1',[sid]);for(const worker of ids)await c.query('INSERT INTO shift_members VALUES($1,$2)',[sid,worker]);return {id,shiftId:sid};});}
+ /** Replace shift members; allowed on scheduled and open shifts for emergency reassignment. */
+ @Post('shifts/members') async members(@Headers('authorization') h:string,@Body() b:any){const a=await auth(h),sid=uuid(b.shiftId);if(!Array.isArray(b.staffIds)||b.staffIds.length>100)throw new BadRequestException();const ids=[...new Set<string>((b.staffIds as any[]).map(uuid))];return operation(a,b,'members',async(c,id)=>{const s=await lockedShift(c,a,sid);if(s.status!=='scheduled'&&s.status!=='open')throw new ConflictException('Membership locked');if((await c.query("SELECT 1 FROM shifts WHERE id=$1 AND business_date<(now() AT TIME ZONE 'Asia/Kolkata')::date",[sid])).rowCount)throw new ConflictException(PAST_LOCKED);await replaceShiftMembers(c,s,ids);return {id,shiftId:sid,staffIds:ids};});}
+ /** One-shot allocate: grant stall ACL, create shift if needed, set members. */
+ @Post('shifts/allocate') async allocate(@Headers('authorization') h:string,@Body() b:any){
+   const a=await auth(h),l=uuid(b.locationId);
+   const start=str(b.startsAt),end=str(b.endsAt),day=str(b.businessDate);
+   if(!Array.isArray(b.staffIds)||b.staffIds.length>100)throw new BadRequestException();
+   if(!/^\d{4}-\d{2}-\d{2}$/.test(day)||!Number.isFinite(Date.parse(start))||!Number.isFinite(Date.parse(end))||Date.parse(end)<=Date.parse(start)||!/(Z|[+-]\d\d:\d\d)$/.test(start)||!/(Z|[+-]\d\d:\d\d)$/.test(end))throw new BadRequestException('Invalid shift times');
+   if(day<istToday())throw new ConflictException(PAST_LOCKED);
+   const ids=[...new Set<string>((b.staffIds as any[]).map(uuid))];
+   return operation(a,b,'allocate',async(c,id)=>{
+     await access(c,a,l,['stall_manager']);
+     await location(c,l,'stall');
+     await c.query('SELECT id FROM locations WHERE id=$1 FOR UPDATE',[l]);
+     if((await c.query('SELECT 1 FROM daily_closings WHERE location_id=$1 AND business_date=$2',[l,day])).rowCount)throw new ConflictException('Day closed');
+     for(const worker of ids){
+       const w=(await c.query("SELECT id,role,active FROM staff WHERE id=$1 AND role IN ('seller','stall_manager')",[worker])).rows[0];
+       if(!w||!w.active)throw new BadRequestException('Invalid employee');
+       await c.query('INSERT INTO staff_locations VALUES($1,$2) ON CONFLICT DO NOTHING',[worker,l]);
+     }
+     let shift=(await c.query(
+       "SELECT * FROM shifts WHERE location_id=$1 AND status IN ('scheduled','open') AND starts_at<$3 AND ends_at>$2 ORDER BY starts_at LIMIT 1 FOR UPDATE",
+       [l,start,end]
+     )).rows[0];
+     if(!shift){
+       if(!ids.length)return {id,shiftId:null,locationId:l,businessDate:day,status:null,staffIds:[],memberIds:[],memberNames:[],memberUsernames:[]};
+       if((await c.query("SELECT 1 FROM shifts WHERE location_id=$1 AND status<>'cancelled' AND starts_at<$3 AND ends_at>$2",[l,start,end])).rowCount)
+         throw new ConflictException('Overlapping shift');
+       await c.query('INSERT INTO shifts(id,location_id,business_date,starts_at,ends_at) VALUES($1,$2,$3,$4,$5)',[id,l,day,start,end]);
+       shift=(await c.query('SELECT * FROM shifts WHERE id=$1 FOR UPDATE',[id])).rows[0];
+     }
+     if(shift.status!=='scheduled'&&shift.status!=='open')throw new ConflictException('Membership locked');
+     // Prevent same person on another stall in the same time window.
+     if(ids.length){
+       const clash=(await c.query(
+         `SELECT DISTINCT w.username FROM shift_members m
+          JOIN shifts s ON s.id=m.shift_id
+          JOIN staff w ON w.id=m.staff_id
+          WHERE m.staff_id = ANY($1::uuid[]) AND s.id<>$2 AND s.status IN ('scheduled','open')
+            AND s.starts_at < $4 AND s.ends_at > $3`,
+         [ids,shift.id,start,end]
+       )).rows;
+       if(clash.length)throw new ConflictException(`Already allocated: ${clash.map((r:any)=>r.username).join(', ')}`);
+     }
+     await replaceShiftMembers(c,shift,ids);
+     const members=(await c.query(
+       `SELECT ARRAY(SELECT staff_id FROM shift_members WHERE shift_id=$1) AS member_ids,
+               ARRAY(SELECT COALESCE(p.full_name,w.display_name,w.username) FROM shift_members m JOIN staff w ON w.id=m.staff_id LEFT JOIN staff_profiles p ON p.staff_id=w.id WHERE m.shift_id=$1 ORDER BY COALESCE(p.full_name,w.display_name,w.username)) AS member_names,
+               ARRAY(SELECT w.username FROM shift_members m JOIN staff w ON w.id=m.staff_id WHERE m.shift_id=$1 ORDER BY w.username) AS member_usernames`,
+       [shift.id]
+     )).rows[0];
+     return {id,shiftId:shift.id,locationId:l,businessDate:day,status:shift.status,staffIds:ids,memberIds:members.member_ids,memberNames:members.member_names,memberUsernames:members.member_usernames};
+   });
+ }
  @Post('incentive-rules') async rule(@Headers('authorization') h:string,@Body() b:any){const a=await auth(h);admin(a);const rate=qty(b.rateBps,0);if(rate>10000)throw new BadRequestException();return operation(a,b,'rule',async(c,id)=>{await c.query('INSERT INTO incentive_rules(id,rate_bps,effective_from,created_by) VALUES($1,$2,$3,$4)',[id,rate,str(b.effectiveFrom),a.id]);return {id};});}
  @Post('staff/incentive-rate') async staffRate(@Headers('authorization') h:string,@Body() b:any){const a=await auth(h);admin(a);const worker=uuid(b.staffId),rate=b.rateBps===null?null:qty(b.rateBps,0);if(rate!==null&&rate>10000)throw new BadRequestException('Invalid rate');return operation(a,b,'staffRate',async(c,id)=>{const r=await c.query("UPDATE staff SET incentive_rate_bps=$2 WHERE id=$1 AND role IN ('seller','stall_manager') RETURNING id",[worker,rate]);if(!r.rowCount)throw new BadRequestException('Invalid employee');return {id,staffId:worker,rateBps:rate};});}
  @Post('shifts/open') async open(@Headers('authorization') h:string,@Body() b:any){const a=await auth(h),sid=uuid(b.shiftId);return operation(a,b,'open',async(c,id)=>{const s=await lockedShift(c,a,sid);if(s.status!=='scheduled')throw new ConflictException('Not scheduled');const r=(await c.query('SELECT * FROM incentive_rules WHERE effective_from<=$1 ORDER BY effective_from DESC LIMIT 1',[s.business_date])).rows[0];if(!r)throw new ConflictException('Configure incentive rate first');if((await c.query("SELECT 1 FROM shift_members m JOIN staff w ON w.id=m.staff_id WHERE m.shift_id=$1 AND (NOT w.active OR w.role NOT IN ('seller','stall_manager') OR NOT EXISTS(SELECT 1 FROM staff_locations x WHERE x.staff_id=w.id AND x.location_id=$2))",[sid,s.location_id])).rowCount)throw new ConflictException('Invalid worker assignment');await c.query("INSERT INTO shift_member_rates(shift_id,staff_id,rate_bps) SELECT m.shift_id,m.staff_id,COALESCE(w.incentive_rate_bps,$2) FROM shift_members m JOIN staff w ON w.id=m.staff_id WHERE m.shift_id=$1",[sid,r.rate_bps]);await c.query("UPDATE shifts SET status='open',incentive_rule_id=$2,rate_bps=$3 WHERE id=$1",[sid,r.id,r.rate_bps]);return {id,shiftId:sid};});}

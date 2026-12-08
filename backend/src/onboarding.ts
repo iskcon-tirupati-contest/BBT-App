@@ -119,6 +119,7 @@ export class OnboardingApi {
         const s = (await c.query('INSERT INTO staff(username,password_hash,role,display_name,employee_code) VALUES($1,$2,$3,$4,$5) RETURNING id',
           [v.username, password(v.pass), v.role, v.display, v.code])).rows[0];
         for (const l of v.locationIds) await c.query('INSERT INTO staff_locations VALUES($1,$2)', [s.id, l]);
+        await c.query('INSERT INTO staff_profiles(staff_id, full_name) VALUES($1,$2) ON CONFLICT DO NOTHING', [s.id, v.display || v.username]);
         created.push({ id: s.id, username: v.username, role: v.role, locations: v.locationIds.length });
       }
       return { id, ok: true, created, errors: [] };
