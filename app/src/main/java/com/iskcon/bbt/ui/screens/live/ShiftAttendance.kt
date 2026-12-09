@@ -15,6 +15,7 @@ import android.location.LocationManager
 import android.os.Build
 import android.os.CancellationSignal
 import android.os.Looper
+import android.os.SystemClock
 import android.util.Base64
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -372,35 +373,67 @@ private fun CashCountDialog(s: JSONObject, exp: JSONObject, onCancel: () -> Unit
 @Suppress("DEPRECATION")
 internal fun isMock(l: Location): Boolean = if (Build.VERSION.SDK_INT >= 31) l.isMock else l.isFromMockProvider
 
+private fun ageMs(l: Location): Long = (SystemClock.elapsedRealtimeNanos() - l.elapsedRealtimeNanos) / 1_000_000
+
+/** True when [n] should replace [o]: real over mock, much newer, or at least as accurate. */
+internal fun betterFix(n: Location, o: Location?): Boolean = when {
+    o == null -> true
+    isMock(o) && !isMock(n) -> true
+    !isMock(o) && isMock(n) -> false
+    ageMs(o) - ageMs(n) > 30_000 -> true
+    else -> n.accuracy <= o.accuracy + 5f
+}
+
+internal fun locationEnabled(ctx: Context): Boolean {
+    val lm = ctx.getSystemService(LocationManager::class.java) ?: return false
+    return if (Build.VERSION.SDK_INT >= 28) lm.isLocationEnabled
+    else listOf(LocationManager.GPS_PROVIDER, LocationManager.NETWORK_PROVIDER).any { runCatching { lm.isProviderEnabled(it) }.getOrDefault(false) }
+}
+
+/**
+ * Listen to every location source the phone has (fused, GPS, mobile network / Wi-Fi) and report each fix.
+ * Indoors or under a stall roof GPS alone often finds nothing; the network source answers within seconds.
+ * A last-known fix under 2 minutes old is reported first so the button is usable straight away.
+ * Returns a function that stops listening.
+ */
 @SuppressLint("MissingPermission")
-internal suspend fun currentFix(ctx: Context): Location? {
-    val lm = ctx.getSystemService(LocationManager::class.java) ?: return null
-    val provider = when {
-        lm.isProviderEnabled(LocationManager.GPS_PROVIDER) -> LocationManager.GPS_PROVIDER
-        lm.isProviderEnabled(LocationManager.NETWORK_PROVIDER) -> LocationManager.NETWORK_PROVIDER
-        else -> return null
+internal fun startLocationWatch(ctx: Context, onFix: (Location) -> Unit): () -> Unit {
+    val lm = ctx.getSystemService(LocationManager::class.java) ?: return {}
+    val all = runCatching { lm.allProviders }.getOrDefault(emptyList())
+    val providers = buildList {
+        if (Build.VERSION.SDK_INT >= 31 && LocationManager.FUSED_PROVIDER in all) add(LocationManager.FUSED_PROVIDER)
+        add(LocationManager.GPS_PROVIDER)
+        add(LocationManager.NETWORK_PROVIDER)
+    }.filter { it in all && runCatching { lm.isProviderEnabled(it) }.getOrDefault(false) }
+    providers.forEach { p ->
+        runCatching { lm.getLastKnownLocation(p) }.getOrNull()?.takeIf { ageMs(it) < 120_000 }?.let(onFix)
     }
-    val fresh = withTimeoutOrNull(25_000) {
-        suspendCancellableCoroutine<Location?> { cont ->
-            if (Build.VERSION.SDK_INT >= 30) {
-                val signal = CancellationSignal()
-                cont.invokeOnCancellation { signal.cancel() }
-                lm.getCurrentLocation(provider, signal, ctx.mainExecutor) { cont.resume(it) }
-            } else {
-                val listener = object : LocationListener {
-                    override fun onLocationChanged(l: Location) { if (cont.isActive) cont.resume(l) }
-                    @Deprecated("Deprecated in Java") override fun onStatusChanged(p: String?, s: Int, e: android.os.Bundle?) {}
-                    override fun onProviderEnabled(p: String) {}
-                    override fun onProviderDisabled(p: String) {}
-                }
-                cont.invokeOnCancellation { lm.removeUpdates(listener) }
-                @Suppress("DEPRECATION") lm.requestSingleUpdate(provider, listener, Looper.getMainLooper())
+    val listener = object : LocationListener {
+        override fun onLocationChanged(l: Location) = onFix(l)
+        @Deprecated("Deprecated in Java") override fun onStatusChanged(p: String?, s: Int, e: android.os.Bundle?) {}
+        override fun onProviderEnabled(p: String) {}
+        override fun onProviderDisabled(p: String) {}
+    }
+    providers.forEach { p -> runCatching { lm.requestLocationUpdates(p, 1000L, 0f, listener, Looper.getMainLooper()) } }
+    return { runCatching { lm.removeUpdates(listener) } }
+}
+
+/** One good fix for pinning a stall: waits up to 20 s for ±30 m or better, else returns the best seen. */
+internal suspend fun currentFix(ctx: Context): Location? {
+    var best: Location? = null
+    val stop = withContext(Dispatchers.Main) { startLocationWatch(ctx) { l -> if (betterFix(l, best)) best = l } }
+    try {
+        withTimeoutOrNull(20_000) {
+            while (true) {
+                val b = best
+                if (b != null && !isMock(b) && b.accuracy <= 30f) break
+                delay(500)
             }
         }
+    } finally {
+        withContext(Dispatchers.Main) { stop() }
     }
-    if (fresh != null) return fresh
-    // Only a very recent last-known fix is acceptable (indoors GPS can be slow).
-    return lm.getLastKnownLocation(provider)?.takeIf { System.currentTimeMillis() - it.time < 60_000 }
+    return best
 }
 
 private fun processPhoto(proxy: ImageProxy, stampLines: List<String>): Bitmap {
@@ -456,26 +489,41 @@ private fun ShiftCameraScreen(
     val scope = rememberCoroutineScope()
     fun has(p: String) = ContextCompat.checkSelfPermission(context, p) == PackageManager.PERMISSION_GRANTED
     var camOk by remember { mutableStateOf(has(Manifest.permission.CAMERA)) }
-    var gpsOk by remember { mutableStateOf(has(Manifest.permission.ACCESS_FINE_LOCATION)) }
+    var gpsOk by remember { mutableStateOf(has(Manifest.permission.ACCESS_FINE_LOCATION) || has(Manifest.permission.ACCESS_COARSE_LOCATION)) }
+    var precise by remember { mutableStateOf(has(Manifest.permission.ACCESS_FINE_LOCATION)) }
     val launcher = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { r ->
         camOk = r[Manifest.permission.CAMERA] ?: camOk
-        gpsOk = r[Manifest.permission.ACCESS_FINE_LOCATION] ?: gpsOk
+        precise = r[Manifest.permission.ACCESS_FINE_LOCATION] ?: precise
+        gpsOk = precise || (r[Manifest.permission.ACCESS_COARSE_LOCATION] ?: gpsOk)
     }
     LaunchedEffect(Unit) { if (!camOk || !gpsOk) launcher.launch(arrayOf(Manifest.permission.CAMERA, Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION)) }
     androidx.activity.compose.BackHandler(onBack = onCancel)
 
     var fix by remember { mutableStateOf<Location?>(null) }
-    var gpsState by remember { mutableStateOf("Getting your location…") }
     var gpsTry by remember { mutableIntStateOf(0) }
-    LaunchedEffect(gpsOk, gpsTry) {
-        if (!gpsOk) { gpsState = "Allow location to continue"; return@LaunchedEffect }
-        gpsState = "Getting your location…"
-        val l = currentFix(context)
-        fix = l
-        gpsState = when {
-            l == null -> "Location not found. Turn on GPS and tap retry."
-            isMock(l) -> "Fake GPS detected. Turn off mock location apps."
-            else -> "Location ±${l.accuracy.toInt()} m"
+    var searchingLong by remember { mutableStateOf(false) }
+    var locOn by remember { mutableStateOf(locationEnabled(context)) }
+    // Re-check "Location" after the user comes back from Settings.
+    LaunchedEffect(gpsTry) { while (true) { locOn = locationEnabled(context); delay(2000) } }
+    DisposableEffect(gpsOk, locOn, gpsTry) {
+        val stop = if (gpsOk && locOn) startLocationWatch(context) { l -> if (betterFix(l, fix)) fix = l } else ({})
+        onDispose { stop() }
+    }
+    LaunchedEffect(gpsOk, locOn, gpsTry) { searchingLong = false; delay(20_000); searchingLong = fix == null }
+    val gpsState = when {
+        !gpsOk -> "Allow location to continue"
+        !locOn -> "Location is off. Tap to turn it on."
+        fix == null && searchingLong -> "Still searching… step out from under the roof, or tap to retry"
+        fix == null -> "Getting your location…"
+        isMock(fix!!) -> "Fake GPS detected. Turn off mock location apps."
+        !precise && fix!!.accuracy > 200f -> "Approximate only (±${fix!!.accuracy.toInt()} m). Tap and allow Precise location."
+        else -> "Location ±${fix!!.accuracy.toInt()} m"
+    }
+    fun fixLocation() {
+        when {
+            !gpsOk || (!precise && (fix?.accuracy ?: 999f) > 200f) -> launcher.launch(arrayOf(Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION))
+            !locOn -> runCatching { context.startActivity(android.content.Intent(android.provider.Settings.ACTION_LOCATION_SOURCE_SETTINGS).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)) }
+            else -> { fix = null; gpsTry++ }
         }
     }
 
@@ -505,7 +553,7 @@ private fun ShiftCameraScreen(
 
     val stall = action.shift.optString("locationName")
     val title = if (action.closing) "Close Shift" else "Open Shift"
-    val usable = fix != null && !isMock(fix!!)
+    val usable = fix != null && !isMock(fix!!) && (precise || fix!!.accuracy <= 200f)
 
     fun takePhoto() {
         val l = fix ?: return
@@ -543,15 +591,15 @@ private fun ShiftCameraScreen(
                 IconButton(onClick = onCancel, enabled = !submitting) { Icon(Icons.Filled.Close, contentDescription = "Cancel", tint = Color.White) }
             }
             Spacer(Modifier.height(8.dp))
-            Surface(shape = RoundedCornerShape(50), color = if (usable) Success.copy(alpha = 0.85f) else Color.White.copy(alpha = 0.18f)) {
+            Surface(
+                shape = RoundedCornerShape(50), color = if (usable) Success.copy(alpha = 0.85f) else Color.White.copy(alpha = 0.18f),
+                modifier = Modifier.bouncyClick(enabled = !usable || searchingLong) { fixLocation() }
+            ) {
                 Row(Modifier.padding(horizontal = 12.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
                     Icon(Icons.Filled.LocationOn, contentDescription = null, tint = Color.White, modifier = Modifier.size(16.dp))
                     Text(" $gpsState", color = Color.White, style = MaterialTheme.typography.labelMedium)
-                    if (!usable && gpsOk && gpsState.startsWith("Getting").not()) {
-                        Spacer(Modifier.width(6.dp))
-                        Icon(Icons.Filled.Refresh, contentDescription = "Retry location", tint = Color.White, modifier = Modifier.size(18.dp).bouncyClick { gpsTry++ })
-                    }
-                    if (gpsState.startsWith("Getting")) { Spacer(Modifier.width(8.dp)); CircularProgressIndicator(Modifier.size(14.dp), color = Color.White, strokeWidth = 2.dp) }
+                    if (gpsOk && locOn && fix == null && !searchingLong) { Spacer(Modifier.width(8.dp)); CircularProgressIndicator(Modifier.size(14.dp), color = Color.White, strokeWidth = 2.dp) }
+                    else if (!usable) { Spacer(Modifier.width(6.dp)); Icon(Icons.Filled.Refresh, contentDescription = "Fix location", tint = Color.White, modifier = Modifier.size(18.dp)) }
                 }
             }
             if (error.isNotEmpty()) Text(error, color = Color(0xFFFF9C9C), style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(top = 6.dp))
