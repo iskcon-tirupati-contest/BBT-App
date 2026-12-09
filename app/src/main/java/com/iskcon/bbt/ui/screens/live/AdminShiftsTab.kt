@@ -78,6 +78,7 @@ import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.DarkMode
 import androidx.compose.material.icons.filled.Error
 import androidx.compose.material.icons.filled.Groups
+import androidx.compose.material.icons.filled.HowToReg
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.PersonAdd
 import androidx.compose.material.icons.filled.Refresh
@@ -161,7 +162,7 @@ private enum class DayShift(val label: String, val range: String, val start: Str
 }
 
 private enum class AllocView(val label: String, val icon: ImageVector) {
-    Stalls("Stalls", Icons.Filled.Storefront), Staff("Staff", Icons.Filled.Groups), Summary("Summary", Icons.Filled.BarChart)
+    Stalls("Stalls", Icons.Filled.Storefront), Staff("Staff", Icons.Filled.Groups), Summary("Summary", Icons.Filled.BarChart), Attendance("Attendance", Icons.Filled.HowToReg)
 }
 
 private data class StallTile(
@@ -287,6 +288,9 @@ fun AdminShiftsTab(
                 }
                 AllocView.Summary -> item(span = { GridItemSpan(maxLineSpan) }) {
                     SummaryTable(tilesFor(DayShift.Morning), tilesFor(DayShift.Evening))
+                }
+                AllocView.Attendance -> item(span = { GridItemSpan(maxLineSpan) }) {
+                    AttendanceBoard(session, selectedDate) { iso -> runCatching { (istHour(iso) < 14) == (dayShift == DayShift.Morning) }.getOrDefault(true) }
                 }
             }
 
@@ -566,7 +570,7 @@ private fun ShiftCard(kind: DayShift, selected: Boolean, staffCount: Int, modifi
 @Composable
 private fun SegmentedTabs(selected: AllocView, onSelect: (AllocView) -> Unit) {
     Surface(shape = RoundedCornerShape(16.dp), color = Color.White, shadowElevation = 3.dp, modifier = Modifier.fillMaxWidth()) {
-        BoxWithConstraints(Modifier.fillMaxWidth().height(50.dp).padding(4.dp)) {
+        BoxWithConstraints(Modifier.fillMaxWidth().height(56.dp).padding(4.dp)) {
             val slot = maxWidth / AllocView.values().size
             val x by animateDpAsState(slot * selected.ordinal, spring(dampingRatio = 0.7f, stiffness = Spring.StiffnessMediumLow), label = "seg")
             Box(Modifier.offset(x = x).width(slot).fillMaxHeight().shadow(4.dp, RoundedCornerShape(12.dp)).clip(RoundedCornerShape(12.dp)).background(Brush.verticalGradient(listOf(NavyMid, NavyDeep))))
@@ -574,12 +578,12 @@ private fun SegmentedTabs(selected: AllocView, onSelect: (AllocView) -> Unit) {
                 AllocView.values().forEach { v ->
                     val on = v == selected
                     val tint by animateColorAsState(if (on) Color.White else Navy, tween(200), label = "segTint")
-                    Row(
+                    Column(
                         Modifier.weight(1f).fillMaxHeight().clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) { onSelect(v) },
-                        horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically
+                        horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center
                     ) {
-                        Icon(v.icon, contentDescription = null, tint = if (on) Gold else Navy, modifier = Modifier.size(20.dp))
-                        Text("  ${v.label}", color = tint, fontWeight = if (on) FontWeight.Bold else FontWeight.Medium)
+                        Icon(v.icon, contentDescription = null, tint = if (on) Gold else Navy, modifier = Modifier.size(18.dp))
+                        Text(v.label, color = tint, style = MaterialTheme.typography.labelSmall, fontWeight = if (on) FontWeight.Bold else FontWeight.Medium, maxLines = 1)
                     }
                 }
             }

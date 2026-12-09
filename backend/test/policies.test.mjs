@@ -21,6 +21,7 @@ for (const [path, heading] of [
 
 test('privacy policy states camera and customer-data practice', async () => {
   const html = await (await fetch(API + '/privacy')).text();
-  assert.match(html, /camera only to scan book barcodes/);
+  assert.match(html, /camera is used to scan book barcodes/);
+  assert.match(html, /does not track location in the background/);
   assert.match(html, /do <strong>not<\/strong> collect customers/);
 });

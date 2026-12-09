@@ -180,6 +180,11 @@ fun LiveScreen() {
 
     suspend fun refreshAll() {
         refreshCore()
+        if (session.canSellRole) {
+            // Today's allocated shift decides the stall: the worker never has to pick it.
+            runCatching { refreshAttendance(session) }
+            attendanceStall(session)?.let { id -> if (session.stallLocations.any { it.optString("id") == id }) session.stallId = id }
+        }
         refreshDashboard()
         session.offline = false
         if (session.canSellRole) OfflineStore.saveCache(offlinePrefs, session)
@@ -509,6 +514,7 @@ fun LiveScreen() {
             onClose = { scanning = false; if (session.cart.isNotEmpty()) LiveSellBridge.showCart = true }
         )
     }
+    if (session.canSellRole) AttendanceHost(session = session, run = ::run, refreshAll = { refreshAll() })
     }
 }
 

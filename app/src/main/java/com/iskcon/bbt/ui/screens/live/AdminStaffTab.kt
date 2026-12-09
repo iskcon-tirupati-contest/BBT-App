@@ -257,7 +257,7 @@ private fun StaffEditor(
         )
         OutlinedTextField(
             password, { password = it },
-            label = { Text(if (creating) "Password (12+)" else "New password (optional)") },
+            label = { Text(if (creating) "Password (8+)" else "New password (optional, 8+)") },
             singleLine = true, visualTransformation = PasswordVisualTransformation(),
             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
             modifier = Modifier.fillMaxWidth()
@@ -335,7 +335,7 @@ private fun StaffEditor(
 
         val canSave = !session.busy && session.pending.isEmpty() &&
             fullName.isNotBlank() &&
-            (if (creating) username.isNotBlank() && password.length >= 12 else (password.isEmpty() || password.length >= 12))
+            (if (creating) username.isNotBlank() && password.length >= 8 else (password.isEmpty() || password.length >= 8))
 
         Button(
             enabled = canSave,

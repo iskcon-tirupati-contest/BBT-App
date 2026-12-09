@@ -50,6 +50,23 @@ suspend fun request(path: String, token: String = "", body: JSONObject? = null):
         }
     }
 
+/** GET raw bytes (attendance photos). */
+suspend fun requestBytes(path: String, token: String): ByteArray =
+    withContext(Dispatchers.IO) {
+        val c = URL(LIVE_API_BASE + path).openConnection() as HttpsURLConnection
+        try {
+            c.connectTimeout = 15000
+            c.readTimeout = 20000
+            c.instanceFollowRedirects = false
+            if (token.isNotEmpty()) c.setRequestProperty("Authorization", "Bearer $token")
+            val status = c.responseCode
+            if (status !in 200..299) throw ApiError(status, (c.errorStream ?: c.inputStream)?.bufferedReader()?.use { it.readText() }.orEmpty())
+            c.inputStream.use { it.readBytes() }
+        } finally {
+            c.disconnect()
+        }
+    }
+
 fun rows(s: String): List<JSONObject> {
     val a = JSONArray(s)
     return (0 until a.length()).map { a.getJSONObject(it) }

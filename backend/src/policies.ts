@@ -11,7 +11,7 @@ function org() {
     address: esc(process.env.POLICY_ADDRESS || 'Tirupati, Andhra Pradesh, India'),
     email: esc(process.env.POLICY_EMAIL || ''),
     phone: esc(process.env.POLICY_PHONE || ''),
-    updated: esc(process.env.POLICY_UPDATED || '2026-12-06'),
+    updated: esc(process.env.POLICY_UPDATED || '2026-12-09'),
   };
 }
 
@@ -69,7 +69,9 @@ prices, the payment method (cash or UPI), the stall and the time. For UPI paymen
 Razorpay, we keep the payment reference and amount returned by Razorpay so the payment can be matched to the sale. UPI payments are processed by
 Razorpay and the customer's bank under their own privacy policies; we never see the customer's UPI PIN or bank account details.</p>
 <h3>Camera</h3>
-<p>The app uses the phone camera only to scan book barcodes. Barcode reading happens on the phone; camera images are not stored or sent to our server.</p>
+<p>The camera is used to scan book barcodes (read on the phone, never stored or sent) and, for staff, to take one photo when opening and one when closing a shift. Those shift photos carry the date, time, stall and GPS position, are stored on our server and are visible only to the temple administration, auditors and the stall manager, to confirm attendance at the stall.</p>
+<h3>Location</h3>
+<p>Staff phones share their GPS position only at the moment of opening or closing a shift, to confirm they are at the stall. The app does not track location in the background or at any other time.</p>
 <h3>Receipts</h3>
 <p>A staff member can share a sale receipt with a customer through the phone's share menu (for example WhatsApp). The receipt contains only the
 sale details listed above. It is sent only when the staff member chooses to share it, to the recipient they choose.</p>

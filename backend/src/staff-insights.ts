@@ -27,17 +27,26 @@ export class StaffInsightsApi {
       `SELECT sh.id, to_char(sh.business_date, 'YYYY-MM-DD') AS day, sh.starts_at, sh.ends_at, sh.status,
               sh.location_id, l.name AS location_name,
               ia.incentive_paise, ia.sales_credit_paise, ia.approved_at,
-              (sh.business_date < ${IST_TODAY} OR sh.ends_at < now()) AS past
+              (sh.business_date < ${IST_TODAY} OR sh.ends_at < now()) AS past,
+              sa.checkin_at, sa.checkout_at, COALESCE(sa.auto_closed, false) AS auto_closed,
+              EXISTS(SELECT 1 FROM shift_attendance x WHERE x.shift_id = sh.id) AS tracked
          FROM shift_members m
          JOIN shifts sh ON sh.id = m.shift_id
          JOIN locations l ON l.id = sh.location_id
          LEFT JOIN incentive_allocations ia ON ia.shift_id = m.shift_id AND ia.staff_id = m.staff_id
+         LEFT JOIN shift_attendance sa ON sa.shift_id = m.shift_id AND sa.staff_id = m.staff_id
         WHERE m.staff_id = $1 AND sh.status <> 'cancelled'
         ORDER BY sh.starts_at DESC`, [id])).rows;
 
-    const worked = shifts.filter(s => s.status === 'open' || s.status === 'closed');
-    const notOpened = shifts.filter(s => s.status === 'scheduled' && s.past);
-    const upcoming = shifts.filter(s => s.status === 'scheduled' && !s.past);
+    // With attendance, a shift counts only if this person opened it and it was not auto-closed;
+    // older manager-run shifts (no attendance at all) count when the shift was opened.
+    const attended = (s: any) => s.checkin_at ? !s.auto_closed : (!s.tracked && (s.status === 'open' || s.status === 'closed'));
+    for (const s of shifts) s.attended = attended(s);
+    const worked = shifts.filter(s => s.attended);
+    const notOpened = shifts.filter(s => !s.attended && s.past);
+    const upcoming = shifts.filter(s => !s.attended && !s.past && !s.checkin_at);
+    let minutes = 0;
+    for (const s of worked) if (s.checkin_at && s.checkout_at) minutes += Math.round((new Date(s.checkout_at).getTime() - new Date(s.checkin_at).getTime()) / 60000);
     const rostered = worked.length + notOpened.length;
 
     const stallMap = new Map<string, { locationId: string; name: string; shifts: number; lastDay: string }>();
@@ -81,7 +90,7 @@ export class StaffInsightsApi {
 
     const shiftOut = (s: any) => ({
       shiftId: s.id, day: s.day, startsAt: s.starts_at, endsAt: s.ends_at, status: s.status,
-      attended: s.status === 'open' || s.status === 'closed',
+      attended: s.attended, checkinAt: s.checkin_at, checkoutAt: s.checkout_at, autoClosed: s.auto_closed,
       locationId: s.location_id, locationName: s.location_name,
       incentivePaise: s.incentive_paise == null ? null : num(s.incentive_paise),
       approved: !!s.approved_at,
@@ -99,6 +108,7 @@ export class StaffInsightsApi {
         shiftsAttended: worked.length,
         shiftsNotOpened: notOpened.length,
         upcomingShifts: upcoming.length,
+        hoursWorked: Math.round(minutes / 6) / 10,
         attendancePct: rostered ? Math.round((worked.length * 1000) / rostered) / 10 : null,
         firstDay: worked.length ? worked[worked.length - 1].day : null,
         lastDay: worked.length ? worked[0].day : null,

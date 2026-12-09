@@ -94,6 +94,7 @@ fun HomeTab(
             style = MaterialTheme.typography.titleMedium, color = Navy, fontWeight = FontWeight.Bold,
             modifier = Modifier.staggerIn(0)
         )
+        if (session.canSellRole) ShiftAttendanceBanner(session, Modifier.staggerIn(1))
         WalletCard(session, dash, estimate, Modifier.staggerIn(1))
 
         if (session.stallLocations.size > 1 || session.stallId.isEmpty()) {

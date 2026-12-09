@@ -52,6 +52,12 @@ class LiveSession {
     var overview by mutableStateOf<JSONObject?>(null)
     var dashboard by mutableStateOf<JSONObject?>(null)
     var incentiveEstimate by mutableStateOf<JSONObject?>(null)
+    /** /attendance/me: my shifts today with Open / Close state. */
+    var attendance by mutableStateOf<JSONObject?>(null)
+    /** Server clock minus phone clock, so buttons unlock on server time even if the phone clock is changed. */
+    var serverOffsetMs by mutableStateOf(0L)
+    /** Open / Close Shift camera in progress (full-screen overlay). */
+    var attendanceAction by mutableStateOf<AttendanceAction?>(null)
     var incentives by mutableStateOf(emptyList<JSONObject>())
     var mySales by mutableStateOf(emptyList<JSONObject>())
     var saleDetail by mutableStateOf<JSONObject?>(null)
@@ -106,6 +112,15 @@ class LiveSession {
             return jsonArrayIds(members).contains(actorId)
         }
 
+    /** False when this shift uses Open Shift and I have not opened it yet (the server refuses my sales then). */
+    val openedMyShift: Boolean
+        get() {
+            val id = openShift?.optString("id") ?: return true
+            val list = attendance?.optJSONArray("shifts") ?: return true
+            val mine = (0 until list.length()).mapNotNull { list.optJSONObject(it) }.firstOrNull { it.optString("shiftId") == id } ?: return true
+            return mine.optString("checkinAt").let { it.isNotBlank() && it != "null" }
+        }
+
     val isGodownKeeper: Boolean
         get() = role == "godown_manager"
 
@@ -125,8 +140,9 @@ class LiveSession {
     val shiftUnavailableReason: String?
         get() {
             if (stallId.isEmpty()) return "Select a stall to continue"
-            if (openShift == null) return "No open shift at this stall"
+            if (openShift == null) return "Tap Open Shift on Home to start selling"
             if (!assignedToShift) return "You are not assigned to this shift"
+            if (!openedMyShift) return "Tap Open Shift on Home (photo at the stall) to start selling"
             if (!canSellRole) return "Your role cannot record sales"
             return null
         }
@@ -150,6 +166,8 @@ class LiveSession {
         get() = cartGrossPaise - cartDiscountPaise
 
     fun clearSessionData() {
+        attendance = null
+        attendanceAction = null
         razorpayEnabled = false
         emiMinPaise = 300_000L
         offline = false

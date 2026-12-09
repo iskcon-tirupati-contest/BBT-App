@@ -49,6 +49,8 @@ async function openShiftFor(c: PoolClient, sellerId: string, locationId: string,
   const shift = (await c.query('SELECT * FROM shifts WHERE id=$1 AND location_id=$2 FOR UPDATE', [shiftId, locationId])).rows[0];
   if (!shift || shift.status !== 'open') throw new ConflictException('Open shift required');
   if (!(await c.query('SELECT 1 FROM shift_members WHERE shift_id=$1 AND staff_id=$2', [shiftId, sellerId])).rowCount) throw new ForbiddenException('Not a shift member');
+  // Once anyone on this shift uses Open Shift, every seller must have opened it themselves before selling.
+  if ((await c.query('SELECT 1 FROM shift_attendance WHERE shift_id=$1 HAVING bool_and(staff_id<>$2)', [shiftId, sellerId])).rowCount) throw new ForbiddenException('Open your shift (photo at the stall) before selling');
   return shift;
 }
 

@@ -290,7 +290,7 @@ fun StaffBulkImport(
         TextButton(onClick = { open = true }) { Text("Paste from spreadsheet") }
         return
     }
-    Muted("Columns: username, password (12+), role (seller / stall_manager / godown_manager / auditor), display name, employee code, locations (separate several with ;). Location names must match exactly.")
+    Muted("Columns: username, password (8+), role (seller / stall_manager / godown_manager / auditor), display name, employee code, locations (separate several with ;). Location names must match exactly.")
     OutlinedTextField(paste, { paste = it; result = null }, label = { Text("One person per line") }, modifier = Modifier.fillMaxWidth().heightIn(min = 140.dp))
     val rows = parsePasted(paste, "username")
     Button(enabled = rows.isNotEmpty() && !session.busy && session.pending.isEmpty(), onClick = {

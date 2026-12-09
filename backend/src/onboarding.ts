@@ -94,7 +94,7 @@ export class OnboardingApi {
         const problems: string[] = [];
         if (!/^[A-Za-z0-9_.-]{3,100}$/.test(username)) problems.push('username must be 3-100 letters, digits, _ . -');
         else if (seenUser.has(username.toLowerCase())) problems.push('username repeated in file');
-        if (pass.length < 12 || pass.length > 256) problems.push('password must be 12+ characters');
+        if (pass.length < 8 || pass.length > 256) problems.push('password must be 8+ characters');
         if (!ROLES.includes(role)) problems.push(`role must be one of ${ROLES.join(', ')}`);
         if (display && display.length > 120) problems.push('display name too long');
         if (code && seenCode.has(code.toLowerCase())) problems.push('employee code repeated in file');
