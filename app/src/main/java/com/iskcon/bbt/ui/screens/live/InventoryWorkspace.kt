@@ -1,6 +1,17 @@
 package com.iskcon.bbt.ui.screens.live
 
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
+import com.iskcon.bbt.ui.theme.Gold
+import com.iskcon.bbt.ui.theme.Navy
+import com.iskcon.bbt.ui.theme.Saffron
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -107,12 +118,15 @@ fun linesToJson(session: LiveSession, lines: List<LineDraft>, qtyKey: String = "
 
 @Composable
 fun SectionTitle(text: String) {
-    Text(text, style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(top = 4.dp))
+    Row(Modifier.padding(top = 8.dp, bottom = 2.dp), verticalAlignment = Alignment.CenterVertically) {
+        Box(Modifier.width(4.dp).height(18.dp).clip(RoundedCornerShape(50)).background(Brush.verticalGradient(listOf(Gold, Saffron))))
+        Text(text, style = MaterialTheme.typography.titleMedium, color = Navy, fontFamily = FontFamily.Serif, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(start = 8.dp))
+    }
 }
 
 @Composable
 fun Muted(text: String) {
-    Text(text, color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
+    Text(text, color = Muted2, style = MaterialTheme.typography.bodySmall)
 }
 
 @Composable
@@ -120,7 +134,7 @@ fun LocationChips(options: List<JSONObject>, selected: String, onSelect: (String
     Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         options.forEach { loc ->
             val id = loc.optString("id")
-            FilterChip(selected = selected == id, onClick = { onSelect(id) }, label = { Text(loc.optString("name")) })
+            AdminChip(loc.optString("name"), selected == id) { onSelect(id) }
         }
     }
 }
@@ -201,9 +215,11 @@ fun InventoryWorkspace(
             horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             sections.forEach { s ->
-                FilterChip(selected = session.inventorySection == s, onClick = { session.inventorySection = s }, label = { Text(s.label) })
+                AdminChip(s.label, session.inventorySection == s) { session.inventorySection = s }
             }
         }
+        // Back from any section returns to Stock first (then the shell takes over).
+        androidx.activity.compose.BackHandler(enabled = session.inventorySection != InventorySection.Stock) { session.inventorySection = InventorySection.Stock }
         when (session.inventorySection) {
             InventorySection.Stock -> AdminStockTab(session = session, onRefresh = { run { refreshAll() } })
             InventorySection.Receive -> ReceiveSection(session, run, submit, refreshAll)
@@ -516,6 +532,7 @@ private fun CountDetail(
     loadCounts: suspend () -> Unit,
     onBack: () -> Unit
 ) {
+    androidx.activity.compose.BackHandler(onBack = onBack)
     val countId = detail.optString("id")
     val locationId = detail.optString("location_id")
     val open = detail.optString("status") == "open"

@@ -1,6 +1,12 @@
 package com.iskcon.bbt.ui.screens.live
 
 import androidx.compose.animation.AnimatedContent
+import androidx.activity.compose.BackHandler
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.text.font.FontFamily
 import kotlinx.coroutines.delay
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.draw.shadow
@@ -83,10 +89,22 @@ private fun adminTitle(tab: AdminTab): String = when (tab) {
     AdminTab.Staff -> "Staff Directory"
     AdminTab.Shifts -> "Staff Allocation"
     AdminTab.Books -> "Books & prices"
-    AdminTab.Stalls -> "Stalls & QR codes"
+    AdminTab.Stalls -> "Stalls & places"
     AdminTab.Reports -> "Reports"
     AdminTab.Profile -> "Profile"
     AdminTab.Payroll -> "Payroll"
+}
+
+private fun adminSubtitle(tab: AdminTab): String = when (tab) {
+    AdminTab.Home -> "Overview"
+    AdminTab.Stock -> "Stock, challans, counts and ledger"
+    AdminTab.Staff -> "People who work with us"
+    AdminTab.Shifts -> "Who works where"
+    AdminTab.Books -> "Titles, SKUs and prices"
+    AdminTab.Stalls -> "Godown, stalls and GPS pins"
+    AdminTab.Reports -> "Sales, stock, cash and UPI"
+    AdminTab.Profile -> "Your account"
+    AdminTab.Payroll -> "Salary and incentive"
 }
 
 @Composable
@@ -104,6 +122,12 @@ fun AdminShell(
     LaunchedEffect(session.message) {
         if (session.message.isNotEmpty()) { delay(5000); session.message = "" }
     }
+    // Back never leaves the app from an inner screen: it returns to Home. On Home, press back twice to exit.
+    // (Screens with their own detail views register a later BackHandler, which wins while they are open.)
+    BackHandler(enabled = session.adminTab != AdminTab.Home && !session.adminFullScreen) { session.adminTab = AdminTab.Home }
+    var exitArmed by remember { mutableStateOf(false) }
+    BackHandler(enabled = session.adminTab == AdminTab.Home && !exitArmed) { exitArmed = true; session.message = "Press back again to exit" }
+    LaunchedEffect(exitArmed) { if (exitArmed) { delay(2000); exitArmed = false } }
     // Leaving the Allocate tab always brings the bar back.
     LaunchedEffect(session.adminTab) { if (session.adminTab != AdminTab.Shifts) session.adminFullScreen = false }
 
@@ -143,13 +167,13 @@ fun AdminShell(
                 enter = expandVertically() + fadeIn(),
                 exit = shrinkVertically() + fadeOut()
             ) {
-                AdminTopBar(adminTitle(session.adminTab), session.displayName.ifBlank { session.username }, !session.busy, onLogout)
+                AdminTopBar(adminTitle(session.adminTab), adminSubtitle(session.adminTab), !session.busy, onBack = { session.adminTab = AdminTab.Home }, onLogout = onLogout)
             }
             PendingBanner(session, pending)
             if (session.busy) LinearProgressIndicator(Modifier.fillMaxWidth(), color = Gold, trackColor = GoldSoft.copy(alpha = 0.4f))
             AnimatedVisibility(moreSelected, enter = expandVertically() + fadeIn(), exit = shrinkVertically() + fadeOut()) {
                 Row(
-                    Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 10.dp),
+                    Modifier.fillMaxWidth().background(Color.White).horizontalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 10.dp),
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     listOf(AdminTab.Staff, AdminTab.Payroll, AdminTab.Books, AdminTab.Stalls, AdminTab.Profile).forEach { t ->
@@ -187,32 +211,43 @@ fun AdminShell(
                 }
             }
             AnimatedVisibility(session.message.isNotEmpty(), enter = expandVertically() + fadeIn(), exit = shrinkVertically() + fadeOut()) {
-                Text(
-                    session.message,
-                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
+                Surface(
+                    Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 6.dp),
+                    shape = RoundedCornerShape(14.dp), color = NavyDeep, shadowElevation = 6.dp
+                ) {
+                    Row(Modifier.padding(horizontal = 14.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Box(Modifier.size(8.dp).clip(CircleShape).background(Gold))
+                        Text(session.message, color = Color.White, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(start = 10.dp))
+                    }
+                }
             }
         }
     }
 }
 
-/** Slim navy bar for inner admin screens: lotus, screen title, admin name, logout. */
+/** Navy bar for inner admin screens: back to Home, serif title with a short subtitle, logout. */
 @Composable
-private fun AdminTopBar(title: String, name: String, enabled: Boolean, onLogout: () -> Unit) {
-    Column(Modifier.fillMaxWidth().background(Brush.horizontalGradient(listOf(NavyDeep, Navy)))) {
-        Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 4.dp, top = 8.dp, bottom = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-            LotusEmblem(Modifier.size(28.dp))
-            Column(Modifier.weight(1f).padding(start = 10.dp)) {
-                Text(title, color = Color.White, style = MaterialTheme.typography.titleLarge)
-                Text("Admin • $name", color = GoldSoft, style = MaterialTheme.typography.bodySmall)
+private fun AdminTopBar(title: String, subtitle: String, enabled: Boolean, onBack: () -> Unit, onLogout: () -> Unit) {
+    Box(Modifier.fillMaxWidth().background(Brush.horizontalGradient(listOf(NavyDeep, Navy, NavyDeep)))) {
+        RotatingMandala(Modifier.size(120.dp).align(Alignment.CenterEnd).offset(x = 40.dp), alpha = 0.10f)
+        Column {
+            Row(Modifier.fillMaxWidth().padding(start = 4.dp, end = 4.dp, top = 6.dp, bottom = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+                IconButton(onClick = onBack) {
+                    Box(Modifier.size(34.dp).clip(CircleShape).background(Color.White.copy(alpha = 0.10f)), contentAlignment = Alignment.Center) {
+                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back to Home", tint = GoldSoft, modifier = Modifier.size(20.dp))
+                    }
+                }
+                Column(Modifier.weight(1f).padding(start = 4.dp)) {
+                    Text(title, color = Color.White, style = MaterialTheme.typography.titleLarge, fontFamily = FontFamily.Serif, fontWeight = FontWeight.SemiBold, maxLines = 1)
+                    Text(subtitle, color = GoldSoft, style = MaterialTheme.typography.bodySmall, maxLines = 1)
+                }
+                LotusEmblem(Modifier.size(24.dp))
+                IconButton(enabled = enabled, onClick = onLogout) {
+                    Icon(Icons.AutoMirrored.Filled.Logout, contentDescription = "Logout", tint = GoldSoft)
+                }
             }
-            IconButton(enabled = enabled, onClick = onLogout) {
-                Icon(Icons.AutoMirrored.Filled.Logout, contentDescription = "Logout", tint = GoldSoft)
-            }
+            Box(Modifier.fillMaxWidth().height(2.dp).background(Brush.horizontalGradient(listOf(Color.Transparent, Gold, Color.Transparent))))
         }
-        Box(Modifier.fillMaxWidth().height(2.dp).background(Brush.horizontalGradient(listOf(Color.Transparent, Gold, Color.Transparent))))
     }
 }
 

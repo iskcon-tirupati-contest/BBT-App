@@ -69,6 +69,7 @@ import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.ui.unit.dp
 import com.iskcon.bbt.R
+import kotlinx.coroutines.async
 import kotlinx.coroutines.launch
 import org.json.JSONObject
 
@@ -120,34 +121,46 @@ fun LiveScreen() {
         }
     }
 
-    suspend fun refreshCore() {
-        session.locations = rows(request("/locations", session.token))
+    /** Everything the app needs, fetched in parallel (was one request after another). */
+    suspend fun refreshCore(): Unit = kotlinx.coroutines.coroutineScope {
+        val t = session.token
+        val admin = session.isSuperAdmin
+        val locations = async { rows(request("/locations", t)) }
+        val stock = async { rows(request("/stock", t)) }
+        val transfers = async { rows(request("/transfers", t)) }
+        val books = async { rows(request("/books", t)) }
+        val shifts = async { rows(request("/shifts", t)) }
+        val qrs = async { rows(request("/payment-qr-codes", t)) }
+        val directory = async { runCatching { rows(request("/locations/directory", t)) }.getOrNull() }
+        val config = async { runCatching { JSONObject(request("/payments/config", t)) }.getOrNull() }
+        val me = async { runCatching { JSONObject(request("/me", t)) }.getOrNull() }
+        val staff = if (admin) async { rows(request("/staff", t)) } else null
+        val overview = if (admin) async { JSONObject(request("/admin/overview", t)) } else null
+
+        session.locations = locations.await()
         // Sellers assigned to exactly one stall never have to pick it.
         if (session.stallId.isEmpty() && session.canSellRole) session.stallLocations.singleOrNull()?.let { session.stallId = it.optString("id") }
         if (session.stallId.isNotEmpty() && session.stallLocations.none { it.optString("id") == session.stallId }) session.stallId = ""
-        session.stock = rows(request("/stock", session.token))
-        session.transfers = rows(request("/transfers", session.token))
-        session.books = rows(request("/books", session.token))
-        session.shifts = rows(request("/shifts", session.token))
-        session.qrs = rows(request("/payment-qr-codes", session.token))
-        session.directory = runCatching { rows(request("/locations/directory", session.token)) }.getOrDefault(session.locations)
-        runCatching { JSONObject(request("/payments/config", session.token)) }.getOrNull().let { cfg ->
+        session.stock = stock.await()
+        session.transfers = transfers.await()
+        session.books = books.await()
+        session.shifts = shifts.await()
+        session.qrs = qrs.await()
+        session.directory = directory.await() ?: session.locations
+        config.await().let { cfg ->
             session.razorpayEnabled = cfg?.optBoolean("razorpay") ?: false
             if (cfg != null && cfg.has("discountMaxPct")) session.discountMaxPct = cfg.optInt("discountMaxPct", 10)
             if (cfg != null && cfg.has("emiMinPaise")) session.emiMinPaise = cfg.optLong("emiMinPaise", 300_000L)
         }
-        if (session.isSuperAdmin) {
-            session.staff = rows(request("/staff", session.token))
-            session.overview = JSONObject(request("/admin/overview", session.token))
-        }
-        try {
-            session.applyMe(JSONObject(request("/me", session.token)))
-        } catch (_: Exception) {
-            // /me may lag behind login response fields
-        }
+        staff?.let { session.staff = it.await() }
+        overview?.let { session.overview = it.await() }
+        me.await()?.let { session.applyMe(it) } // /me may lag behind login response fields
+        // Role became known only from /me: load the admin lists now (still in parallel).
         if (session.isSuperAdmin && session.staff.isEmpty()) {
-            session.staff = rows(request("/staff", session.token))
-            session.overview = JSONObject(request("/admin/overview", session.token))
+            val s2 = async { rows(request("/staff", t)) }
+            val o2 = async { JSONObject(request("/admin/overview", t)) }
+            session.staff = s2.await()
+            session.overview = o2.await()
         }
     }
 
@@ -449,6 +462,8 @@ fun LiveScreen() {
                 .padding(padding)
         ) {
             if (session.busy) LinearProgressIndicator(Modifier.fillMaxWidth(), color = Saffron, trackColor = GoldSoft)
+            // Back from Sell / Stock / Sales returns to Home instead of closing the app.
+            androidx.activity.compose.BackHandler(enabled = session.selectedTab != LiveTab.Home) { session.selectedTab = LiveTab.Home }
             AnimatedContent(targetState = session.selectedTab, modifier = Modifier.weight(1f), transitionSpec = { slideByOrder() }, label = "sellerTab") { tab ->
             when (tab) {
                 LiveTab.Home -> HomeTab(

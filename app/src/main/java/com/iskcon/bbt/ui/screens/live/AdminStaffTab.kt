@@ -144,7 +144,7 @@ private fun StaffEditor(
     var maritalStatus by remember { mutableStateOf(existing?.optString("marital_status").orEmpty()) }
     var dependents by remember { mutableStateOf(existing?.opt("dependents_count")?.toString()?.takeIf { it != "null" }.orEmpty()) }
     var address by remember { mutableStateOf(existing?.optString("present_address").orEmpty()) }
-    var dob by remember { mutableStateOf(existing?.optString("date_of_birth").orEmpty()) }
+    var dob by remember { mutableStateOf(existing?.optString("date_of_birth")?.takeIf { it.length >= 10 }?.take(10).orEmpty()) }
     var mobile by remember { mutableStateOf(existing?.optString("mobile").orEmpty()) }
     var altMobile by remember { mutableStateOf(existing?.optString("alt_mobile").orEmpty()) }
     var bloodGroup by remember { mutableStateOf(existing?.optString("blood_group").orEmpty()) }
@@ -169,7 +169,7 @@ private fun StaffEditor(
     var prevCompany by remember { mutableStateOf(existing?.optString("previous_company").orEmpty()) }
     var prevDesignation by remember { mutableStateOf(existing?.optString("previous_designation").orEmpty()) }
     var workExp by remember { mutableStateOf(existing?.optString("work_experience").orEmpty()) }
-    var dateResign by remember { mutableStateOf(existing?.optString("date_of_resign").orEmpty()) }
+    var dateResign by remember { mutableStateOf(existing?.optString("date_of_resign")?.takeIf { it.length >= 10 }?.take(10).orEmpty()) }
 
     val refsInit = existing?.optJSONArray("references")
     var refs by remember {
@@ -189,7 +189,7 @@ private fun StaffEditor(
     var docBank by remember { mutableStateOf(existing?.optBoolean("doc_bank_passbook") == true) }
     var docAadhar by remember { mutableStateOf(existing?.optBoolean("doc_aadhar") == true) }
     var docRefAadhar by remember { mutableStateOf(existing?.optBoolean("doc_reference_aadhar") == true) }
-    var dateJoining by remember { mutableStateOf(existing?.optString("date_of_joining").orEmpty()) }
+    var dateJoining by remember { mutableStateOf(existing?.optString("date_of_joining")?.takeIf { it.length >= 10 }?.take(10).orEmpty()) }
     var employeeCode by remember { mutableStateOf(existing?.optString("employee_code").orEmpty()) }
 
     fun buildBody(): JSONObject {
@@ -286,7 +286,7 @@ private fun StaffEditor(
         Field(maritalStatus, { maritalStatus = it }, "Marital status")
         Field(dependents, { dependents = it }, "No. of dependents", KeyboardType.Number)
         Field(address, { address = it }, "Present address", singleLine = false)
-        Field(dob, { dob = it }, "Date of birth (YYYY-MM-DD)")
+        RoyalDateField("Date of birth", dob, { dob = it }, Modifier.fillMaxWidth(), clearable = true, maxDate = todayIst())
         Field(mobile, { mobile = it }, "Mobile no", KeyboardType.Phone)
         Field(altMobile, { altMobile = it }, "Alt mobile no", KeyboardType.Phone)
         Field(bloodGroup, { bloodGroup = it }, "Blood group")
@@ -312,7 +312,7 @@ private fun StaffEditor(
         Field(prevCompany, { prevCompany = it }, "Previous company name")
         Field(prevDesignation, { prevDesignation = it }, "Designation")
         Field(workExp, { workExp = it }, "Work experience")
-        Field(dateResign, { dateResign = it }, "Date of resign (YYYY-MM-DD)")
+        RoyalDateField("Date of resign (previous job)", dateResign, { dateResign = it }, Modifier.fillMaxWidth(), clearable = true, maxDate = todayIst())
 
         SectionTitle("References (family / relatives)")
         refs.forEachIndexed { i, r ->
@@ -331,7 +331,7 @@ private fun StaffEditor(
             FilterChip(selected = docAadhar, onClick = { docAadhar = !docAadhar }, label = { Text("Aadhar") })
             FilterChip(selected = docRefAadhar, onClick = { docRefAadhar = !docRefAadhar }, label = { Text("Ref. Aadhar") })
         }
-        Field(dateJoining, { dateJoining = it }, "Date of joining (YYYY-MM-DD)")
+        RoyalDateField("Date of joining", dateJoining, { dateJoining = it }, Modifier.fillMaxWidth(), clearable = true)
 
         val canSave = !session.busy && session.pending.isEmpty() &&
             fullName.isNotBlank() &&
@@ -370,9 +370,5 @@ private fun Field(
     keyboard: KeyboardType = KeyboardType.Text,
     singleLine: Boolean = true
 ) {
-    OutlinedTextField(
-        value, onChange, label = { Text(label) }, singleLine = singleLine,
-        keyboardOptions = KeyboardOptions(keyboardType = keyboard),
-        modifier = Modifier.fillMaxWidth()
-    )
+    RoyalField(value, onChange, label, keyboard = keyboard, singleLine = singleLine)
 }

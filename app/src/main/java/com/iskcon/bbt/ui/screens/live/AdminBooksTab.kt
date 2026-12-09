@@ -1,35 +1,66 @@
 package com.iskcon.bbt.ui.screens.live
 
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.background
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
-import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.material3.Button
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.MenuBook
+import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.CurrencyRupee
+import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.iskcon.bbt.ui.theme.Danger
+import com.iskcon.bbt.ui.theme.Ivory
+import com.iskcon.bbt.ui.theme.Navy
+import com.iskcon.bbt.ui.theme.Saffron
+import com.iskcon.bbt.ui.theme.Success
 import org.json.JSONObject
 import java.time.LocalDate
-import java.time.ZoneId
 import java.util.UUID
 
+private enum class BookFilter(val label: String) { All("All"), Unpriced("No price"), Godown("In godown"), Empty("Out of stock") }
+
+private fun bookPrice(book: JSONObject): Int = when {
+    book.has("effective_price_paise") -> book.optInt("effective_price_paise")
+    book.has("book_price_paise") -> book.optInt("book_price_paise")
+    else -> book.optInt("price_paise")
+}
+
+/** Books & prices: searchable lazy list; tap a book to edit details or schedule a price. */
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun AdminBooksTab(
     session: LiveSession,
@@ -37,204 +68,180 @@ fun AdminBooksTab(
     submit: suspend (String, JSONObject) -> JSONObject,
     refreshAll: suspend () -> Unit
 ) {
-    var search by remember { mutableStateOf("") }
-    var priceFor by remember { mutableStateOf<String?>(null) }
-    var priceRupees by remember { mutableStateOf("") }
-    var editFor by remember { mutableStateOf<String?>(null) }
-    var editTitle by remember { mutableStateOf("") }
-    var editLanguage by remember { mutableStateOf("") }
-    var editSku by remember { mutableStateOf("") }
-    var editIsbn by remember { mutableStateOf("") }
+    var search by rememberSaveable { mutableStateOf("") }
+    var filter by rememberSaveable { mutableStateOf(BookFilter.All) }
+    var editing by remember { mutableStateOf<JSONObject?>(null) }
+    var pricing by remember { mutableStateOf<JSONObject?>(null) }
+    var creating by remember { mutableStateOf(false) }
 
-    var showCreate by remember { mutableStateOf(false) }
-    var newTitle by remember { mutableStateOf("") }
-    var newLanguage by remember { mutableStateOf("") }
-    var newSku by remember { mutableStateOf("") }
-    var newIsbn by remember { mutableStateOf("") }
-    var newPrice by remember { mutableStateOf("0") }
-
-    val today = remember { LocalDate.now(ZoneId.of("Asia/Kolkata")).toString() }
-    val filtered = session.books.filter { book ->
-        if (search.isBlank()) true
-        else listOf("title", "language", "sku", "isbn").any { k ->
-            book.optString(k).contains(search, ignoreCase = true)
+    val books = session.books
+    val filtered = remember(books, search, filter) {
+        val q = search.trim()
+        books.filter { b ->
+            (q.isEmpty() || listOf("title", "language", "sku", "isbn").any { b.optString(it).contains(q, ignoreCase = true) }) &&
+                when (filter) {
+                    BookFilter.All -> true
+                    BookFilter.Unpriced -> bookPrice(b) <= 0
+                    BookFilter.Godown -> b.optInt("godown_qty") > 0
+                    BookFilter.Empty -> b.optInt("godown_qty") + b.optInt("stall_qty") <= 0
+                }
         }
     }
+    val unpriced = remember(books) { books.count { bookPrice(it) <= 0 } }
 
-    Column(
-        Modifier
-            .fillMaxSize()
-            .verticalScroll(rememberScrollState())
-            .padding(16.dp),
-        verticalArrangement = Arrangement.spacedBy(10.dp)
-    ) {
-        Text("Books", style = MaterialTheme.typography.headlineMedium)
-        OutlinedTextField(
-            search,
-            { search = it },
-            label = { Text("Search books") },
-            singleLine = true,
-            modifier = Modifier.fillMaxWidth()
-        )
-        Text("${filtered.size} books", style = MaterialTheme.typography.titleSmall)
-
-        OutlinedButton(
-            onClick = { showCreate = !showCreate },
-            modifier = Modifier.fillMaxWidth()
-        ) { Text(if (showCreate) "Hide create form" else "Create book") }
-
-        if (showCreate) {
-            OutlinedTextField(newTitle, { newTitle = it }, label = { Text("Title") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-            OutlinedTextField(newLanguage, { newLanguage = it }, label = { Text("Language") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-            OutlinedTextField(newSku, { newSku = it }, label = { Text("SKU") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-            OutlinedTextField(newIsbn, { newIsbn = it }, label = { Text("ISBN (optional)") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-            OutlinedTextField(
-                newPrice,
-                { newPrice = it },
-                label = { Text("Initial price (₹)") },
-                singleLine = true,
-                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-                modifier = Modifier.fillMaxWidth()
+    LazyColumn(Modifier.fillMaxSize().background(Ivory), contentPadding = PaddingValues(start = 14.dp, end = 14.dp, top = 12.dp, bottom = 24.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        item {
+            RoyalHero(
+                "Catalogue", "${books.size} titles",
+                sub = if (unpriced > 0) "$unpriced without a price: sellers can't sell them" else "Every title has a price",
+                figures = listOf(
+                    "Godown units" to "%,d".format(books.sumOf { it.optInt("godown_qty") }),
+                    "Stall units" to "%,d".format(books.sumOf { it.optInt("stall_qty") }),
+                    "Languages" to books.map { it.optString("language") }.distinct().size.toString()
+                )
             )
-            Button(
-                enabled = !session.busy && newTitle.isNotBlank() && newLanguage.isNotBlank() && newSku.isNotBlank(),
-                onClick = {
-                    val paise = rupeesToPaise(newPrice) ?: 0
-                    run {
-                        val body = JSONObject()
-                            .put("title", newTitle.trim())
-                            .put("language", newLanguage.trim())
-                            .put("sku", newSku.trim())
-                            .put("pricePaise", paise)
-                        if (newIsbn.isNotBlank()) body.put("isbn", newIsbn.trim())
-                        request("/books", session.token, body)
-                        session.message = "Book created: ${newTitle.trim()}"
-                        newTitle = ""
-                        newLanguage = ""
-                        newSku = ""
-                        newIsbn = ""
-                        newPrice = "0"
-                        showCreate = false
-                        refreshAll()
-                    }
-                },
-                modifier = Modifier.fillMaxWidth()
-            ) { Text("Save book") }
         }
-
-        filtered.forEach { book ->
-            val id = book.optString("id")
-            val price = when {
-                book.has("effective_price_paise") -> book.optInt("effective_price_paise")
-                book.has("book_price_paise") -> book.optInt("book_price_paise")
-                else -> book.optInt("price_paise")
+        stickyHeader {
+            Column(Modifier.fillMaxWidth().background(Ivory).padding(vertical = 6.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) { CompactSearch(search, "Search title, SKU, ISBN, language") { search = it } }
+                    Spacer(Modifier.width(8.dp))
+                    Surface(shape = RoundedCornerShape(50), color = Saffron, shadowElevation = 3.dp, modifier = Modifier.bouncyClick { creating = true }) {
+                        Row(Modifier.padding(horizontal = 14.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Icon(Icons.Filled.Add, contentDescription = null, tint = Color.White, modifier = Modifier.size(18.dp))
+                            Text(" Add", color = Color.White, fontWeight = FontWeight.Bold)
+                        }
+                    }
+                }
+                Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    BookFilter.values().forEach { f -> AdminChip(f.label, filter == f) { filter = f } }
+                }
+                Text("${filtered.size} books", color = Muted2, style = MaterialTheme.typography.labelMedium)
             }
-            Card(
-                modifier = Modifier.fillMaxWidth(),
-                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)
+        }
+        if (filtered.isEmpty()) item { RoyalEmpty(Icons.AutoMirrored.Filled.MenuBook, if (books.isEmpty()) "No books yet. Tap Add." else "No books match") }
+        items(filtered, key = { it.optString("id") }) { book -> BookRow(book, onEdit = { editing = book }, onPrice = { pricing = book }) }
+    }
+
+    if (creating) BookDialog(null, onDismiss = { creating = false }) { title, language, sku, isbn, paise ->
+        run {
+            val body = JSONObject().put("title", title).put("language", language).put("sku", sku).put("pricePaise", paise ?: 0)
+            if (isbn.isNotBlank()) body.put("isbn", isbn)
+            request("/books", session.token, body)
+            session.message = "Book created: $title"
+            creating = false
+            refreshAll()
+        }
+    }
+    editing?.let { b ->
+        BookDialog(b, onDismiss = { editing = null }) { title, language, sku, isbn, _ ->
+            run {
+                submit("/books/update", JSONObject().put("requestId", UUID.randomUUID().toString()).put("bookId", b.optString("id"))
+                    .put("title", title).put("language", language).put("sku", sku).put("isbn", isbn.ifBlank { JSONObject.NULL }))
+                session.message = "Book updated"
+                editing = null
+                refreshAll()
+            }
+        }
+    }
+    pricing?.let { b ->
+        PriceDialog(b, onDismiss = { pricing = null }) { paise, from ->
+            run {
+                submit("/books/price", JSONObject().put("requestId", UUID.randomUUID().toString()).put("bookId", b.optString("id"))
+                    .put("pricePaise", paise).put("effectiveFrom", from))
+                session.message = "Price ${formatRupees(paise)} for ${b.optString("title")} from ${prettyDate(from)}"
+                pricing = null
+                refreshAll()
+            }
+        }
+    }
+}
+
+@Composable
+private fun BookRow(book: JSONObject, onEdit: () -> Unit, onPrice: () -> Unit) {
+    val price = bookPrice(book)
+    RoyalCard(onClick = onEdit, padding = 12) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            BookTile(book.optString("title"), book.optString("language"), 46.dp)
+            Column(Modifier.weight(1f).padding(start = 12.dp)) {
+                Text(book.optString("title"), color = Navy, fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                Text(
+                    "${book.optString("language")} • ${book.optString("sku")}" + book.optString("isbn").takeIf { it.isNotBlank() && it != "null" }?.let { " • $it" }.orEmpty(),
+                    color = Muted2, style = MaterialTheme.typography.labelSmall, maxLines = 1, overflow = TextOverflow.Ellipsis
+                )
+                Spacer(Modifier.height(6.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    RoyalTag("Godown ${book.optInt("godown_qty")}", if (book.optInt("godown_qty") > 0) Navy else Muted2)
+                    RoyalTag("Stalls ${book.optInt("stall_qty")}", if (book.optInt("stall_qty") > 0) Success else Muted2)
+                }
+            }
+            Surface(
+                shape = RoundedCornerShape(14.dp), color = if (price > 0) Color(0xFFFFF3DC) else Danger.copy(alpha = 0.1f),
+                modifier = Modifier.bouncyClick(onClick = onPrice)
             ) {
-                Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    Text(book.optString("title"), style = MaterialTheme.typography.titleSmall)
-                    Text(
-                        "${book.optString("language")} · SKU ${book.optString("sku")}" +
-                            book.optString("isbn").takeIf { it.isNotBlank() }?.let { " · ISBN $it" }.orEmpty(),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                    Text(
-                        "Price ${if (price > 0) formatRupees(price) else "unpriced"} · " +
-                            "Godown ${book.optInt("godown_qty")} · Stall ${book.optInt("stall_qty")}",
-                        style = MaterialTheme.typography.bodyMedium
-                    )
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        OutlinedButton(
-                            enabled = !session.busy && session.pending.isEmpty(),
-                            onClick = {
-                                priceFor = if (priceFor == id) null else id
-                                editFor = null
-                                priceRupees = if (price > 0) (price / 100.0).toString() else ""
-                            }
-                        ) { Text(if (priceFor == id) "Cancel price" else "Set price") }
-                        OutlinedButton(
-                            enabled = !session.busy && session.pending.isEmpty(),
-                            onClick = {
-                                editFor = if (editFor == id) null else id
-                                priceFor = null
-                                editTitle = book.optString("title")
-                                editLanguage = book.optString("language")
-                                editSku = book.optString("sku")
-                                editIsbn = book.optString("isbn")
-                            }
-                        ) { Text(if (editFor == id) "Cancel edit" else "Edit") }
-                    }
-
-                    if (priceFor == id) {
-                        OutlinedTextField(
-                            priceRupees,
-                            { priceRupees = it },
-                            label = { Text("Price (₹)") },
-                            singleLine = true,
-                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-                            modifier = Modifier.fillMaxWidth()
-                        )
-                        Button(
-                            enabled = !session.busy && session.pending.isEmpty(),
-                            onClick = {
-                                val paise = rupeesToPaise(priceRupees)
-                                if (paise == null || paise < 1) {
-                                    session.message = "Enter a valid price in rupees"
-                                    return@Button
-                                }
-                                run {
-                                    submit(
-                                        "/books/price",
-                                        JSONObject()
-                                            .put("requestId", UUID.randomUUID().toString())
-                                            .put("bookId", id)
-                                            .put("pricePaise", paise)
-                                            .put("effectiveFrom", today)
-                                    )
-                                    session.message = "Price set for ${book.optString("title")}"
-                                    priceFor = null
-                                    refreshAll()
-                                }
-                            },
-                            modifier = Modifier.fillMaxWidth()
-                        ) { Text("Save price") }
-                    }
-
-                    if (editFor == id) {
-                        OutlinedTextField(editTitle, { editTitle = it }, label = { Text("Title") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-                        OutlinedTextField(editLanguage, { editLanguage = it }, label = { Text("Language") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-                        OutlinedTextField(editSku, { editSku = it }, label = { Text("SKU") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-                        OutlinedTextField(editIsbn, { editIsbn = it }, label = { Text("ISBN") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-                        Button(
-                            enabled = !session.busy && session.pending.isEmpty() &&
-                                editTitle.isNotBlank() && editLanguage.isNotBlank() && editSku.isNotBlank(),
-                            onClick = {
-                                run {
-                                    submit(
-                                        "/books/update",
-                                        JSONObject()
-                                            .put("requestId", UUID.randomUUID().toString())
-                                            .put("bookId", id)
-                                            .put("title", editTitle.trim())
-                                            .put("language", editLanguage.trim())
-                                            .put("sku", editSku.trim())
-                                            .put("isbn", editIsbn.trim().ifBlank { JSONObject.NULL })
-                                    )
-                                    session.message = "Book updated"
-                                    editFor = null
-                                    refreshAll()
-                                }
-                            },
-                            modifier = Modifier.fillMaxWidth()
-                        ) { Text("Save details") }
-                    }
+                Column(Modifier.padding(horizontal = 10.dp, vertical = 8.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                    Text(if (price > 0) formatRupees(price) else "No price", color = if (price > 0) Navy else Danger, fontWeight = FontWeight.Bold)
+                    Text("Set price", color = Saffron, style = MaterialTheme.typography.labelSmall)
                 }
             }
         }
-
-        TextButton(onClick = { run { refreshAll() } }) { Text("Refresh") }
     }
+}
+
+@Composable
+private fun BookDialog(book: JSONObject?, onDismiss: () -> Unit, onSave: (String, String, String, String, Int?) -> Unit) {
+    var title by remember { mutableStateOf(book?.optString("title").orEmpty()) }
+    var language by remember { mutableStateOf(book?.optString("language").orEmpty()) }
+    var sku by remember { mutableStateOf(book?.optString("sku").orEmpty()) }
+    var isbn by remember { mutableStateOf(book?.optString("isbn")?.takeIf { it != "null" }.orEmpty()) }
+    var price by remember { mutableStateOf("") }
+    val valid = title.isNotBlank() && language.isNotBlank() && sku.isNotBlank()
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        icon = { Icon(if (book == null) Icons.Filled.Add else Icons.Filled.Edit, contentDescription = null, tint = Saffron) },
+        title = { Text(if (book == null) "Add a book" else "Edit book", color = Navy) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                RoyalField(title, { title = it }, "Title")
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    RoyalField(language, { language = it }, "Language", Modifier.weight(1f))
+                    RoyalField(sku, { sku = it }, "SKU", Modifier.weight(1f))
+                }
+                RoyalField(isbn, { isbn = it }, "ISBN (optional)")
+                if (book == null) RoyalField(price, { v -> price = v.filter { it.isDigit() || it == '.' } }, "Price ₹ (optional)", keyboard = KeyboardType.Decimal)
+            }
+        },
+        confirmButton = {
+            TextButton(enabled = valid, onClick = { onSave(title.trim(), language.trim(), sku.trim(), isbn.trim(), rupeesToPaise(price)) }) {
+                Text("Save", fontWeight = FontWeight.Bold)
+            }
+        },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel", color = Muted2) } }
+    )
+}
+
+@Composable
+private fun PriceDialog(book: JSONObject, onDismiss: () -> Unit, onSave: (Int, String) -> Unit) {
+    val current = bookPrice(book)
+    val today = remember { todayIst() }
+    var rupees by remember { mutableStateOf(if (current > 0) (current / 100.0).toString().removeSuffix(".0") else "") }
+    var from by remember { mutableStateOf(today.toString()) }
+    val paise = rupeesToPaise(rupees)
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        icon = { Icon(Icons.Filled.CurrencyRupee, contentDescription = null, tint = Saffron) },
+        title = { Text(book.optString("title"), color = Navy, maxLines = 2, overflow = TextOverflow.Ellipsis) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text("Current price: " + if (current > 0) formatRupees(current) else "none", color = Muted2)
+                RoyalField(rupees, { v -> rupees = v.filter { it.isDigit() || it == '.' } }, "New price (₹)", keyboard = KeyboardType.Decimal)
+                RoyalDateField("Effective from", from, { from = it }, Modifier.fillMaxWidth(), minDate = today)
+                if (LocalDate.parse(from).isAfter(today)) Muted("Sellers keep the current price until ${prettyDate(from)}.")
+            }
+        },
+        confirmButton = {
+            TextButton(enabled = paise != null && paise >= 1, onClick = { onSave(paise!!, from) }) { Text("Save price", fontWeight = FontWeight.Bold) }
+        },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel", color = Muted2) } }
+    )
 }

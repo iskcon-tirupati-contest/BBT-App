@@ -3,7 +3,10 @@ package com.iskcon.bbt.ui.theme
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Shapes
+import androidx.compose.ui.unit.dp
 import androidx.compose.material3.Typography
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
@@ -77,24 +80,34 @@ private val AdminColors = LightColors.copy(
     onPrimaryContainer = NavyDeep,
     secondary = Gold,
     onSecondary = NavyDeep,
-    secondaryContainer = GoldSoft,
-    onSecondaryContainer = Color(0xFF4A3700),
+    // Selected filter chips and tonal buttons: navy with gold text.
+    secondaryContainer = Navy,
+    onSecondaryContainer = GoldSoft,
     background = Ivory,
-    surfaceVariant = Color(0xFFEEF1F6),
-    onSurfaceVariant = Color(0xFF4A5468),
-    outline = Color(0xFFB9C2D3),
-    outlineVariant = AdminLine,
-    surfaceTint = Navy,
-    surfaceContainerLow = Color(0xFFFBFAF7),
-    surfaceContainer = Color(0xFFF4F2EC),
-    surfaceContainerHigh = Color(0xFFEFEDE6),
-    surfaceContainerHighest = Color(0xFFE9E7E0)
+    // Cards: warm white with gold outlines instead of grey.
+    surfaceVariant = Color(0xFFFFFBF2),
+    onSurfaceVariant = Color(0xFF5B6478),
+    outline = Color(0xFFE0C47A),
+    outlineVariant = Color(0xFFF0E2BD),
+    surfaceTint = Color.Transparent,
+    surfaceContainerLow = Color(0xFFFFFDF8),
+    surfaceContainer = Color(0xFFFFFBF2),
+    surfaceContainerHigh = Color.White,
+    surfaceContainerHighest = Color(0xFFFFFCF5)
+)
+
+private val AdminShapes = Shapes(
+    extraSmall = RoundedCornerShape(8.dp),
+    small = RoundedCornerShape(12.dp),
+    medium = RoundedCornerShape(18.dp),
+    large = RoundedCornerShape(24.dp),
+    extraLarge = RoundedCornerShape(28.dp)
 )
 
 /** Wraps admin screens: same typography, navy/gold colours. */
 @Composable
 fun BbtAdminTheme(content: @Composable () -> Unit) {
-    MaterialTheme(colorScheme = AdminColors, typography = BbtTypography, content = content)
+    MaterialTheme(colorScheme = AdminColors, typography = BbtTypography, shapes = AdminShapes, content = content)
 }
 
 private val BbtTypography = Typography(

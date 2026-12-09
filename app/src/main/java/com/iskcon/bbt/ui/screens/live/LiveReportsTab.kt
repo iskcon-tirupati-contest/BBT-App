@@ -129,8 +129,8 @@ fun ReportsTab(
             }
             if (period == Period.Custom) {
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedTextField(from, { from = it.take(10) }, label = { Text("From (YYYY-MM-DD)") }, singleLine = true, modifier = Modifier.weight(1f))
-                    OutlinedTextField(to, { to = it.take(10) }, label = { Text("To") }, singleLine = true, modifier = Modifier.weight(1f))
+                    RoyalDateField("From", from, { f -> from = f; if (to < f) to = f }, Modifier.weight(1f), maxDate = today)
+                    RoyalDateField("To", to, { t -> to = t; if (from > t) from = t }, Modifier.weight(1f), maxDate = today)
                 }
             }
         }

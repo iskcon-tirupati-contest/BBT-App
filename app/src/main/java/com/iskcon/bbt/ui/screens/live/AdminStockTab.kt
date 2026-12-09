@@ -1,133 +1,117 @@
 package com.iskcon.bbt.ui.screens.live
 
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.background
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
-import androidx.compose.material3.FilterChip
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Inventory
+import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.iskcon.bbt.ui.theme.Danger
+import com.iskcon.bbt.ui.theme.Ivory
+import com.iskcon.bbt.ui.theme.Navy
+import com.iskcon.bbt.ui.theme.Success
 
+/** Stock at every location: filter by place, search, lazy list (fast with thousands of rows). */
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun AdminStockTab(
     session: LiveSession,
     onRefresh: () -> Unit
 ) {
-    var filterId by remember { mutableStateOf("all") }
-    var search by remember { mutableStateOf("") }
+    var filterId by rememberSaveable { mutableStateOf("all") }
+    var search by rememberSaveable { mutableStateOf("") }
 
-    val locationById = remember(session.locations) {
-        session.locations.associateBy { it.optString("id") }
-    }
-
-    val filtered = session.stock.filter { row ->
-        val locId = row.optString("location_id")
-        val loc = locationById[locId]
-        val matchesFilter = when (filterId) {
-            "all" -> true
-            "godown" -> loc?.optString("kind") == "godown"
-            else -> locId == filterId
-        }
-        if (!matchesFilter) return@filter false
-        if (search.isBlank()) return@filter true
-        listOf("title", "sku", "isbn", "language").any { k ->
-            row.optString(k).contains(search, ignoreCase = true)
-        }
+    val locationById = remember(session.locations) { session.locations.associateBy { it.optString("id") } }
+    val filtered = remember(session.stock, filterId, search, locationById) {
+        session.stock.filter { row ->
+            val locId = row.optString("location_id")
+            val ok = when (filterId) {
+                "all" -> true
+                "godown" -> locationById[locId]?.optString("kind") == "godown"
+                else -> locId == filterId
+            }
+            ok && (search.isBlank() || listOf("title", "sku", "isbn", "language").any { row.optString(it).contains(search, ignoreCase = true) })
+        }.sortedBy { it.optString("title") }
     }
     val totalQty = filtered.sumOf { it.optInt("quantity") }
     val totalValue = filtered.sumOf { it.optInt("quantity").toLong() * effectivePricePaise(it) }
 
-    Column(
-        Modifier
-            .fillMaxSize()
-            .verticalScroll(rememberScrollState())
-            .padding(16.dp),
-        verticalArrangement = Arrangement.spacedBy(10.dp)
-    ) {
-        Text("Stock", style = MaterialTheme.typography.headlineMedium)
-
-        Row(
-            Modifier
-                .fillMaxWidth()
-                .horizontalScroll(rememberScrollState()),
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            FilterChip(
-                selected = filterId == "all",
-                onClick = { filterId = "all" },
-                label = { Text("All") }
-            )
-            FilterChip(
-                selected = filterId == "godown",
-                onClick = { filterId = "godown" },
-                label = { Text("Godown") }
-            )
-            session.locations.filter { it.optString("kind") == "stall" }.forEach { loc ->
-                val id = loc.optString("id")
-                FilterChip(
-                    selected = filterId == id,
-                    onClick = { filterId = id },
-                    label = { Text(loc.optString("name")) }
+    LazyColumn(Modifier.fillMaxSize().background(Ivory), contentPadding = PaddingValues(start = 14.dp, end = 14.dp, top = 10.dp, bottom = 24.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        item {
+            RoyalHero(
+                "Stock value", formatRupees(totalValue),
+                sub = "%,d units • %d rows".format(totalQty, filtered.size),
+                figures = listOf(
+                    "Titles" to filtered.map { it.optString("book_id") }.distinct().size.toString(),
+                    "Unpriced" to filtered.count { effectivePricePaise(it) <= 0 }.toString(),
+                    "Zero qty" to filtered.count { it.optInt("quantity") <= 0 }.toString()
                 )
+            )
+        }
+        stickyHeader {
+            Column(Modifier.fillMaxWidth().background(Ivory).padding(vertical = 6.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    AdminChip("All", filterId == "all") { filterId = "all" }
+                    AdminChip("Godown", filterId == "godown") { filterId = "godown" }
+                    session.locations.filter { it.optString("kind") == "stall" }.forEach { loc ->
+                        AdminChip(loc.optString("name"), filterId == loc.optString("id")) { filterId = loc.optString("id") }
+                    }
+                }
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) { CompactSearch(search, "Search title, SKU, ISBN, language") { search = it } }
+                    IconButton(onClick = onRefresh) { Icon(Icons.Filled.Refresh, contentDescription = "Refresh", tint = Navy) }
+                }
             }
         }
-
-        OutlinedTextField(
-            search,
-            { search = it },
-            label = { Text("Search title / SKU / ISBN / language") },
-            singleLine = true,
-            modifier = Modifier.fillMaxWidth()
-        )
-
-        Text(
-            "Rows ${filtered.size} · Qty $totalQty · Value ${formatRupees(totalValue)}",
-            style = MaterialTheme.typography.titleSmall
-        )
-
-        if (filtered.isEmpty()) {
-            Text("No stock for this filter", color = MaterialTheme.colorScheme.onSurfaceVariant)
-        }
-        filtered.sortedBy { it.optString("title") }.forEach { row ->
+        if (filtered.isEmpty()) item { RoyalEmpty(Icons.Filled.Inventory, "No stock for this filter") }
+        items(filtered, key = { it.optString("location_id") + ":" + it.optString("book_id") }) { row ->
             val loc = locationById[row.optString("location_id")]
             val price = effectivePricePaise(row)
-            Card(
-                modifier = Modifier.fillMaxWidth(),
-                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)
-            ) {
-                Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                    Text(row.optString("title"), style = MaterialTheme.typography.titleSmall)
-                    Text(
-                        "${loc?.optString("name").orEmpty().ifBlank { row.optString("location_id") }} · " +
-                            "${row.optString("language")} · qty ${row.optInt("quantity")} · " +
-                            if (price > 0) formatRupees(price) else "Unpriced",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                    val sku = row.optString("sku")
-                    if (sku.isNotBlank()) {
-                        Text("SKU $sku", style = MaterialTheme.typography.bodySmall)
+            val qty = row.optInt("quantity")
+            RoyalCard(padding = 12) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    BookTile(row.optString("title"), row.optString("language"), 40.dp, dimmed = qty <= 0)
+                    Column(Modifier.weight(1f).padding(start = 10.dp)) {
+                        Text(row.optString("title"), color = Navy, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text(
+                            "${loc?.optString("name").orEmpty().ifBlank { "?" }} • ${row.optString("language")}" + row.optString("sku").takeIf { it.isNotBlank() }?.let { " • $it" }.orEmpty(),
+                            color = Muted2, style = MaterialTheme.typography.labelSmall, maxLines = 1, overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                    Spacer(Modifier.width(8.dp))
+                    Column(horizontalAlignment = Alignment.End) {
+                        Text("%,d".format(qty), color = if (qty > 0) Success else Danger, fontWeight = FontWeight.Bold, style = MaterialTheme.typography.titleMedium)
+                        Text(if (price > 0) formatRupees(price) else "No price", color = if (price > 0) Muted2 else Danger, style = MaterialTheme.typography.labelSmall)
                     }
                 }
             }
         }
-
-        TextButton(onClick = onRefresh) { Text("Refresh") }
     }
 }
