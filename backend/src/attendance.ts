@@ -36,7 +36,9 @@ export async function openShiftTx(c: PoolClient, s: any) {
 }
 
 /**
- * Close an open shift: cash/UPI closing record, then sales credit split equally among the members who count.
+ * Close an open shift: cash/UPI closing record, then sales credit for the members who count. Each one is credited
+ * shift sales ÷ payroll_settings.credit_divisor (default 2) whatever the team size; incentive is worked out monthly
+ * from the total credit (see payroll.ts), so the per-shift incentive_paise is 0.
  * When anyone used attendance on this shift, only present members count (opened, and not auto-closed);
  * members who never opened get a zero row. Without attendance (manager-run shift) every member counts.
  */
@@ -56,24 +58,18 @@ export async function closeShiftTx(c: PoolClient, s: any, closedBy: string | nul
   if (!members.length) throw new ConflictException('No members');
   const tracked = ((await c.query('SELECT 1 FROM shift_attendance WHERE shift_id=$1 LIMIT 1', [s.id])).rowCount ?? 0) > 0;
   const earners = members.filter(m => !tracked || m.present);
-  const n = BigInt(earners.length);
-  let incentive = 0n, i = 0;
+  const divisor = BigInt((await c.query('SELECT credit_divisor FROM payroll_settings')).rows[0]?.credit_divisor ?? 2);
+  const each = total / divisor;
   for (const m of members) {
-    let credit = 0n, earned = 0n, rate = m.rate_bps ?? s.rate_bps ?? 0;
-    if (earners.includes(m)) {
-      const index = BigInt(i++);
-      credit = total / n + (index < total % n ? 1n : 0n);
-      earned = (credit * BigInt(rate) + 5000n) / 10000n;
-      incentive += earned;
-    }
-    await c.query('INSERT INTO incentive_allocations(shift_id,staff_id,sales_credit_paise,incentive_paise,rate_bps) VALUES($1,$2,$3,$4,$5)', [s.id, m.staff_id, credit.toString(), earned.toString(), rate]);
+    const credit = earners.includes(m) ? each : 0n;
+    await c.query('INSERT INTO incentive_allocations(shift_id,staff_id,sales_credit_paise,incentive_paise,rate_bps) VALUES($1,$2,$3,0,$4)', [s.id, m.staff_id, credit.toString(), m.rate_bps ?? s.rate_bps ?? 0]);
   }
   await c.query('INSERT INTO shift_closings(shift_id,expected_cash_paise,expected_upi_paise,counted_cash_paise,declared_upi_paise,closed_by,notes,auto_closed) VALUES($1,$2,$3,$4,$5,$6,$7,$8)',
     [s.id, p.cash, p.upi, cashPaise, upiPaise, closedBy, notes, auto]);
   await c.query("UPDATE shifts SET status='closed',closed_at=now() WHERE id=$1", [s.id]);
   await openWaitingShift(c, s.location_id);
   return {
-    totalPaise: total.toString(), incentivePaise: incentive.toString(),
+    totalPaise: total.toString(), incentivePaise: '0', creditEachPaise: each.toString(), earners: earners.length,
     cashDifferencePaise: (BigInt(cashPaise) - expectedCash).toString(), upiDifferencePaise: (BigInt(upiPaise) - expectedUpi).toString(),
   };
 }

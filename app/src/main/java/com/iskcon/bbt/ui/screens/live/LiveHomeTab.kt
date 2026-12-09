@@ -96,6 +96,7 @@ fun HomeTab(
         )
         if (session.canSellRole) ShiftAttendanceBanner(session, Modifier.staggerIn(1))
         WalletCard(session, dash, estimate, Modifier.staggerIn(1))
+        session.payrollMe?.let { p -> MonthPayCard(p, Modifier.staggerIn(2)) { onGoReports(ReportsSection.Incentives) } }
 
         if (session.stallLocations.size > 1 || session.stallId.isEmpty()) {
             Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).staggerIn(2), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -125,7 +126,7 @@ fun HomeTab(
                         add { m -> QuickAction(Icons.Filled.Inventory2, "Stock", GreenTile, m) { onGo(LiveTab.Stock) } }
                         add { m -> QuickAction(Icons.Filled.BarChart, "My sales", GoldTile, m) { onGoReports(ReportsSection.Performance) } }
                         add { m -> QuickAction(Icons.Filled.History, "History", NavyTile, m) { onGoReports(ReportsSection.SalesHistory) } }
-                        add { m -> QuickAction(Icons.Filled.CardGiftcard, "Incentive", GoldTile, m) { onGoReports(ReportsSection.Incentives) } }
+                        add { m -> QuickAction(Icons.Filled.CardGiftcard, "Earnings", GoldTile, m) { onGoReports(ReportsSection.Incentives) } }
                         if (session.canTakeReturns) {
                             add { m -> QuickAction(Icons.AutoMirrored.Filled.AssignmentReturn, "Returns", CrimsonTile, m) { onGoReports(ReportsSection.Returns) } }
                         }
@@ -147,7 +148,6 @@ fun HomeTab(
         Column(Modifier.staggerIn(5), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             SectionHeader("My account")
             AccountCard(session, onLogout)
-            Muted("Incentive is an estimate until the shift is closed and approved.")
         }
         Spacer(Modifier.height(8.dp))
     }
@@ -212,10 +212,10 @@ private fun WalletCard(session: LiveSession, dash: JSONObject?, estimate: JSONOb
                         AnimatedRupees(dashLong(dash, "personalSalesTodayPaise"), MaterialTheme.typography.titleLarge, Color.White)
                     }
                     Box(Modifier.width(1.dp).height(30.dp).background(Color.White.copy(alpha = 0.35f)))
-                    MiniFigure("Incentive", Modifier.weight(1f)) {
+                    MiniFigure("My credit", Modifier.weight(1f)) {
                         AnimatedRupees(
-                            dashLong(estimate, "estimatedIncentivePaise").takeIf { it > 0 }
-                                ?: dashLong(dash, "estimatedIncentivePaise", "finalIncentivePaise"),
+                            dashLong(estimate, "allocatedSalesCreditPaise").takeIf { it > 0 }
+                                ?: dashLong(dash, "allocatedSalesCreditPaise"),
                             MaterialTheme.typography.titleLarge, GoldSoft
                         )
                     }

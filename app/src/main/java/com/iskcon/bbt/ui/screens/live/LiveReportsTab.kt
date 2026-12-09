@@ -107,7 +107,7 @@ fun ReportsTab(
             }
             ReportsSection.Performance ->
                 session.performance = JSONObject(request(queryPath("/reports/seller-performance", mapOf("from" to from, "to" to to)), session.token))
-            ReportsSection.Incentives -> session.incentives = rows(request("/incentives", session.token))
+            ReportsSection.Incentives -> refreshPayrollMe(session)
             ReportsSection.Returns -> Unit
         }
     }
@@ -119,7 +119,7 @@ fun ReportsTab(
             IconButton(enabled = !session.busy, onClick = { load() }) { Icon(Icons.Filled.Refresh, contentDescription = "Refresh", tint = Navy) }
         }
         Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            (listOf(ReportsSection.SalesHistory to "My sales", ReportsSection.Performance to "Performance", ReportsSection.Incentives to "Incentives") +
+            (listOf(ReportsSection.SalesHistory to "My sales", ReportsSection.Performance to "Performance", ReportsSection.Incentives to "Salary & incentive") +
                 if (session.canTakeReturns) listOf(ReportsSection.Returns to "Receipts & returns") else emptyList())
                 .forEach { (s, label) -> FilterChip(selected = section == s, onClick = { section = s }, label = { Text(label) }) }
         }
@@ -137,7 +137,7 @@ fun ReportsTab(
         when (section) {
             ReportsSection.SalesHistory -> SalesHistory(session, run, submit, refreshAll, onReload = { load() })
             ReportsSection.Performance -> Performance(session.performance)
-            ReportsSection.Incentives -> Incentives(session)
+            ReportsSection.Incentives -> MyPayMonth(session)
             ReportsSection.Returns -> ReturnsSection(session, run, submit, refreshAll)
         }
     }
@@ -270,11 +270,7 @@ private fun Performance(perf: JSONObject?) {
                 Triple(Icons.AutoMirrored.Filled.ReceiptLong, "Number of sales", t.optInt("txnCount").toString()),
                 Triple(Icons.AutoMirrored.Filled.MenuBook, "Books distributed", t.optInt("booksDistributed").toString()),
                 Triple(Icons.Filled.Groups, "Team sales in my shifts", formatRupees(t.optLong("assignedShiftSalesPaise"))),
-                Triple(Icons.Filled.PieChart, "My share of team sales", formatRupees(t.optLong("allocatedCreditPaise"))),
-                Triple(Icons.Filled.Percent, "Incentive rate", "%.2f%%".format(t.optDouble("ratePercent", 0.0))),
-                Triple(Icons.Filled.Schedule, "Incentive (shift still open)", formatRupees(t.optLong("estimatedIncentivePaise"))),
-                Triple(Icons.Filled.CardGiftcard, "Incentive (shift closed)", formatRupees(t.optLong("finalIncentivePaise"))),
-                Triple(Icons.Filled.CheckCircle, "Incentive (approved)", formatRupees(t.optLong("approvedIncentivePaise")))
+                Triple(Icons.Filled.PieChart, "My sales credit (shift sales ÷ 2)", formatRupees(t.optLong("allocatedCreditPaise")))
             ).forEachIndexed { i, (icon, label, value) ->
                 if (i > 0) HorizontalDivider(color = GoldSoft.copy(alpha = 0.6f))
                 Row(Modifier.padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -310,27 +306,6 @@ private fun Performance(perf: JSONObject?) {
     }
     Row(Modifier.fillMaxWidth()) {
         days.forEach { d -> Text(d.optString("day").takeLast(2), modifier = Modifier.weight(1f), textAlign = TextAlign.Center, style = MaterialTheme.typography.labelSmall) }
-    }
-}
-
-@Composable
-private fun Incentives(session: LiveSession) {
-    val mine = session.incentives.filter { it.optString("staff_id") == session.actorId }
-    if (mine.isEmpty()) { Muted("No incentives yet. They appear when a shift you worked is closed."); return }
-    Muted("Approved total ${formatRupees(mine.filter { !it.isNull("approved_at") }.sumOf { it.optLong("incentive_paise") })}")
-    mine.forEach { r ->
-        val approved = !r.isNull("approved_at")
-        Card(Modifier.fillMaxWidth(), colors = CardDefaults.cardColors(containerColor = Color.White), border = BorderStroke(0.5.dp, GoldSoft)) {
-            Row(Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                RoundIcon(Icons.Filled.CardGiftcard, gold = true)
-                Column(Modifier.weight(1f)) {
-                    Text(r.optString("business_date").take(10), fontWeight = FontWeight.Medium)
-                    Muted("Share of sales ${formatRupees(r.optLong("sales_credit_paise"))} • rate ${"%.2f".format(r.optInt("rate_bps") / 100.0)}%")
-                    StatusChip(if (approved) "Approved" else "Awaiting approval", if (approved) Tone.Good else Tone.Warn)
-                }
-                Text(formatRupees(r.optLong("incentive_paise")), style = MaterialTheme.typography.titleLarge, color = Navy)
-            }
-        }
     }
 }
 

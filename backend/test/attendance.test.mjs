@@ -75,7 +75,7 @@ test('after the end: late Open is absent; last one out must count cash; only pre
   const r = await ok(checkout(S.a, S.t1, { countedCashPaise: 25000, declaredUpiPaise: 0 }));
   assert.equal(r.stallClosed, true);
   const inc = (await db.query('SELECT staff_id, sales_credit_paise::int AS c FROM incentive_allocations WHERE shift_id=$1', [S.a])).rows;
-  assert.equal(inc.find(x => x.staff_id === S.w1).c, 25000);
+  assert.equal(inc.find(x => x.staff_id === S.w1).c, 12500); // 25000 ÷ 2
   assert.equal(inc.find(x => x.staff_id === S.w2).c, 0);
   const day = await ok(get(`/attendance?date=${istDay()}`, S.admin));
   const row = (id) => day.rows.find(x => x.shiftId === S.a && x.staffId === id);

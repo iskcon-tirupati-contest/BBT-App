@@ -130,11 +130,13 @@ test('seller dashboard reflects today (IST)', async () => {
 test('close shift allocates incentive; approval locks it', async () => {
   const r = await ok(post('/shifts/close', { requestId: rid(), shiftId: S.shift, countedCashPaise: 30000, declaredUpiPaise: 15000 }, S.admin));
   assert.equal(r.totalPaise, '45000');
-  assert.equal(r.incentivePaise, '1800'); // 4% of 45000
+  assert.equal(r.incentivePaise, '0'); // incentive is monthly now (payroll)
+  assert.equal(r.creditEachPaise, '22500'); // 45000 ÷ 2, whatever the team size
   assert.equal(r.cashDifferencePaise, '0');
   await ok(post('/incentives/approve', { requestId: rid(), shiftId: S.shift }, S.admin));
   const est = await ok(get(`/incentives/estimate?shiftId=${S.shift}`, S.seller1));
-  assert.equal(est.approvedIncentivePaise, 1800);
+  assert.equal(est.approved, true);
+  assert.equal(est.allocatedSalesCreditPaise, 22500);
   assert.equal((await post('/sales', { requestId: rid(), locationId: S.stall, shiftId: S.shift, paymentMethod: 'cash', lines: [{ bookId: S.priced, quantity: 1 }] }, S.seller1)).status, 409);
 });
 

@@ -280,6 +280,7 @@ internal fun StaffProfileScreen(
         if (d != null) AnimatedContent(d, transitionSpec = { fadeIn(tween(300)) togetherWith fadeOut(tween(150)) }, label = "profile") { h ->
             ProfileBody(h, days, member)
         }
+        StaffPayCard(session, staffId, run, submit)
 
         if (member != null) Column(Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) {
             val isSelf = staffId == session.actorId
@@ -333,9 +334,9 @@ private fun ProfileBody(h: JSONObject, days: Int, member: JSONObject?) {
                 AnimatedRupees(sales.optLong("netPaise"), MaterialTheme.typography.titleLarge, Navy, fontWeight = FontWeight.Bold)
                 Text("${sales.optInt("count")} bills • ${sales.optLong("books")} books", color = Muted2, style = MaterialTheme.typography.labelSmall)
             }
-            Kpi(Icons.Filled.CurrencyRupee, Color(0xFFFFF3DC), Gold, "Incentives earned", Modifier.weight(1f).staggerIn(3)) {
-                AnimatedRupees(inc.optLong("earnedPaise"), MaterialTheme.typography.titleLarge, Navy, fontWeight = FontWeight.Bold)
-                Text("${formatRupees(inc.optLong("pendingPaise"))} awaiting approval", color = Muted2, style = MaterialTheme.typography.labelSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Kpi(Icons.Filled.CurrencyRupee, Color(0xFFFFF3DC), Gold, "Sales credit (all time)", Modifier.weight(1f).staggerIn(3)) {
+                AnimatedRupees(inc.optLong("salesCreditPaise"), MaterialTheme.typography.titleLarge, Navy, fontWeight = FontWeight.Bold)
+                Text("Shift sales ÷ 2 when present", color = Muted2, style = MaterialTheme.typography.labelSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
         }
 

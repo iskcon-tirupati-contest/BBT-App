@@ -14,10 +14,11 @@ import { OnboardingApi } from './onboarding';
 import { PoliciesApi } from './policies';
 import { StaffInsightsApi } from './staff-insights';
 import { AttendanceApi, startAttendanceSweeper } from './attendance';
+import { PayrollApi, startPayrollScheduler } from './payroll';
 import { pool, hash, uuid, str, qty, day, password, verify, auth, admin, access, assertLocationAccess, tx, operation, location, move, money, lockedShift, equalCredit, num } from './core';
 import type { Actor } from './core';
 // Route order matters: OnboardingApi (barcodes/coverage) must come before CheckoutApi (barcodes/:code).
-@Module({controllers:[CoreApi,SellingApi,ImportsApi,InventoryApi,SalesApi,AfterSalesApi,OnboardingApi,CheckoutApi,PoliciesApi,StaffInsightsApi,AttendanceApi]}) class AppModule{}
+@Module({controllers:[CoreApi,SellingApi,ImportsApi,InventoryApi,SalesApi,AfterSalesApi,OnboardingApi,CheckoutApi,PoliciesApi,StaffInsightsApi,AttendanceApi,PayrollApi]}) class AppModule{}
 const loginLimits=new Map<string,{count:number,until:number}>();
 const LOGIN_LIMIT_MAX_KEYS=5000;
 function clientIp(req:any):string{
@@ -41,7 +42,7 @@ function touchLoginLimit(key:string,now:number){
   loginLimits.set(key,state);
   return state;
 }
-async function bootstrap(){if(!process.env.DATABASE_URL)throw new Error('DATABASE_URL required');const app=await NestFactory.create(AppModule,{rawBody:true});(app as any).useBodyParser('json',{limit:'3mb'});app.use((req:any,res:any,next:any)=>{if(req.path==='/auth/login'&&req.method==='POST'&&process.env.BBT_TEST!=='1'){const now=Date.now();const state=touchLoginLimit(clientIp(req),now);if(state.count>30){res.status(429).json({message:'Too many login attempts; retry in one minute'});return;}}next();});app.enableShutdownHooks();await app.listen(Number(process.env.PORT||4000),'127.0.0.1');startAttendanceSweeper();
+async function bootstrap(){if(!process.env.DATABASE_URL)throw new Error('DATABASE_URL required');const app=await NestFactory.create(AppModule,{rawBody:true});(app as any).useBodyParser('json',{limit:'3mb'});app.use((req:any,res:any,next:any)=>{if(req.path==='/auth/login'&&req.method==='POST'&&process.env.BBT_TEST!=='1'){const now=Date.now();const state=touchLoginLimit(clientIp(req),now);if(state.count>30){res.status(429).json({message:'Too many login attempts; retry in one minute'});return;}}next();});app.enableShutdownHooks();await app.listen(Number(process.env.PORT||4000),'127.0.0.1');startAttendanceSweeper();startPayrollScheduler();
   // Go-live guard: say loudly which payment mode the server is in, and why if Razorpay is off.
   const mode=razorpayMode(),key=process.env.RAZORPAY_KEY_ID||'';
   if(mode==='off'&&key.startsWith('rzp_test_'))console.warn('[payments] Razorpay OFF: test keys on a production server. Set live keys, or RAZORPAY_ALLOW_TEST=true for a trial.');

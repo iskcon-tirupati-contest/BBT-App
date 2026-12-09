@@ -17,7 +17,7 @@ data class CartLine(
 
 enum class LiveTab { Home, Sell, Stock, Reports }
 
-enum class AdminTab { Home, Stock, Staff, Shifts, Books, Stalls, Reports, Profile }
+enum class AdminTab { Home, Stock, Staff, Shifts, Books, Stalls, Reports, Profile, Payroll }
 
 enum class InventorySection(val label: String) {
     Stock("Stock"), Receive("Receive"), Dispatch("Dispatch"), Challans("Challans"), Counts("Counts"), Ledger("Ledger"), Barcodes("Barcodes")
@@ -52,6 +52,8 @@ class LiveSession {
     var overview by mutableStateOf<JSONObject?>(null)
     var dashboard by mutableStateOf<JSONObject?>(null)
     var incentiveEstimate by mutableStateOf<JSONObject?>(null)
+    /** /payroll/me: this month's sales credit, threshold progress, incentive and salary. */
+    var payrollMe by mutableStateOf<JSONObject?>(null)
     /** /attendance/me: my shifts today with Open / Close state. */
     var attendance by mutableStateOf<JSONObject?>(null)
     /** Server clock minus phone clock, so buttons unlock on server time even if the phone clock is changed. */
@@ -188,6 +190,7 @@ class LiveSession {
         overview = null
         dashboard = null
         incentiveEstimate = null
+        payrollMe = null
         incentives = emptyList()
         mySales = emptyList()
         saleDetail = null

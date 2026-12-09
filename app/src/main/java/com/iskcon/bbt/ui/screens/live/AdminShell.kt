@@ -75,7 +75,7 @@ import com.iskcon.bbt.ui.theme.Navy
 import com.iskcon.bbt.ui.theme.NavyDeep
 import org.json.JSONObject
 
-private val moreTabs = setOf(AdminTab.Staff, AdminTab.Books, AdminTab.Stalls, AdminTab.Profile)
+private val moreTabs = setOf(AdminTab.Staff, AdminTab.Payroll, AdminTab.Books, AdminTab.Stalls, AdminTab.Profile)
 
 private fun adminTitle(tab: AdminTab): String = when (tab) {
     AdminTab.Home -> "Dashboard"
@@ -86,6 +86,7 @@ private fun adminTitle(tab: AdminTab): String = when (tab) {
     AdminTab.Stalls -> "Stalls & QR codes"
     AdminTab.Reports -> "Reports"
     AdminTab.Profile -> "Profile"
+    AdminTab.Payroll -> "Payroll"
 }
 
 @Composable
@@ -151,7 +152,7 @@ fun AdminShell(
                     Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 10.dp),
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    listOf(AdminTab.Staff, AdminTab.Books, AdminTab.Stalls, AdminTab.Profile).forEach { t ->
+                    listOf(AdminTab.Staff, AdminTab.Payroll, AdminTab.Books, AdminTab.Stalls, AdminTab.Profile).forEach { t ->
                         AdminChip(adminTitle(t).substringBefore(" &").removeSuffix(" Directory"), session.adminTab == t) { session.adminTab = t }
                     }
                 }
@@ -181,6 +182,7 @@ fun AdminShell(
                     AdminTab.Books -> AdminBooksTab(session = session, run = run, submit = submit, refreshAll = refreshAll)
                     AdminTab.Stalls -> AdminStallsTab(session = session, run = run, submit = submit, refreshAll = refreshAll)
                     AdminTab.Reports -> AdminReportsTab(session = session, run = run)
+                    AdminTab.Payroll -> AdminPayrollTab(session = session, run = run, submit = submit)
                     AdminTab.Profile -> AdminProfileTab(session = session, onRefresh = { run { refreshAll() } }, onLogout = onLogout)
                 }
             }

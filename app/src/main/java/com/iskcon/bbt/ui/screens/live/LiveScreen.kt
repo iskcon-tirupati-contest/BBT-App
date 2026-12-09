@@ -186,6 +186,7 @@ fun LiveScreen() {
             attendanceStall(session)?.let { id -> if (session.stallLocations.any { it.optString("id") == id }) session.stallId = id }
         }
         refreshDashboard()
+        if (session.canSellRole) runCatching { refreshPayrollMe(session) }
         session.offline = false
         if (session.canSellRole) OfflineStore.saveCache(offlinePrefs, session)
     }

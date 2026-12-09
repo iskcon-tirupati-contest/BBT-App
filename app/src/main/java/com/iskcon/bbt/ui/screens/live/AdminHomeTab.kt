@@ -34,6 +34,7 @@ import androidx.compose.material.icons.filled.Groups
 import androidx.compose.material.icons.filled.Inventory
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.QrCode2
+import androidx.compose.material.icons.filled.CurrencyRupee
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Schedule
 import androidx.compose.material.icons.filled.Storefront
@@ -202,7 +203,7 @@ fun AdminHomeTab(
                                     ) { onOpen(AdminTab.Books) }
                                 },
                                 { m -> QuickAction(Icons.Filled.Storefront, "Stalls", NavyTile, m) { onOpen(AdminTab.Stalls) } },
-                                { m -> QuickAction(Icons.Filled.QrCode2, "UPI QRs", GoldTile, m) { onOpen(AdminTab.Stalls) } },
+                                { m -> QuickAction(Icons.Filled.CurrencyRupee, "Payroll", GoldTile, m) { onOpen(AdminTab.Payroll) } },
                                 { m -> QuickAction(Icons.Filled.Person, "Profile", GreenTile, m) { onOpen(AdminTab.Profile) } }
                             )
                         )
