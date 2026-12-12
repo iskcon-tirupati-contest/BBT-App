@@ -81,6 +81,17 @@ fun LiveScreen() {
     val authPrefs = remember { context.getSharedPreferences("bbt_auth", 0) }
     val scope = rememberCoroutineScope()
     val session = remember { LiveSession() }
+    // Crash reports say which screen the person was on.
+    androidx.compose.runtime.SideEffect {
+        com.iskcon.bbt.CrashReporter.screen = when {
+            session.token.isEmpty() -> "login"
+            session.isSuperAdmin -> "admin:" + session.adminTab.name
+            session.isGodownKeeper -> "godown:" + session.inventorySection.name
+            else -> "seller:" + session.selectedTab.name
+        }
+    }
+    // Send any crash saved from the last run (works before login too).
+    LaunchedEffect(Unit) { runCatching { com.iskcon.bbt.CrashReporter.flush(context, session.token) } }
     var username by remember { mutableStateOf("") }
     var password by remember { mutableStateOf("") }
     var restoring by remember { mutableStateOf(true) }
@@ -114,6 +125,9 @@ fun LiveScreen() {
                     session.message = "Session expired. Please login again."
                 } else {
                     session.message = e.message ?: "Connection failed"
+                    // Server refusals, network drops and our own user messages are expected; anything else is a bug.
+                    if (e !is ApiError && e !is IllegalStateException && e !is java.io.IOException && e !is kotlinx.coroutines.CancellationException)
+                        com.iskcon.bbt.CrashReporter.record(context, e)
                 }
             } finally {
                 session.busy = false
@@ -202,6 +216,7 @@ fun LiveScreen() {
         if (session.canSellRole) runCatching { refreshPayrollMe(session) }
         session.offline = false
         if (session.canSellRole) OfflineStore.saveCache(offlinePrefs, session)
+        scope.launch { runCatching { com.iskcon.bbt.CrashReporter.flush(context, session.token) } }
     }
 
     /** Send offline sales; on success refresh so stock and totals come from the server again. */

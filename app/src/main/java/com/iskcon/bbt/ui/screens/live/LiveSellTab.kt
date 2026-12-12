@@ -215,7 +215,7 @@ fun SellTab(
                     return@launch
                 }
                 unknownCode = code
-                flash = false to "Unknown barcode $code — link it under Inventory → Barcodes (admin/manager)"
+                flash = false to "Unknown barcode $code — link it in Books (admin) or Inventory → Barcodes"
                 query = ""
                 feedback.error()
                 LiveSellBridge.scanResult = ScanResult(false, "Unknown barcode $code", null)

@@ -72,6 +72,8 @@ Razorpay and the customer's bank under their own privacy policies; we never see 
 <p>The camera is used to scan book barcodes (read on the phone, never stored or sent) and, for staff, to take one photo when opening and one when closing a shift. Those shift photos carry the date, time, stall and GPS position, are stored on our server and are visible only to the temple administration, auditors and the stall manager, to confirm attendance at the stall.</p>
 <h3>Location</h3>
 <p>Staff phones share their GPS position only at the moment of opening or closing a shift, to confirm they are at the stall. The app does not track location in the background or at any other time.</p>
+<h3>Crash reports</h3>
+<p>If the app crashes or hits an unexpected error, it sends a technical report (the error, the screen, app version, phone model and Android version, and the signed-in staff account) so we can fix the problem. It contains no customer data.</p>
 <h3>Receipts</h3>
 <p>A staff member can share a sale receipt with a customer through the phone's share menu (for example WhatsApp). The receipt contains only the
 sale details listed above. It is sent only when the staff member chooses to share it, to the recipient they choose.</p>

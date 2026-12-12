@@ -24,6 +24,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AccountBalanceWallet
+import androidx.compose.material.icons.filled.BugReport
 import androidx.compose.material.icons.filled.Assessment
 import androidx.compose.material.icons.filled.Inventory
 import androidx.compose.material.icons.filled.QrCode2
@@ -68,7 +69,8 @@ private enum class AdminReport(val label: String, val icon: ImageVector) {
     StockValue("Stock value", Icons.Filled.Inventory),
     LowStock("Low stock", Icons.Filled.TrendingDown),
     Cash("Cash", Icons.Filled.AccountBalanceWallet),
-    UpiReview("UPI review", Icons.Filled.QrCode2)
+    UpiReview("UPI review", Icons.Filled.QrCode2),
+    Errors("App errors", Icons.Filled.BugReport)
 }
 
 private fun JSONArray?.objects(): List<JSONObject> =
@@ -94,6 +96,7 @@ fun AdminReportsTab(session: LiveSession, run: (suspend () -> Unit) -> Unit) {
     var locationId by rememberSaveable { mutableStateOf("") }
     var threshold by rememberSaveable { mutableStateOf("3") }
     var onlyMismatch by rememberSaveable { mutableStateOf(true) }
+    var errorDays by rememberSaveable { mutableIntStateOf(7) }
     var reload by remember { mutableIntStateOf(0) }
     var loading by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf("") }
@@ -108,6 +111,7 @@ fun AdminReportsTab(session: LiveSession, run: (suspend () -> Unit) -> Unit) {
         AdminReport.StockValue -> "/reports/stock-value"
         AdminReport.LowStock -> queryPath("/reports/low-stock", mapOf("locationId" to loc, "threshold" to threshold.ifBlank { "0" }))
         AdminReport.UpiReview -> "/payments/razorpay/review"
+        AdminReport.Errors -> queryPath("/client-errors", mapOf("days" to errorDays.toString()))
         AdminReport.Cash -> queryPath("/reports/cash-differences", mapOf("from" to from, "to" to to, "locationId" to loc, "onlyMismatch" to onlyMismatch.toString()))
     }
     LaunchedEffect(path, reload) {
@@ -133,6 +137,13 @@ fun AdminReportsTab(session: LiveSession, run: (suspend () -> Unit) -> Unit) {
             when (report) {
                 AdminReport.Sales, AdminReport.Cash -> RoyalDateRange(from, to, { f, t -> from = f; to = t }, maxDays = 92)
                 AdminReport.StockValue -> Muted("Units at every location, valued at today's standard price.")
+                AdminReport.Errors -> {
+                    Muted("Crashes and unexpected errors sent by phones (same bug grouped). Tap one to see the technical details.")
+                    Spacer(Modifier.height(8.dp))
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        listOf(1 to "Today", 7 to "7 days", 30 to "30 days").forEach { (d, l) -> AdminChip(l, errorDays == d) { errorDays = d } }
+                    }
+                }
                 AdminReport.UpiReview -> Muted("UPI payments that reached Razorpay but couldn't become a sale. Refund in the Razorpay dashboard, or record the sale another way.")
                 AdminReport.LowStock -> {
                     RoyalField(threshold, { v -> threshold = v.filter { it.isDigit() }.take(4) }, "Show titles with stall qty at or below", keyboard = KeyboardType.Number)
@@ -140,7 +151,7 @@ fun AdminReportsTab(session: LiveSession, run: (suspend () -> Unit) -> Unit) {
                     Muted("Titles sold in the last 30 days, with what the godown can send.")
                 }
             }
-            if (report != AdminReport.StockValue && report != AdminReport.UpiReview) {
+            if (report != AdminReport.StockValue && report != AdminReport.UpiReview && report != AdminReport.Errors) {
                 Spacer(Modifier.height(10.dp))
                 LocationChips(stallFilter, locationId) { locationId = it }
             }
@@ -165,6 +176,7 @@ fun AdminReportsTab(session: LiveSession, run: (suspend () -> Unit) -> Unit) {
                     AdminReport.LowStock -> LowStock(r)
                     AdminReport.Cash -> CashDifferences(r)
                     AdminReport.UpiReview -> UpiReview(r)
+                    AdminReport.Errors -> AppErrors(r)
                 }
             }
         }
@@ -331,6 +343,54 @@ private fun UpiReview(r: JSONObject) {
             }
             KeyValue("Cart", formatRupees(o.optLong("amountPaise")))
             KeyValue("Payment id", o.optString("paymentId"))
+        }
+    }
+}
+
+@Composable
+private fun AppErrors(r: JSONObject) {
+    val groups = r.optJSONArray("groups").objects()
+    RoyalHero(
+        "App problems", "${r.optInt("total")} reports",
+        sub = "${groups.size} different bugs in the last ${r.optInt("days")} day(s)",
+        figures = listOf("Crashes" to r.optInt("crashes").toString(), "Other errors" to (r.optInt("total") - r.optInt("crashes")).toString())
+    )
+    if (groups.isEmpty()) RoyalEmpty(Icons.Filled.BugReport, "No crashes or errors reported")
+    groups.forEach { g -> ErrorGroup(g) }
+}
+
+@Composable
+private fun ErrorGroup(g: JSONObject) {
+    var open by remember { mutableStateOf(false) }
+    val crash = g.optString("kind") == "crash"
+    fun list(k: String) = g.optJSONArray(k)?.let { a -> (0 until a.length()).map { a.optString(it) } }.orEmpty()
+    RoyalCard(onClick = { open = !open }, padding = 12) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            RoyalTag(if (crash) "Crash" else "Error", if (crash) Danger else Saffron, solid = crash)
+            Spacer(Modifier.width(8.dp))
+            Text(g.optString("screen").takeIf { it.isNotBlank() && it != "null" } ?: "unknown screen", color = Muted2, style = MaterialTheme.typography.labelSmall, modifier = Modifier.weight(1f))
+            Text("×${g.optInt("count")}", color = Navy, fontWeight = FontWeight.Bold)
+        }
+        Spacer(Modifier.height(6.dp))
+        Text(g.optString("message"), color = Navy, fontWeight = FontWeight.SemiBold, maxLines = if (open) 6 else 2, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodySmall)
+        Spacer(Modifier.height(4.dp))
+        Text(
+            "${g.optInt("people")} people • last ${istTime(g.optString("last_seen"))}" +
+                (g.optString("last_user").takeIf { it.isNotBlank() && it != "null" }?.let { " ($it)" } ?: "") +
+                " • versions " + list("versions").joinToString(", ").ifBlank { "?" },
+            color = Muted2, style = MaterialTheme.typography.labelSmall
+        )
+        if (open) {
+            Spacer(Modifier.height(6.dp))
+            Text("Phones: " + list("devices").joinToString(", ").ifBlank { "?" }, color = Muted2, style = MaterialTheme.typography.labelSmall)
+            Spacer(Modifier.height(6.dp))
+            Surface(color = Color(0xFFF6F2E8), shape = RoundedCornerShape(10.dp)) {
+                Text(
+                    g.optString("stack").takeIf { it != "null" }.orEmpty().lines().take(25).joinToString("\n"),
+                    color = Navy, fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace,
+                    style = MaterialTheme.typography.labelSmall, modifier = Modifier.padding(8.dp)
+                )
+            }
         }
     }
 }

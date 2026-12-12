@@ -207,7 +207,12 @@ fun InventoryWorkspace(
 ) {
     val sections = InventorySection.values().filter {
         // Stall-only staff never reach this screen; godown keepers get everything except stall-wide tools they can't use.
-        (it != InventorySection.Receive && it != InventorySection.Barcodes) || session.isSuperAdmin || session.isGodownKeeper
+        // Admin links barcodes under More → Books, so the Barcodes section is for the godown keeper only.
+        when (it) {
+            InventorySection.Receive -> session.isSuperAdmin || session.isGodownKeeper
+            InventorySection.Barcodes -> session.isGodownKeeper
+            else -> true
+        }
     }
     Column(Modifier.fillMaxSize()) {
         Row(

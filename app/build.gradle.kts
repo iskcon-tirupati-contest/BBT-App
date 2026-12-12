@@ -20,9 +20,28 @@ android {
         applicationId = "com.iskcon.bbt"
         minSdk = 26
         targetSdk = 36
-        versionCode = 29
-        versionName = "2.9.0"
+        versionCode = 31
+        versionName = "2.9.2"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+    }
+
+    // Two apps from one codebase: "prod" (live server) and "staging" ("BBT Test", test server, installs alongside).
+    flavorDimensions += "env"
+    productFlavors {
+        create("prod") {
+            dimension = "env"
+            resValue("string", "app_name", "BBT Application")
+            buildConfigField("String", "API_BASE", "\"https://api.krishnacontest.org\"")
+            buildConfigField("String", "ENV", "\"prod\"")
+        }
+        create("staging") {
+            dimension = "env"
+            applicationIdSuffix = ".staging"
+            versionNameSuffix = "-test"
+            resValue("string", "app_name", "BBT Test")
+            buildConfigField("String", "API_BASE", "\"https://staging-api.krishnacontest.org\"")
+            buildConfigField("String", "ENV", "\"staging\"")
+        }
     }
 
     signingConfigs {
@@ -56,6 +75,7 @@ android {
     }
     buildFeatures {
         compose = true
+        buildConfig = true
     }
     packaging {
         resources {

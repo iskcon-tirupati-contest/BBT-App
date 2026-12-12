@@ -1,0 +1,2 @@
+ID,Date,Tester,Phone + Android version,App version,Role,Screen,Steps to reproduce,Expected,Actual,Screenshot / video link,Severity (S1-S4),Status (New/Fixing/Fixed-retest/Closed/Won't fix),Fixed in version,Notes
+B-001,2026-12-10,Example tester,Redmi Note 10 / Android 12,2.9.1-test,Seller,Sell,"1. Open Shift at Stall A 2. Add 2 books 3. Pay by cash",Sale saved and stock goes down by 2,App closed (crash),https://drive…/b001.mp4,S1,New,,

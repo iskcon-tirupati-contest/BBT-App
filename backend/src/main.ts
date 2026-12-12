@@ -15,10 +15,12 @@ import { PoliciesApi } from './policies';
 import { StaffInsightsApi } from './staff-insights';
 import { AttendanceApi, startAttendanceSweeper } from './attendance';
 import { PayrollApi, startPayrollScheduler } from './payroll';
+import { ClientErrorsApi } from './client-errors';
+import { BooksApi } from './books';
 import { pool, hash, uuid, str, qty, day, password, verify, auth, admin, access, assertLocationAccess, tx, operation, location, move, money, lockedShift, equalCredit, num } from './core';
 import type { Actor } from './core';
 // Route order matters: OnboardingApi (barcodes/coverage) must come before CheckoutApi (barcodes/:code).
-@Module({controllers:[CoreApi,SellingApi,ImportsApi,InventoryApi,SalesApi,AfterSalesApi,OnboardingApi,CheckoutApi,PoliciesApi,StaffInsightsApi,AttendanceApi,PayrollApi]}) class AppModule{}
+@Module({controllers:[CoreApi,SellingApi,ImportsApi,InventoryApi,SalesApi,AfterSalesApi,OnboardingApi,CheckoutApi,PoliciesApi,StaffInsightsApi,AttendanceApi,PayrollApi,ClientErrorsApi,BooksApi]}) class AppModule{}
 const loginLimits=new Map<string,{count:number,until:number}>();
 const LOGIN_LIMIT_MAX_KEYS=5000;
 function clientIp(req:any):string{
