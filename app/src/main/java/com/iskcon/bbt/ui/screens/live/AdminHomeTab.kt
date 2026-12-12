@@ -439,42 +439,97 @@ fun AdminProfileTab(
     onRefresh: () -> Unit,
     onLogout: () -> Unit
 ) {
+    var confirmLogout by remember { mutableStateOf(false) }
+    val name = session.displayName.ifBlank { session.username }
+    val stalls = session.locations.count { it.optString("kind") == "stall" && it.optBoolean("active", true) }
+    val staff = session.staff.count { it.optBoolean("active", true) && it.optString("role") != "super_admin" }
     Column(
-        Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp),
-        verticalArrangement = Arrangement.spacedBy(14.dp)
+        Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 14.dp, vertical = 12.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
+        // Identity card: gold-ringed initial, serif name, role ribbon.
         Box(
             Modifier.fillMaxWidth().staggerIn(0)
-                .clip(RoundedCornerShape(24.dp))
-                .background(Brush.linearGradient(listOf(NavyDeep, Navy, NavyMid)))
-                .shine(periodMs = 5000, alpha = 0.12f)
-                .padding(20.dp)
+                .shadow(12.dp, RoundedCornerShape(26.dp), ambientColor = NavyDeep, spotColor = NavyDeep)
+                .clip(RoundedCornerShape(26.dp)).background(RoyalNavy).shine(periodMs = 5000, alpha = 0.12f)
         ) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Box(Modifier.size(60.dp).clip(CircleShape).background(Brush.linearGradient(listOf(GoldSoft, Gold))), contentAlignment = Alignment.Center) {
-                    Text(
-                        session.displayName.ifBlank { session.username }.trim().firstOrNull()?.uppercaseChar()?.toString() ?: "A",
-                        color = NavyDeep, fontSize = 26.sp, fontWeight = FontWeight.Bold, fontFamily = FontFamily.Serif
-                    )
+            RotatingMandala(Modifier.size(220.dp).align(Alignment.TopEnd).offset(x = 70.dp, y = (-60).dp), alpha = 0.12f)
+            Column(Modifier.fillMaxWidth().padding(vertical = 22.dp, horizontal = 18.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                RingAvatar(name.ifBlank { "A" }, 84.dp)
+                Spacer(Modifier.height(10.dp))
+                Text(session.displayName.ifBlank { "—" }, color = Color.White, style = MaterialTheme.typography.headlineSmall, fontFamily = FontFamily.Serif, fontWeight = FontWeight.Bold)
+                Text("@" + session.username.ifBlank { "—" }, color = GoldSoft, style = MaterialTheme.typography.bodyMedium)
+                Spacer(Modifier.height(8.dp))
+                Surface(shape = RoundedCornerShape(50), color = Color.Transparent, border = BorderStroke(1.dp, Gold)) {
+                    Row(Modifier.background(Gold.copy(alpha = 0.16f)).padding(horizontal = 14.dp, vertical = 5.dp), verticalAlignment = Alignment.CenterVertically) {
+                        PulseDot(Success, 7.dp)
+                        Text(
+                            "  " + roleLabel(session.role) + (session.employeeCode.takeIf { it.isNotBlank() }?.let { " • $it" } ?: ""),
+                            color = Color(0xFFFFE08A), style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold
+                        )
+                    }
                 }
-                Column(Modifier.padding(start = 14.dp)) {
-                    Text(session.displayName.ifBlank { "—" }, color = Color.White, style = MaterialTheme.typography.titleLarge)
-                    Text("@" + session.username.ifBlank { "—" }, color = GoldSoft, style = MaterialTheme.typography.bodyMedium)
-                    Text(
-                        roleLabel(session.role) + (session.employeeCode.takeIf { it.isNotBlank() }?.let { " • Code $it" } ?: ""),
-                        color = Color.White.copy(alpha = 0.8f), style = MaterialTheme.typography.bodySmall
-                    )
+                Spacer(Modifier.height(14.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    ProfileFigure(stalls.toLong(), "stalls", Modifier.weight(1f))
+                    ProfileFigure(staff.toLong(), "staff", Modifier.weight(1f))
+                    ProfileFigure(session.qrs.size.toLong(), "UPI QRs", Modifier.weight(1f))
                 }
             }
         }
-        TextButton(onClick = onRefresh) { Text("Refresh data") }
-        OutlinedButton(
-            enabled = !session.busy, onClick = onLogout, modifier = Modifier.fillMaxWidth(),
-            border = BorderStroke(1.dp, Danger.copy(alpha = 0.6f))
-        ) {
-            Icon(Icons.AutoMirrored.Filled.Logout, contentDescription = null, tint = Danger, modifier = Modifier.size(18.dp))
-            Text(" Logout", color = Danger)
+
+        RoyalPanel("Account", Modifier.staggerIn(1), icon = Icons.Filled.Person) {
+            KeyValue("Name", session.displayName.ifBlank { "—" })
+            KeyValue("Username", session.username.ifBlank { "—" })
+            KeyValue("Role", roleLabel(session.role))
+            if (session.employeeCode.isNotBlank()) KeyValue("Employee code", session.employeeCode)
         }
+
+        RoyalPanel("This device", Modifier.staggerIn(2), icon = Icons.Filled.Refresh) {
+            ProfileAction(Icons.Filled.Refresh, "Refresh data", "Reload stalls, staff, books and stock", Navy, enabled = !session.busy, onClick = onRefresh)
+            Box(Modifier.fillMaxWidth().padding(vertical = 4.dp).height(1.dp).background(GoldSoft.copy(alpha = 0.6f)))
+            ProfileAction(Icons.AutoMirrored.Filled.Logout, "Log out", "Sign out of this phone", Danger, enabled = !session.busy) { confirmLogout = true }
+        }
+
+        Text(
+            "BBT Tirupati • version ${com.iskcon.bbt.BuildConfig.VERSION_NAME}",
+            color = Muted2, style = MaterialTheme.typography.labelSmall, fontFamily = FontFamily.Serif,
+            modifier = Modifier.fillMaxWidth().padding(top = 4.dp, bottom = 16.dp).staggerIn(3),
+            textAlign = androidx.compose.ui.text.style.TextAlign.Center
+        )
+    }
+    if (confirmLogout) RoyalDialog(
+        kicker = "Account", title = "Log out?", onDismiss = { confirmLogout = false },
+        confirm = "Log out", onConfirm = { confirmLogout = false; onLogout() }
+    ) {
+        Text("You'll need your username and password to sign in again on this phone.", color = Muted2)
+    }
+}
+
+@Composable
+private fun ProfileFigure(value: Long, label: String, modifier: Modifier) {
+    Surface(modifier, shape = RoundedCornerShape(14.dp), color = Color.White.copy(alpha = 0.10f), border = BorderStroke(0.6.dp, Gold.copy(alpha = 0.3f))) {
+        Column(Modifier.padding(vertical = 8.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+            AnimatedCount(value, MaterialTheme.typography.titleLarge.copy(fontFamily = FontFamily.Serif, fontWeight = FontWeight.Bold), Color.White)
+            Text(label, color = Gold, style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.SemiBold)
+        }
+    }
+}
+
+@Composable
+private fun ProfileAction(icon: ImageVector, title: String, sub: String, color: Color, enabled: Boolean, onClick: () -> Unit) {
+    Row(
+        Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).bouncyClick(enabled = enabled, onClick = onClick).padding(vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Box(Modifier.size(38.dp).clip(CircleShape).background(color.copy(alpha = 0.10f)), contentAlignment = Alignment.Center) {
+            Icon(icon, contentDescription = null, tint = color, modifier = Modifier.size(20.dp))
+        }
+        Column(Modifier.weight(1f).padding(start = 12.dp)) {
+            Text(title, color = color, fontWeight = FontWeight.SemiBold)
+            Text(sub, color = Muted2, style = MaterialTheme.typography.bodySmall)
+        }
+        Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = null, tint = Muted2)
     }
 }
 

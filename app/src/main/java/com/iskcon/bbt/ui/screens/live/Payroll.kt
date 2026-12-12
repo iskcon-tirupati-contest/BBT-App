@@ -1,6 +1,14 @@
 package com.iskcon.bbt.ui.screens.live
 
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.togetherWith
 import androidx.compose.animation.core.Animatable
+import androidx.compose.foundation.border
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
@@ -187,16 +195,38 @@ private fun PayFigure(label: String, paise: Long, color: Color, modifier: Modifi
     }
 }
 
+/** Royal month pill: gold arrow discs either side, the month in serif sliding left or right as it changes. */
 @Composable
-private fun MonthSwitcher(month: String, max: String, onChange: (String) -> Unit, dark: Boolean = false) {
-    val tint = if (dark) Color.White else Navy
-    Row(verticalAlignment = Alignment.CenterVertically) {
-        IconButton(onClick = { onChange(nextMonth(month, -1)) }) { Icon(Icons.AutoMirrored.Filled.KeyboardArrowLeft, contentDescription = "Previous month", tint = tint) }
-        Text(monthLabel(month), color = tint, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f), textAlign = androidx.compose.ui.text.style.TextAlign.Center)
-        IconButton(enabled = month < max, onClick = { onChange(nextMonth(month, 1)) }) {
-            Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = "Next month", tint = if (month < max) tint else tint.copy(alpha = 0.3f))
+private fun MonthSwitcher(month: String, max: String, onChange: (String) -> Unit) {
+    Surface(shape = RoundedCornerShape(50), color = Color.White, border = BorderStroke(1.dp, GoldSoft), shadowElevation = 2.dp, modifier = Modifier.fillMaxWidth()) {
+        Row(Modifier.padding(4.dp), verticalAlignment = Alignment.CenterVertically) {
+            MonthArrow(Icons.AutoMirrored.Filled.KeyboardArrowLeft, "Previous month", true) { onChange(nextMonth(month, -1)) }
+            AnimatedContent(
+                targetState = month, modifier = Modifier.weight(1f),
+                transitionSpec = {
+                    val dir = if (targetState > initialState) 1 else -1
+                    (slideInHorizontally(tween(300)) { it / 3 * dir } + fadeIn(tween(250))) togetherWith (slideOutHorizontally(tween(300)) { -it / 3 * dir } + fadeOut(tween(150)))
+                },
+                label = "month"
+            ) { m ->
+                Text(
+                    monthLabel(m), color = Navy, style = MaterialTheme.typography.titleMedium, fontFamily = FontFamily.Serif, fontWeight = FontWeight.Bold,
+                    modifier = Modifier.fillMaxWidth(), textAlign = androidx.compose.ui.text.style.TextAlign.Center
+                )
+            }
+            MonthArrow(Icons.AutoMirrored.Filled.KeyboardArrowRight, "Next month", month < max) { onChange(nextMonth(month, 1)) }
         }
     }
+}
+
+@Composable
+private fun MonthArrow(icon: androidx.compose.ui.graphics.vector.ImageVector, label: String, enabled: Boolean, onClick: () -> Unit) {
+    Box(
+        Modifier.size(36.dp).clip(androidx.compose.foundation.shape.CircleShape)
+            .background(if (enabled) RoyalGold else Brush.linearGradient(listOf(GoldSoft.copy(alpha = 0.4f), GoldSoft.copy(alpha = 0.4f))))
+            .bouncyClick(enabled = enabled, onClick = onClick),
+        contentAlignment = Alignment.Center
+    ) { Icon(icon, contentDescription = label, tint = if (enabled) NavyDeep else Muted2) }
 }
 
 /** Shift-by-shift credit lines. */
@@ -247,17 +277,8 @@ private fun SlipLine(label: String, value: String, bold: Boolean = false) {
 }
 
 @Composable
-internal fun PayPanel(title: String, action: (@Composable () -> Unit)? = null, body: @Composable () -> Unit) {
-    Surface(Modifier.fillMaxWidth(), shape = RoundedCornerShape(20.dp), color = Color.White, shadowElevation = 2.dp, border = BorderStroke(0.5.dp, GoldSoft)) {
-        Column(Modifier.padding(16.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(title, color = Navy, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
-                action?.invoke()
-            }
-            Spacer(Modifier.height(8.dp))
-            body()
-        }
-    }
+internal fun PayPanel(title: String, action: (@Composable () -> Unit)? = null, modifier: Modifier = Modifier, icon: androidx.compose.ui.graphics.vector.ImageVector? = null, body: @Composable () -> Unit) {
+    RoyalPanel(title, modifier, icon = icon, action = action) { body() }
 }
 
 /** Seller Reports → Incentives: any month's credit, incentive and payslip. */
@@ -323,7 +344,12 @@ fun AdminPayrollTab(
     Column(Modifier.fillMaxSize().background(Ivory).verticalScroll(rememberScrollState()).padding(horizontal = 14.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Box(Modifier.weight(1f)) { MonthSwitcher(month, now, { data = null; month = it }) }
-            IconButton(onClick = { reload++ }) { Icon(Icons.Filled.Refresh, contentDescription = "Refresh", tint = Navy) }
+            Spacer(Modifier.width(8.dp))
+            Box(
+                Modifier.size(44.dp).clip(androidx.compose.foundation.shape.CircleShape).background(Color.White)
+                    .border(1.dp, GoldSoft, androidx.compose.foundation.shape.CircleShape).bouncyClick { reload++ },
+                contentAlignment = Alignment.Center
+            ) { Icon(Icons.Filled.Refresh, contentDescription = "Refresh", tint = Navy) }
         }
         if (error.isNotEmpty()) Text(error, color = Danger)
         if (d == null && error.isEmpty()) repeat(3) { Box(Modifier.fillMaxWidth().height(90.dp).clip(RoundedCornerShape(18.dp)).shimmer()) }
@@ -334,11 +360,12 @@ fun AdminPayrollTab(
 
             // Totals hero
             Box(
-                Modifier.fillMaxWidth().clip(RoundedCornerShape(24.dp)).background(Brush.linearGradient(listOf(NavyDeep, Navy, NavyMid))).staggerIn(0)
+                Modifier.fillMaxWidth().staggerIn(0).shadow(10.dp, RoundedCornerShape(24.dp), ambientColor = NavyDeep, spotColor = NavyDeep)
+                    .clip(RoundedCornerShape(24.dp)).background(RoyalNavy).shine(periodMs = 5200, alpha = 0.12f)
             ) {
                 RotatingMandala(Modifier.size(170.dp).align(Alignment.TopEnd).offset(x = 50.dp, y = (-50).dp), alpha = 0.12f)
                 Column(Modifier.padding(18.dp)) {
-                    Text(if (generated != null) "Total payout" else "Payout so far", color = GoldSoft, style = MaterialTheme.typography.labelLarge)
+                    Text((if (generated != null) "Total payout" else "Payout so far").uppercase(), color = GoldSoft, style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold, letterSpacing = 2.sp)
                     AnimatedRupees(totals.optLong("totalPaise"), MaterialTheme.typography.headlineMedium.copy(fontFamily = FontFamily.Serif), Color.White, fontWeight = FontWeight.Bold)
                     Spacer(Modifier.height(10.dp))
                     Row {
@@ -358,7 +385,9 @@ fun AdminPayrollTab(
                     generated != null -> "Payslips ready"
                     canGenerate -> "Payslips not generated"
                     else -> "Live month"
-                }
+                },
+                modifier = Modifier.staggerIn(1),
+                icon = if (generated != null) Icons.Filled.CheckCircle else Icons.Filled.Storefront
             ) {
                 Text(
                     when {
@@ -372,35 +401,39 @@ fun AdminPayrollTab(
                 )
                 if (canGenerate) {
                     Spacer(Modifier.height(10.dp))
-                    SaffronButton(
+                    GoldPill(
                         if (generated != null) "Regenerate unpaid payslips" else "Generate payslips",
-                        enabled = !session.busy && session.pending.isEmpty(),
-                        onClick = {
-                            run {
-                                val r = submit("/payroll/generate", JSONObject().put("requestId", rid()).put("month", month))
-                                session.message = "Payslips generated: ${r.optInt("payslips")}"
-                                reload++
-                            }
-                        },
-                        icon = Icons.Filled.CheckCircle
-                    )
+                        Icons.Filled.CheckCircle,
+                        modifier = Modifier.fillMaxWidth(),
+                        enabled = !session.busy && session.pending.isEmpty()
+                    ) {
+                        run {
+                            val r = submit("/payroll/generate", JSONObject().put("requestId", rid()).put("month", month))
+                            session.message = "Payslips generated: ${r.optInt("payslips")}"
+                            reload++
+                        }
+                    }
                 }
             }
 
             // Rules
             if (settings != null) PayPanel("Rules", action = {
-                TextButton(onClick = { editRules = true }) { Icon(Icons.Filled.Tune, contentDescription = null, tint = Saffron, modifier = Modifier.size(16.dp)); Text(" Edit", color = Saffron) }
-            }) {
+                IconPill(Icons.Filled.Tune, "Edit", Saffron) { editRules = true }
+            }, modifier = Modifier.staggerIn(2), icon = Icons.Filled.Tune) {
                 RuleLine("Shift credit", "Sales ÷ ${settings.optInt("creditDivisor")} to every present member")
                 RuleLine("Incentive unlocks at", formatRupees(settings.optLong("thresholdPaise")) + " a month")
                 RuleLine("Default incentive", pct(settings.optInt("defaultIncentiveBps")) + " of the amount above")
                 RuleLine("Default salary", formatRupees(settings.optLong("defaultSalaryPaise")) + " a month")
             }
 
-            Text("Staff", color = Navy, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, modifier = Modifier.padding(top = 4.dp))
             val rows = d.optJSONArray("rows").items()
-            if (rows.isEmpty()) Text("No sellers yet", color = Muted2)
-            rows.forEachIndexed { i, r -> PayrollRow(r, generated != null, Modifier.staggerIn(i.coerceAtMost(10))) { editStaff = r } }
+            Row(Modifier.padding(top = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                Text("Staff", color = Navy, style = MaterialTheme.typography.titleMedium, fontFamily = FontFamily.Serif, fontWeight = FontWeight.Bold)
+                Text("  ${rows.size}", color = Gold, style = MaterialTheme.typography.titleMedium, fontFamily = FontFamily.Serif, fontWeight = FontWeight.Bold)
+                Box(Modifier.weight(1f).padding(start = 10.dp).height(1.dp).background(Brush.horizontalGradient(listOf(Gold, Color.Transparent))))
+            }
+            if (rows.isEmpty()) RoyalEmpty(Icons.Filled.Storefront, "No sellers yet")
+            rows.forEachIndexed { i, r -> PayrollRow(r, generated != null, Modifier.staggerIn(i.coerceAtMost(10) + 3, 40)) { editStaff = r } }
             Spacer(Modifier.height(24.dp))
         }
     }
@@ -456,12 +489,15 @@ private fun PayrollRow(r: JSONObject, generated: Boolean, modifier: Modifier, on
     val grow = remember { Animatable(0f) }
     LaunchedEffect(fraction) { grow.animateTo(fraction, tween(700, easing = FastOutSlowInEasing)) }
     val eligible = r.optBoolean("eligible")
-    Surface(modifier.fillMaxWidth().bouncyClick(onClick = onClick), shape = RoundedCornerShape(18.dp), color = Color.White, shadowElevation = 1.dp) {
+    Surface(
+        modifier.fillMaxWidth().bouncyClick(onClick = onClick), shape = RoundedCornerShape(20.dp), color = Color.White, shadowElevation = 2.dp,
+        border = BorderStroke(if (eligible) 1.dp else 0.5.dp, if (eligible) Gold else GoldSoft)
+    ) {
         Column(Modifier.padding(12.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Avatar(r.optString("name").ifBlank { "?" }, 40.dp)
+                RingAvatar(r.optString("name").ifBlank { "?" }, 44.dp)
                 Column(Modifier.weight(1f).padding(start = 10.dp)) {
-                    Text(r.optString("name"), color = Navy, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text(r.optString("name"), color = Navy, fontWeight = FontWeight.Bold, fontFamily = FontFamily.Serif, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     Text(
                         "Salary ${formatRupees(r.optLong("salaryPaise"))}${if (r.optBoolean("salaryCustom")) "*" else ""} • ${pct(r.optInt("rateBps"))}${if (r.optBoolean("rateCustom")) "*" else ""}",
                         color = Muted2, style = MaterialTheme.typography.labelSmall
@@ -500,35 +536,25 @@ private fun RulesDialog(s: JSONObject, onDismiss: () -> Unit, onSave: (JSONObjec
     var divisor by remember { mutableStateOf(s.optInt("creditDivisor").toString()) }
     val sp = rupeesFieldToPaise(salary); val rb = percentToBps(rate); val tp = rupeesFieldToPaise(threshold); val dv = divisor.trim().toIntOrNull()?.takeIf { it in 1..20 }
     val valid = sp != null && rb != null && tp != null && dv != null
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text("Payroll rules") },
-        text = {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                NumberField("Default monthly salary (₹)", salary) { salary = it }
-                NumberField("Default incentive %", rate) { rate = it }
-                NumberField("Incentive threshold per month (₹)", threshold) { threshold = it }
-                NumberField("Divide each shift's sales by", divisor, decimal = false) { divisor = it }
-                Text("Defaults apply to everyone without their own salary or %. Changes show at once in this month's figures.", color = Muted2, style = MaterialTheme.typography.labelSmall)
-            }
-        },
-        confirmButton = {
-            TextButton(enabled = valid, onClick = {
-                val salaryPaise = rupeesFieldToPaise(salary) ?: return@TextButton
-                val rateBps = percentToBps(rate) ?: return@TextButton
-                val thresholdPaise = rupeesFieldToPaise(threshold) ?: return@TextButton
-                val creditDivisor = divisor.trim().toIntOrNull()?.takeIf { it in 1..20 } ?: return@TextButton
-                onSave(
-                    JSONObject()
-                        .put("defaultSalaryPaise", salaryPaise)
-                        .put("defaultIncentiveBps", rateBps)
-                        .put("thresholdPaise", thresholdPaise)
-                        .put("creditDivisor", creditDivisor)
-                )
-            }) { Text("Save") }
-        },
-        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } }
-    )
+    RoyalDialog(
+        kicker = "Payroll", title = "Rules", onDismiss = onDismiss,
+        confirm = "Save rules", confirmEnabled = valid,
+        onConfirm = {
+            if (sp != null && rb != null && tp != null && dv != null) onSave(
+                JSONObject()
+                    .put("defaultSalaryPaise", sp)
+                    .put("defaultIncentiveBps", rb)
+                    .put("thresholdPaise", tp)
+                    .put("creditDivisor", dv)
+            )
+        }
+    ) {
+        NumberField("Default monthly salary (₹)", salary) { salary = it }
+        NumberField("Default incentive %", rate) { rate = it }
+        NumberField("Incentive threshold per month (₹)", threshold) { threshold = it }
+        NumberField("Divide each shift's sales by", divisor, decimal = false) { divisor = it }
+        Text("Defaults apply to everyone without their own salary or %. Changes show at once in this month's figures.", color = Muted2, style = MaterialTheme.typography.labelSmall)
+    }
 }
 
 /** Edit one person's salary and incentive % (unticked = use the default); optionally mark paid / unpaid. */
@@ -548,45 +574,43 @@ internal fun StaffPayDialog(
     var rate by remember { mutableStateOf((current.optInt("rateBps") / 100.0).toString().removeSuffix(".0")) }
     val sp = rupeesFieldToPaise(salary); val rb = percentToBps(rate)
     val valid = (!ownSalary || sp != null) && (!ownRate || rb != null)
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text(name, maxLines = 1, overflow = TextOverflow.Ellipsis) },
-        text = {
-            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Checkbox(ownSalary, { ownSalary = it })
-                    Text("Own salary" + (defaults?.let { " (default ${formatRupees(it.optLong("defaultSalaryPaise"))})" } ?: ""), style = MaterialTheme.typography.bodyMedium)
-                }
-                if (ownSalary) NumberField("Monthly salary (₹)", salary) { salary = it }
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Checkbox(ownRate, { ownRate = it })
-                    Text("Own incentive %" + (defaults?.let { " (default ${pct(it.optInt("defaultIncentiveBps"))})" } ?: ""), style = MaterialTheme.typography.bodyMedium)
-                }
-                if (ownRate) NumberField("Incentive %", rate) { rate = it }
-                if (paidToggle != null) {
-                    Spacer(Modifier.height(6.dp))
-                    Surface(
-                        shape = RoundedCornerShape(14.dp), color = if (paidToggle) Color(0xFFFFF3DC) else Color(0xFFE6F6EC),
-                        modifier = Modifier.fillMaxWidth().bouncyClick { onTogglePaid(!paidToggle) }
-                    ) {
-                        Row(Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
-                            Icon(Icons.Filled.CheckCircle, contentDescription = null, tint = if (paidToggle) Saffron else Success)
-                            Text(
-                                if (paidToggle) "  Paid. Tap to mark unpaid" else "  Mark this payslip paid (${formatRupees(current.optLong("totalPaise"))})",
-                                color = Navy, fontWeight = FontWeight.SemiBold, style = MaterialTheme.typography.bodyMedium
-                            )
-                        }
+    RoyalDialog(
+        kicker = "Pay", title = name, onDismiss = onDismiss, dismiss = "Close",
+        confirm = "Save pay", confirmEnabled = valid,
+        onConfirm = { onSave(if (ownSalary) sp else null, if (ownRate) rb else null) },
+        headerExtra = { RingAvatar(name.ifBlank { "?" }, 52.dp) }
+    ) {
+        Text("Salary", color = Muted2, style = MaterialTheme.typography.labelMedium)
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            RoyalToggle("Default" + (defaults?.let { " ${shortRupees(it.optLong("defaultSalaryPaise"))}" } ?: ""), !ownSalary) { ownSalary = false }
+            RoyalToggle("Own salary", ownSalary) { ownSalary = true }
+        }
+        AnimatedVisibility(ownSalary) { NumberField("Monthly salary (₹)", salary) { salary = it } }
+        Text("Incentive", color = Muted2, style = MaterialTheme.typography.labelMedium)
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            RoyalToggle("Default" + (defaults?.let { " ${pct(it.optInt("defaultIncentiveBps"))}" } ?: ""), !ownRate) { ownRate = false }
+            RoyalToggle("Own %", ownRate) { ownRate = true }
+        }
+        AnimatedVisibility(ownRate) { NumberField("Incentive %", rate) { rate = it } }
+        if (paidToggle != null) {
+            Surface(
+                shape = RoundedCornerShape(16.dp), color = if (paidToggle) Color(0xFFE6F6EC) else Color(0xFFFFF3DC),
+                border = BorderStroke(1.dp, if (paidToggle) Success.copy(alpha = 0.5f) else Gold),
+                modifier = Modifier.fillMaxWidth().bouncyClick { onTogglePaid(!paidToggle) }
+            ) {
+                Row(Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Icon(Icons.Filled.CheckCircle, contentDescription = null, tint = if (paidToggle) Success else Saffron)
+                    Column(Modifier.weight(1f).padding(start = 10.dp)) {
+                        Text(if (paidToggle) "Paid" else "Not paid yet", color = Navy, fontWeight = FontWeight.Bold)
+                        Text(
+                            if (paidToggle) "Tap to mark unpaid" else "Tap to mark ${formatRupees(current.optLong("totalPaise"))} paid",
+                            color = Muted2, style = MaterialTheme.typography.bodySmall
+                        )
                     }
                 }
             }
-        },
-        confirmButton = {
-            TextButton(enabled = valid, onClick = { onSave(if (ownSalary) sp else null, if (ownRate) rb else null) }) {
-                Icon(Icons.Filled.Edit, contentDescription = null, modifier = Modifier.size(16.dp)); Text(" Save pay")
-            }
-        },
-        dismissButton = { TextButton(onClick = onDismiss) { Text("Close") } }
-    )
+        }
+    }
 }
 
 @Composable
@@ -594,6 +618,11 @@ private fun NumberField(label: String, value: String, decimal: Boolean = true, o
     OutlinedTextField(
         value, { v -> onChange(v.filter { it.isDigit() || (decimal && it == '.') }.take(12)) },
         label = { Text(label) }, singleLine = true, modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(14.dp),
+        colors = androidx.compose.material3.OutlinedTextFieldDefaults.colors(
+            focusedBorderColor = Gold, unfocusedBorderColor = GoldSoft, focusedLabelColor = Navy, cursorColor = Navy,
+            focusedContainerColor = Color.White, unfocusedContainerColor = Color.White
+        ),
         keyboardOptions = KeyboardOptions(keyboardType = if (decimal) KeyboardType.Decimal else KeyboardType.Number)
     )
 }

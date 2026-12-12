@@ -1,6 +1,20 @@
 package com.iskcon.bbt.ui.screens.live
 
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedContentTransitionScope
+import androidx.compose.animation.ContentTransform
+import androidx.compose.animation.EnterExitState
+import androidx.compose.animation.ExperimentalAnimationApi
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.border
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.activity.compose.BackHandler
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.runtime.mutableStateOf
@@ -109,6 +123,7 @@ private fun adminSubtitle(tab: AdminTab): String = when (tab) {
     AdminTab.Payroll -> "Salary and incentive"
 }
 
+@OptIn(ExperimentalAnimationApi::class)
 @Composable
 fun AdminShell(
     session: LiveSession,
@@ -130,6 +145,8 @@ fun AdminShell(
     var exitArmed by remember { mutableStateOf(false) }
     BackHandler(enabled = session.adminTab == AdminTab.Home && !exitArmed) { exitArmed = true; session.message = "Press back again to exit" }
     LaunchedEffect(exitArmed) { if (exitArmed) { delay(2000); exitArmed = false } }
+    // Direction of the last move between More sections (1 = to the right), for the page-turn transition.
+    var moreDir by remember { mutableStateOf(1) }
     // Leaving the Allocate tab always brings the bar back.
     LaunchedEffect(session.adminTab) { if (session.adminTab != AdminTab.Shifts) session.adminFullScreen = false }
 
@@ -172,26 +189,31 @@ fun AdminShell(
             ) {
                 AdminTopBar(adminTitle(session.adminTab), adminSubtitle(session.adminTab), !session.busy, onBack = { session.adminTab = AdminTab.Home }, onLogout = onLogout)
             }
-            if (moreSelected) {
-                Surface(color = Color.White, shadowElevation = 3.dp) {
-                    Row(
-                        Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 14.dp, vertical = 8.dp),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        moreTabList.forEach { t ->
-                            AdminChip(adminTitle(t).substringBefore(" &").removeSuffix(" Directory"), session.adminTab == t) { session.adminTab = t }
-                        }
-                    }
-                }
+            if (moreSelected) MoreTabsBar(session.adminTab) { t ->
+                moreDir = if (moreTabList.indexOf(t) >= moreTabList.indexOf(session.adminTab)) 1 else -1
+                session.adminTab = t
             }
             PendingBanner(session, pending)
             if (session.busy) LinearProgressIndicator(Modifier.fillMaxWidth(), color = Gold, trackColor = GoldSoft.copy(alpha = 0.4f))
             AnimatedContent(
                 targetState = session.adminTab,
                 modifier = Modifier.weight(1f),
-                transitionSpec = { slideByOrder() },
+                transitionSpec = {
+                    if (initialState in moreTabs && targetState in moreTabs) moreTransition(moreDir) else slideByOrder()
+                },
                 label = "adminTab"
             ) { tab ->
+                // Between More sections the page also turns a little in 3D, like a leaf of a book.
+                val turn by transition.animateFloat(transitionSpec = { tween(420, easing = FastOutSlowInEasing) }, label = "turn") { s ->
+                    when (s) {
+                        EnterExitState.PreEnter -> 14f * moreDir
+                        EnterExitState.Visible -> 0f
+                        EnterExitState.PostExit -> -10f * moreDir
+                    }
+                }
+                Box(Modifier.fillMaxSize().graphicsLayer {
+                    if (tab in moreTabs) { rotationY = turn; cameraDistance = 18f * density }
+                }) {
                 when (tab) {
                     AdminTab.Home -> AdminHomeTab(
                         session = session,
@@ -214,6 +236,7 @@ fun AdminShell(
                     AdminTab.Payroll -> AdminPayrollTab(session = session, run = run, submit = submit)
                     AdminTab.Profile -> AdminProfileTab(session = session, onRefresh = { run { refreshAll() } }, onLogout = onLogout)
                 }
+                }
             }
             AnimatedVisibility(session.message.isNotEmpty(), enter = expandVertically() + fadeIn(), exit = shrinkVertically() + fadeOut()) {
                 Surface(
@@ -226,6 +249,60 @@ fun AdminShell(
                     }
                 }
             }
+        }
+    }
+}
+
+/** More's own transition: the new section glides in from its side, slightly zoomed, while the old one recedes. */
+private fun AnimatedContentTransitionScope<AdminTab>.moreTransition(dir: Int): ContentTransform =
+    (slideInHorizontally(tween(420, easing = FastOutSlowInEasing)) { w -> dir * w / 3 } +
+        scaleIn(tween(420, easing = FastOutSlowInEasing), initialScale = 0.94f) + fadeIn(tween(320, delayMillis = 60))) togetherWith
+        (slideOutHorizontally(tween(380, easing = FastOutSlowInEasing)) { w -> -dir * w / 6 } +
+            scaleOut(tween(380), targetScale = 0.96f) + fadeOut(tween(220)))
+
+/**
+ * More's pinned tab bar: serif labels; the chosen tab is a navy jewel with a gold rim and a lotus dot
+ * that springs up, and the bar scrolls itself so the chosen tab stays in view.
+ */
+@Composable
+private fun MoreTabsBar(selected: AdminTab, onSelect: (AdminTab) -> Unit) {
+    val listState = rememberLazyListState()
+    LaunchedEffect(selected) {
+        val i = moreTabList.indexOf(selected)
+        if (i >= 0) listState.animateScrollToItem((i - 1).coerceAtLeast(0))
+    }
+    Surface(color = Color.White, shadowElevation = 4.dp) {
+        Column {
+            LazyRow(
+                state = listState,
+                contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                items(moreTabList, key = { it.name }) { t -> MoreTabChip(adminTitle(t).substringBefore(" &").removeSuffix(" Directory"), t == selected) { onSelect(t) } }
+            }
+            Box(Modifier.fillMaxWidth().height(1.dp).background(Brush.horizontalGradient(listOf(Color.Transparent, Gold.copy(alpha = 0.7f), Color.Transparent))))
+        }
+    }
+}
+
+@Composable
+private fun MoreTabChip(text: String, selected: Boolean, onClick: () -> Unit) {
+    val scale by animateFloatAsState(if (selected) 1.06f else 1f, spring(dampingRatio = 0.45f, stiffness = Spring.StiffnessMediumLow), label = "tabScale")
+    val fg by animateColorAsState(if (selected) GoldSoft else Navy, tween(260), label = "tabFg")
+    val dot by animateFloatAsState(if (selected) 1f else 0f, spring(dampingRatio = 0.5f), label = "tabDot")
+    Box(
+        Modifier.graphicsLayer { scaleX = scale; scaleY = scale }
+            .then(if (selected) Modifier.shadow(6.dp, RoundedCornerShape(50), ambientColor = NavyDeep, spotColor = NavyDeep) else Modifier)
+            .clip(RoundedCornerShape(50))
+            .background(if (selected) Brush.linearGradient(listOf(NavyDeep, Navy)) else Brush.linearGradient(listOf(Color.White, Color.White)))
+            .border(if (selected) 1.2.dp else 0.8.dp, if (selected) Gold else Gold.copy(alpha = 0.45f), RoundedCornerShape(50))
+            .bouncyClick(onClick = onClick)
+            .padding(horizontal = 18.dp, vertical = 8.dp),
+        contentAlignment = Alignment.Center
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            if (dot > 0.01f) Box(Modifier.padding(end = 6.dp).size(6.dp * dot).clip(CircleShape).background(Gold))
+            Text(text, color = fg, style = MaterialTheme.typography.labelLarge, fontFamily = FontFamily.Serif, fontWeight = if (selected) FontWeight.Bold else FontWeight.SemiBold)
         }
     }
 }

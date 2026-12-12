@@ -4,7 +4,14 @@ import android.Manifest
 import android.content.pm.PackageManager
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.text.font.FontFamily
+import com.iskcon.bbt.ui.theme.GoldSoft
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -97,36 +104,37 @@ fun AdminStallsTab(
     val pinned = stalls.count { it.has("latitude") && !it.isNull("latitude") }
 
     Column(Modifier.fillMaxSize().background(Ivory).verticalScroll(rememberScrollState()).padding(horizontal = 14.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        RoyalHero(
-            "Places", "${stalls.size} stalls • ${godowns.size} godown${if (godowns.size == 1) "" else "s"}",
-            sub = if (pinned < stalls.size) "${stalls.size - pinned} stall(s) not GPS-pinned yet" else "All stalls GPS-pinned",
+        MoreHero(
+            kicker = "Our places", value = stalls.size.toLong(), unit = "stall${if (stalls.size == 1) "" else "s"}",
+            action = "Add place", actionIcon = Icons.Filled.Add, onAction = { if (!session.busy) adding = true },
             figures = listOf(
-                "Active" to session.locations.count { it.optBoolean("active", true) }.toString(),
-                "Pinned" to "$pinned/${stalls.size}",
-                "With UPI QR" to stalls.count { s -> session.qrs.any { it.optString("location_id") == s.optString("id") } }.toString()
-            )
+                HeroFigure(godowns.size.toLong(), "godown"),
+                HeroFigure(0, "pinned", text = "$pinned/${stalls.size}"),
+                HeroFigure(stalls.count { s -> session.qrs.any { it.optString("location_id") == s.optString("id") } }.toLong(), "UPI QR")
+            ),
+            note = if (pinned < stalls.size) "${stalls.size - pinned} stall(s) not GPS-pinned yet" else null,
+            modifier = Modifier.staggerIn(0)
         )
-        SaffronButton("Add stall or godown", enabled = !session.busy, onClick = { adding = true }, modifier = Modifier.fillMaxWidth(), icon = Icons.Filled.Add)
 
-        if (godowns.isNotEmpty()) SectionTitle("Godown")
-        godowns.forEach { loc -> PlaceCard(session, loc, null, onRename = { renaming = loc }, onToggle = { toggle(session, run, submit, refreshAll, loc) }) }
-        SectionTitle("Stalls")
+        if (godowns.isNotEmpty()) PlaceHeading("Godown", godowns.size)
+        godowns.forEachIndexed { i, loc -> PlaceCard(session, loc, null, Modifier.staggerIn(i + 1, 50), onRename = { renaming = loc }, onToggle = { toggle(session, run, submit, refreshAll, loc) }) }
+        PlaceHeading("Stalls", stalls.size)
         if (stalls.isEmpty()) RoyalEmpty(Icons.Filled.Storefront, "No stalls yet")
-        stalls.forEach { loc ->
+        stalls.forEachIndexed { i, loc ->
             PlaceCard(
-                session, loc,
+                session, loc, modifier = Modifier.staggerIn((i + godowns.size + 1).coerceAtMost(12), 50),
                 pinBlock = {
                     val r = radiusFor(loc)
-                    Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
-                        Text("Radius", color = Muted2, style = MaterialTheme.typography.labelMedium)
-                        listOf(100, 150, 300).forEach { v -> AdminChip("$v m", r == v) { radius = radius + (loc.optString("id") to v) } }
-                    }
-                    Spacer(Modifier.height(8.dp))
-                    Surface(
-                        shape = RoundedCornerShape(14.dp), color = Navy,
-                        modifier = Modifier.fillMaxWidth().bouncyClick(enabled = !session.busy) { askPin(loc.optString("id"), loc.optString("name")) }
+                    val radii = listOf(100, 150, 300)
+                    Text("Geofence radius", color = Muted2, style = MaterialTheme.typography.labelMedium)
+                    Spacer(Modifier.height(4.dp))
+                    RoyalSegmented(radii.map { "$it m" }, radii.indexOf(r).coerceAtLeast(0), { radius = radius + (loc.optString("id") to radii[it]) })
+                    Spacer(Modifier.height(10.dp))
+                    Box(
+                        Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(RoyalNavy).shine(periodMs = 4200, alpha = 0.10f)
+                            .bouncyClick(enabled = !session.busy) { askPin(loc.optString("id"), loc.optString("name")) }
                     ) {
-                        Row(Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.Center) {
+                        Row(Modifier.fillMaxWidth().padding(12.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.Center) {
                             Icon(Icons.Filled.MyLocation, contentDescription = null, tint = Gold, modifier = Modifier.size(18.dp))
                             Text(if (loc.has("latitude") && !loc.isNull("latitude")) "  Re-pin here (stand at the stall)" else "  Pin here (stand at the stall)", color = Color.White, fontWeight = FontWeight.SemiBold)
                         }
@@ -149,23 +157,21 @@ fun AdminStallsTab(
     }
     renaming?.let { loc ->
         var value by remember(loc) { mutableStateOf(loc.optString("name")) }
-        AlertDialog(
-            onDismissRequest = { renaming = null },
-            icon = { Icon(Icons.Filled.Edit, contentDescription = null, tint = Saffron) },
-            title = { Text("Rename", color = Navy) },
-            text = { RoyalField(value, { value = it }, "New name") },
-            confirmButton = {
-                TextButton(enabled = value.isNotBlank() && !session.busy, onClick = {
-                    run {
-                        submit("/locations/rename", JSONObject().put("requestId", UUID.randomUUID().toString()).put("locationId", loc.optString("id")).put("name", value.trim()))
-                        session.message = "Renamed to ${value.trim()}"
-                        renaming = null
-                        refreshAll()
-                    }
-                }) { Text("Save", fontWeight = FontWeight.Bold) }
+        RoyalDialog(
+            kicker = "Rename", title = loc.optString("name"), onDismiss = { renaming = null },
+            confirm = "Save", confirmEnabled = value.isNotBlank() && !session.busy,
+            onConfirm = {
+                run {
+                    submit("/locations/rename", JSONObject().put("requestId", UUID.randomUUID().toString()).put("locationId", loc.optString("id")).put("name", value.trim()))
+                    session.message = "Renamed to ${value.trim()}"
+                    renaming = null
+                    refreshAll()
+                }
             },
-            dismissButton = { TextButton(onClick = { renaming = null }) { Text("Cancel", color = Muted2) } }
-        )
+            headerExtra = { PlaceBadge(loc.optString("kind") == "stall", 48.dp) }
+        ) {
+            RoyalField(value, { value = it }, "New name")
+        }
     }
 }
 
@@ -179,45 +185,83 @@ private fun toggle(session: LiveSession, run: (suspend () -> Unit) -> Unit, subm
 }
 
 @Composable
-private fun PlaceCard(session: LiveSession, loc: JSONObject, pinBlock: (@Composable () -> Unit)?, onRename: () -> Unit, onToggle: () -> Unit) {
+private fun PlaceHeading(title: String, count: Int) {
+    Row(Modifier.padding(top = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+        Text(title, color = Navy, style = MaterialTheme.typography.titleMedium, fontFamily = FontFamily.Serif, fontWeight = FontWeight.Bold)
+        Text("  $count", color = Gold, style = MaterialTheme.typography.titleMedium, fontFamily = FontFamily.Serif, fontWeight = FontWeight.Bold)
+        Box(Modifier.weight(1f).padding(start = 10.dp).height(1.dp).background(Brush.horizontalGradient(listOf(Gold, Color.Transparent))))
+    }
+}
+
+@Composable
+private fun PlaceBadge(stall: Boolean, size: androidx.compose.ui.unit.Dp) {
+    Box(
+        Modifier.size(size).clip(RoundedCornerShape(16.dp))
+            .background(if (stall) Brush.linearGradient(listOf(Saffron, Color(0xFFC2471A))) else Brush.linearGradient(listOf(NavyMid, Navy)))
+            .border(1.5.dp, Gold, RoundedCornerShape(16.dp)),
+        contentAlignment = Alignment.Center
+    ) { Icon(if (stall) Icons.Filled.Storefront else Icons.Filled.Warehouse, contentDescription = null, tint = Color.White) }
+}
+
+@Composable
+private fun PlaceCard(session: LiveSession, loc: JSONObject, pinBlock: (@Composable () -> Unit)?, modifier: Modifier = Modifier, onRename: () -> Unit, onToggle: () -> Unit) {
     val active = loc.optBoolean("active", true)
     val stall = loc.optString("kind") == "stall"
     val pinned = loc.has("latitude") && !loc.isNull("latitude")
     val hasQr = session.qrs.any { it.optString("location_id") == loc.optString("id") }
-    RoyalCard {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Box(
-                Modifier.size(44.dp).clip(RoundedCornerShape(14.dp)).background(Brush.linearGradient(if (stall) listOf(Saffron, Color(0xFFC2471A)) else listOf(NavyMid, Navy))),
-                contentAlignment = Alignment.Center
-            ) { Icon(if (stall) Icons.Filled.Storefront else Icons.Filled.Warehouse, contentDescription = null, tint = Color.White) }
-            Column(Modifier.weight(1f).padding(start = 12.dp)) {
-                Text(loc.optString("name"), color = Navy, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                Spacer(Modifier.height(4.dp))
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    RoyalTag(if (active) "Active" else "Inactive", if (active) Success else Danger)
-                    if (stall) RoyalTag(if (hasQr) "UPI QR" else "No UPI QR", if (hasQr) Navy else Muted2)
-                }
-            }
-        }
-        if (stall) {
-            Spacer(Modifier.height(10.dp))
+    val canAct = !session.busy && session.pending.isEmpty()
+    var confirmOff by remember { mutableStateOf(false) }
+    Surface(
+        shape = RoundedCornerShape(22.dp), color = Color.White, shadowElevation = 2.dp, border = BorderStroke(0.5.dp, GoldSoft),
+        modifier = modifier.fillMaxWidth().graphicsLayer { alpha = if (active) 1f else 0.7f }
+    ) {
+        Column(Modifier.padding(14.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Icon(if (pinned) Icons.Filled.LocationOn else Icons.Filled.LocationOff, contentDescription = null, tint = if (pinned) Success else Danger, modifier = Modifier.size(16.dp))
-                Text(
-                    if (pinned) " GPS pinned • ${loc.optInt("geofence_m", 150)} m: Open/Close Shift only works at the stall"
-                    else " Not pinned: Open/Close Shift accepts any location",
-                    color = if (pinned) Success else Danger, style = MaterialTheme.typography.labelMedium
+                PlaceBadge(stall, 46.dp)
+                Column(Modifier.weight(1f).padding(start = 12.dp)) {
+                    Text(loc.optString("name"), color = Navy, fontWeight = FontWeight.Bold, fontFamily = FontFamily.Serif, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Spacer(Modifier.height(4.dp))
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                        if (active) PulseDot(Success, 7.dp)
+                        Text(if (active) "Active" else "Inactive", color = if (active) Success else Danger, style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold)
+                        if (stall) RoyalTag(if (hasQr) "UPI QR" else "No UPI QR", if (hasQr) Navy else Muted2)
+                    }
+                }
+                Switch(
+                    checked = active, enabled = canAct,
+                    onCheckedChange = { on -> if (on) onToggle() else confirmOff = true },
+                    colors = SwitchDefaults.colors(checkedThumbColor = Color.White, checkedTrackColor = Success)
                 )
             }
-            Spacer(Modifier.height(8.dp))
-            pinBlock?.invoke()
+            if (stall) {
+                Spacer(Modifier.height(10.dp))
+                Surface(
+                    shape = RoundedCornerShape(12.dp), color = (if (pinned) Success else Danger).copy(alpha = 0.07f),
+                    border = BorderStroke(0.6.dp, (if (pinned) Success else Danger).copy(alpha = 0.3f)), modifier = Modifier.fillMaxWidth()
+                ) {
+                    Row(Modifier.padding(horizontal = 10.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Icon(if (pinned) Icons.Filled.LocationOn else Icons.Filled.LocationOff, contentDescription = null, tint = if (pinned) Success else Danger, modifier = Modifier.size(16.dp))
+                        Text(
+                            if (pinned) " GPS pinned • ${loc.optInt("geofence_m", 150)} m: shifts open only at the stall"
+                            else " Not pinned: shifts open from any location",
+                            color = if (pinned) Success else Danger, style = MaterialTheme.typography.labelMedium
+                        )
+                    }
+                }
+                Spacer(Modifier.height(10.dp))
+                pinBlock?.invoke()
+            }
+            Spacer(Modifier.height(10.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                IconPill(Icons.Filled.Edit, "Rename", enabled = canAct, onClick = onRename)
+            }
         }
-        Spacer(Modifier.height(4.dp))
-        Row {
-            TextButton(enabled = !session.busy && session.pending.isEmpty(), onClick = onRename) { Text("Rename", color = Navy) }
-            Spacer(Modifier.width(4.dp))
-            TextButton(enabled = !session.busy && session.pending.isEmpty(), onClick = onToggle) { Text(if (active) "Deactivate" else "Activate", color = if (active) Danger else Success) }
-        }
+    }
+    if (confirmOff) RoyalDialog(
+        kicker = if (stall) "Stall" else "Godown", title = "Deactivate ${loc.optString("name")}?", onDismiss = { confirmOff = false },
+        confirm = "Deactivate", onConfirm = { confirmOff = false; onToggle() }
+    ) {
+        Text("It will be hidden from shifts and selling. Its history stays, and you can switch it back on any time.", color = Muted2)
     }
 }
 
@@ -225,20 +269,12 @@ private fun PlaceCard(session: LiveSession, loc: JSONObject, pinBlock: (@Composa
 private fun AddPlaceDialog(onDismiss: () -> Unit, onSave: (String, String) -> Unit) {
     var name by remember { mutableStateOf("") }
     var kind by remember { mutableStateOf("stall") }
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        icon = { Icon(Icons.Filled.Add, contentDescription = null, tint = Saffron) },
-        title = { Text("Add a place", color = Navy) },
-        text = {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                RoyalField(name, { name = it }, "Name")
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    AdminChip("Stall", kind == "stall") { kind = "stall" }
-                    AdminChip("Godown", kind == "godown") { kind = "godown" }
-                }
-            }
-        },
-        confirmButton = { TextButton(enabled = name.isNotBlank(), onClick = { onSave(name.trim(), kind) }) { Text("Add $kind", fontWeight = FontWeight.Bold) } },
-        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel", color = Muted2) } }
-    )
+    RoyalDialog(
+        kicker = "New place", title = name.ifBlank { if (kind == "stall") "New stall" else "New godown" }, onDismiss = onDismiss,
+        confirm = "Add $kind", confirmEnabled = name.isNotBlank(), onConfirm = { onSave(name.trim(), kind) },
+        headerExtra = { PlaceBadge(kind == "stall", 52.dp) }
+    ) {
+        RoyalSegmented(listOf("Stall", "Godown"), if (kind == "stall") 0 else 1, { kind = if (it == 0) "stall" else "godown" })
+        RoyalField(name, { name = it }, "Name")
+    }
 }

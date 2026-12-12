@@ -55,6 +55,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
+import androidx.compose.foundation.layout.offset
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
@@ -88,6 +90,7 @@ import java.util.UUID
 
 private val Line = Color(0xFFEDE3CF)
 
+@OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
 @Composable
 internal fun StaffDirectoryList(
     session: LiveSession,
@@ -98,10 +101,19 @@ internal fun StaffDirectoryList(
 ) {
     var query by remember { mutableStateOf("") }
     var filter by remember { mutableIntStateOf(0) } // 0 Active, 1 Sellers, 2 Managers, 3 Inactive, 4 All
+    var searchFocused by remember { mutableStateOf(false) }
+    val focusManager = androidx.compose.ui.platform.LocalFocusManager.current
+    // While searching, the bottom bar steps aside so more people fit.
+    val searching = searchFocused || query.isNotEmpty()
+    LaunchedEffect(searching) { session.adminFullScreen = searching }
+    androidx.compose.runtime.DisposableEffect(Unit) { onDispose { session.adminFullScreen = false } }
+    androidx.activity.compose.BackHandler(enabled = searching) { query = ""; focusManager.clearFocus() }
+
     val people = session.staff.filter { it.optString("role") != "super_admin" }
     fun matches(w: JSONObject) = query.isBlank() ||
         listOf("full_name", "display_name", "username", "mobile", "employee_code").any { w.optString(it).contains(query.trim(), ignoreCase = true) }
     val active = people.filter { it.optBoolean("active", true) }
+    val managers = active.count { it.optString("role") in setOf("stall_manager", "godown_manager") }
     val shown = when (filter) {
         0 -> active
         1 -> active.filter { it.optString("role") == "seller" }
@@ -110,60 +122,56 @@ internal fun StaffDirectoryList(
         else -> people
     }.filter(::matches).sortedBy { staffLabel(it).lowercase() }
 
-    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
-        Box(
-            Modifier.fillMaxWidth().clip(RoundedCornerShape(bottomStart = 26.dp, bottomEnd = 26.dp))
-                .background(Brush.verticalGradient(listOf(NavyDeep, Navy)))
-        ) {
-            RotatingMandala(Modifier.size(170.dp).align(Alignment.CenterEnd).padding(start = 40.dp), alpha = 0.10f)
-            Column(Modifier.padding(horizontal = 18.dp, vertical = 16.dp)) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Column(Modifier.weight(1f)) {
-                        Text("Our Sevaks", color = Color.White, style = MaterialTheme.typography.headlineSmall, fontFamily = FontFamily.Serif)
-                        Text("Profiles, attendance and performance", color = GoldSoft, style = MaterialTheme.typography.bodySmall)
-                    }
-                    Surface(
-                        shape = RoundedCornerShape(50), color = Gold,
-                        modifier = Modifier.bouncyClick(enabled = !session.busy, onClick = onCreate)
-                    ) {
-                        Row(Modifier.padding(horizontal = 14.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                            Icon(Icons.Filled.Add, contentDescription = null, tint = NavyDeep, modifier = Modifier.size(18.dp))
-                            Text(" Add", color = NavyDeep, fontWeight = FontWeight.Bold)
-                        }
-                    }
-                }
-                Spacer(Modifier.height(14.dp))
-                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    HeroStat("${active.size}", "Active", Modifier.weight(1f))
-                    HeroStat("${active.count { it.optString("role") == "seller" }}", "Sellers", Modifier.weight(1f))
-                    HeroStat("${people.size - active.size}", "Inactive", Modifier.weight(1f))
+    androidx.compose.foundation.lazy.LazyColumn(
+        Modifier.fillMaxSize().background(Ivory),
+        contentPadding = androidx.compose.foundation.layout.PaddingValues(start = 14.dp, end = 14.dp, top = 10.dp, bottom = 24.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        item(key = "hero") {
+            MoreHero(
+                kicker = "Our sevaks", value = active.size.toLong(), unit = "active",
+                action = "Add staff", actionIcon = Icons.Filled.Add, onAction = { if (!session.busy) onCreate() },
+                figures = listOf(
+                    HeroFigure(active.count { it.optString("role") == "seller" }.toLong(), "sellers"),
+                    HeroFigure(managers.toLong(), "managers"),
+                    HeroFigure((people.size - active.size).toLong(), "inactive")
+                ),
+                modifier = Modifier.staggerIn(0)
+            )
+        }
+        stickyHeader(key = "filters") {
+            Column(Modifier.fillMaxWidth().background(Ivory).padding(vertical = 6.dp).staggerIn(1), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                RoyalSearchPill(query, "Search name, mobile, code", { query = it }, onFocus = { searchFocused = it })
+                Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    listOf("Active", "Sellers", "Managers", "Inactive", "All").forEachIndexed { i, l -> AdminChip(l, filter == i) { filter = i } }
                 }
             }
         }
-        Column(Modifier.padding(horizontal = 14.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            CompactSearch(query, "Search name, mobile, code") { query = it }
-            Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                listOf("Active", "Sellers", "Managers", "Inactive", "All").forEachIndexed { i, l -> AdminChip(l, filter == i) { filter = i } }
+        if (shown.isEmpty()) item(key = "empty") {
+            RoyalEmpty(Icons.Filled.Storefront, if (people.isEmpty()) "No staff yet. Tap Add staff." else "No one matches")
+        }
+        shown.forEachIndexed { i, w ->
+            item(key = w.optString("id")) {
+                DirectoryCard(w, Modifier.staggerIn(i.coerceAtMost(10) + 2, 40)) { focusManager.clearFocus(); onOpen(w.optString("id")) }
             }
-            if (shown.isEmpty()) Text(if (people.isEmpty()) "No staff yet. Tap Add to create someone." else "No one matches", color = Muted2, modifier = Modifier.padding(8.dp))
-            shown.forEachIndexed { i, w -> DirectoryCard(w, Modifier.staggerIn(i.coerceAtMost(12), 35)) { onOpen(w.optString("id")) } }
-            footer()
-            TextButton(onClick = onRefresh) {
-                Icon(Icons.Filled.Refresh, contentDescription = null, tint = Navy, modifier = Modifier.size(18.dp))
-                Text(" Refresh", color = Navy)
+        }
+        item(key = "footer") {
+            Column(Modifier.padding(top = 8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                RoyalPanel("Bulk add staff", icon = Icons.Filled.Add) { footer() }
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.Center) {
+                    IconPill(Icons.Filled.Refresh, "Refresh", onClick = onRefresh)
+                }
             }
         }
     }
 }
 
-@Composable
-private fun HeroStat(value: String, label: String, modifier: Modifier) {
-    Surface(modifier, shape = RoundedCornerShape(16.dp), color = Color.White.copy(alpha = 0.10f), border = BorderStroke(0.8.dp, Gold.copy(alpha = 0.35f))) {
-        Column(Modifier.padding(vertical = 10.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-            Text(value, color = Gold, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
-            Text(label, color = Color.White.copy(alpha = 0.8f), style = MaterialTheme.typography.labelSmall)
-        }
-    }
+private fun roleColor(role: String): Color = when (role) {
+    "seller" -> Success
+    "stall_manager" -> Saffron
+    "godown_manager" -> Color(0xFF6B5FD3)
+    "auditor" -> Navy
+    else -> Muted2
 }
 
 @Composable
@@ -171,25 +179,35 @@ private fun DirectoryCard(w: JSONObject, modifier: Modifier, onClick: () -> Unit
     val name = staffLabel(w)
     val active = w.optBoolean("active", true)
     val stalls = w.optJSONArray("location_names").toStringList()
+    val role = w.optString("role")
     Surface(
-        shape = RoundedCornerShape(18.dp), color = Color.White, shadowElevation = 2.dp,
+        shape = RoundedCornerShape(20.dp), color = Color.White, shadowElevation = 2.dp, border = BorderStroke(0.5.dp, GoldSoft),
         modifier = modifier.fillMaxWidth().graphicsLayer { alpha = if (active) 1f else 0.6f }.bouncyClick(onClick = onClick)
     ) {
-        Row(Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
-            Avatar(name, 48.dp)
-            Column(Modifier.weight(1f).padding(horizontal = 12.dp)) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text(name, color = Navy, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
-                    if (!active) { Spacer(Modifier.width(6.dp)); RoyalTag("Inactive", Danger) }
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            // Role colour runs down the left edge like a book's ribbon.
+            Box(Modifier.width(5.dp).height(76.dp).background(Brush.verticalGradient(listOf(roleColor(role), roleColor(role).copy(alpha = 0.4f)))))
+            Row(Modifier.weight(1f).padding(horizontal = 12.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+                RingAvatar(name, 48.dp)
+                Column(Modifier.weight(1f).padding(horizontal = 12.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(name, color = Navy, fontWeight = FontWeight.Bold, fontFamily = FontFamily.Serif, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
+                        if (!active) { Spacer(Modifier.width(6.dp)); RoyalTag("Inactive", Danger) }
+                    }
+                    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(top = 3.dp)) {
+                        RoyalTag(roleLabel(role), roleColor(role))
+                        val code = w.optString("employee_code").takeIf { it.isNotBlank() && it != "null" }
+                        if (code != null) Text("  $code", color = Muted2, style = MaterialTheme.typography.labelSmall, maxLines = 1)
+                    }
+                    if (stalls.isNotEmpty()) Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(top = 3.dp)) {
+                        Icon(Icons.Filled.Storefront, contentDescription = null, tint = Gold, modifier = Modifier.size(13.dp))
+                        Text(" " + stalls.joinToString(", "), color = Muted2, style = MaterialTheme.typography.labelSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
                 }
-                Text(
-                    listOf(roleLabel(w.optString("role")), w.optString("employee_code").takeIf { it.isNotBlank() && it != "null" }, w.optString("mobile").takeIf { it.isNotBlank() && it != "null" })
-                        .filterNotNull().joinToString(" • "),
-                    color = Muted2, style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis
-                )
-                if (stalls.isNotEmpty()) Text("🏪 " + stalls.joinToString(", "), color = Muted2, style = MaterialTheme.typography.labelSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Box(Modifier.size(28.dp).clip(CircleShape).background(GoldSoft.copy(alpha = 0.4f)), contentAlignment = Alignment.Center) {
+                    Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = null, tint = Navy, modifier = Modifier.size(18.dp))
+                }
             }
-            Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = null, tint = Gold)
         }
     }
 }
@@ -221,25 +239,25 @@ internal fun StaffProfileScreen(
     val name = member?.let(::staffLabel) ?: data?.optJSONObject("staff")?.optString("name").orEmpty()
     val active = member?.optBoolean("active", true) ?: true
 
+    var confirmActive by remember { mutableStateOf(false) }
+    fun setActive(on: Boolean) = run {
+        submit("/staff/active", JSONObject().put("requestId", UUID.randomUUID().toString()).put("staffId", staffId).put("active", on))
+        session.message = if (on) "Activated $name" else "Deactivated $name"
+        refreshAll()
+    }
     Column(Modifier.fillMaxSize().background(Ivory).verticalScroll(rememberScrollState())) {
+        MoreBackRow("Staff profile", onBack, Modifier.padding(start = 14.dp, end = 14.dp, top = 8.dp, bottom = 4.dp)) {
+            if (member != null) GoldPill("Edit details", Icons.Filled.Edit, onClick = onEdit)
+        }
         Box(
-            Modifier.fillMaxWidth().clip(RoundedCornerShape(bottomStart = 28.dp, bottomEnd = 28.dp))
-                .background(Brush.verticalGradient(listOf(NavyDeep, Navy)))
+            Modifier.padding(horizontal = 14.dp, vertical = 6.dp).fillMaxWidth().staggerIn(0)
+                .shadow(12.dp, RoundedCornerShape(26.dp), ambientColor = NavyDeep, spotColor = NavyDeep).clip(RoundedCornerShape(26.dp))
+                .background(RoyalNavy).shine(periodMs = 5600, alpha = 0.10f)
         ) {
-            RotatingMandala(Modifier.size(200.dp).align(Alignment.TopEnd).padding(start = 60.dp), alpha = 0.10f)
-            Column(Modifier.padding(bottom = 18.dp)) {
-                Row(Modifier.fillMaxWidth().padding(start = 4.dp, end = 12.dp, top = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-                    IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back", tint = Color.White) }
-                    Text("Staff profile", color = GoldSoft, style = MaterialTheme.typography.labelLarge, modifier = Modifier.weight(1f))
-                    if (member != null) Surface(shape = RoundedCornerShape(50), color = Gold, modifier = Modifier.bouncyClick(onClick = onEdit)) {
-                        Row(Modifier.padding(horizontal = 12.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-                            Icon(Icons.Filled.Edit, contentDescription = null, tint = NavyDeep, modifier = Modifier.size(16.dp))
-                            Text(" Edit details", color = NavyDeep, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold)
-                        }
-                    }
-                }
+            RotatingMandala(Modifier.size(200.dp).align(Alignment.TopEnd).offset(x = 60.dp, y = (-50).dp), alpha = 0.10f)
+            Column(Modifier.padding(vertical = 14.dp)) {
                 Row(Modifier.padding(horizontal = 18.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Avatar(name.ifBlank { "?" }, 68.dp)
+                    RingAvatar(name.ifBlank { "?" }, 72.dp)
                     Column(Modifier.weight(1f).padding(start = 14.dp)) {
                         Text(name, color = Color.White, style = MaterialTheme.typography.headlineSmall, fontFamily = FontFamily.Serif, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         Text(
@@ -259,9 +277,11 @@ internal fun StaffProfileScreen(
                         }
                     }
                 }
-                Row(Modifier.padding(horizontal = 18.dp, vertical = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    listOf(7 to "7 days", 30 to "30 days", 90 to "90 days").forEach { (d, l) -> RangePill(l, days == d) { days = d } }
-                }
+                val ranges = listOf(7 to "7 days", 30 to "30 days", 90 to "90 days")
+                RoyalSegmented(
+                    ranges.map { it.second }, ranges.indexOfFirst { it.first == days }.coerceAtLeast(0), { days = ranges[it].first },
+                    Modifier.padding(horizontal = 18.dp, vertical = 8.dp), dark = true
+                )
             }
         }
 
@@ -282,31 +302,23 @@ internal fun StaffProfileScreen(
         }
         StaffPayCard(session, staffId, run, submit)
 
-        if (member != null) Column(Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) {
+        if (member != null) {
             val isSelf = staffId == session.actorId
-            TextButton(
-                enabled = !session.busy && session.pending.isEmpty() && !isSelf,
-                onClick = {
-                    run {
-                        submit("/staff/active", JSONObject().put("requestId", UUID.randomUUID().toString()).put("staffId", staffId).put("active", !active))
-                        session.message = if (active) "Deactivated $name" else "Activated $name"
-                        refreshAll()
-                    }
-                }
-            ) { Text(if (active) "Deactivate $name" else "Activate $name", color = if (active) Danger else Success) }
+            RoyalPanel("Account", Modifier.padding(horizontal = 14.dp, vertical = 8.dp).staggerIn(5)) {
+                RoyalSwitchRow(
+                    if (active) "Active" else "Inactive",
+                    if (isSelf) "You can't switch off your own account" else if (active) "Can sign in and be put on shifts" else "Can't sign in; history is kept",
+                    active
+                ) { on -> if (!isSelf && !session.busy && session.pending.isEmpty()) { if (on) setActive(true) else confirmActive = true } }
+            }
         }
         Spacer(Modifier.height(24.dp))
     }
-}
-
-@Composable
-private fun RangePill(text: String, selected: Boolean, onClick: () -> Unit) {
-    Surface(
-        shape = RoundedCornerShape(50), color = if (selected) Gold else Color.White.copy(alpha = 0.10f),
-        border = if (selected) null else BorderStroke(0.8.dp, Gold.copy(alpha = 0.4f)),
-        modifier = Modifier.bouncyClick(onClick = onClick)
+    if (confirmActive) RoyalDialog(
+        kicker = "Staff", title = "Deactivate $name?", onDismiss = { confirmActive = false },
+        confirm = "Deactivate", onConfirm = { confirmActive = false; setActive(false) }
     ) {
-        Text(text, color = if (selected) NavyDeep else Color.White, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp))
+        Text("$name won't be able to sign in or be put on shifts. Their history, sales and pay stay on record, and you can switch them back on any time.", color = Muted2)
     }
 }
 
@@ -393,7 +405,7 @@ private fun ProfileBody(h: JSONObject, days: Int, member: JSONObject?) {
 
 @Composable
 private fun Kpi(icon: ImageVector, bg: Color, tint: Color, label: String, modifier: Modifier, body: @Composable () -> Unit) {
-    Surface(modifier, shape = RoundedCornerShape(18.dp), color = Color.White, shadowElevation = 2.dp) {
+    Surface(modifier, shape = RoundedCornerShape(18.dp), color = Color.White, shadowElevation = 2.dp, border = BorderStroke(0.5.dp, GoldSoft)) {
         Column(Modifier.padding(12.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Box(Modifier.size(30.dp).clip(RoundedCornerShape(10.dp)).background(bg), contentAlignment = Alignment.Center) {
@@ -409,13 +421,7 @@ private fun Kpi(icon: ImageVector, bg: Color, tint: Color, label: String, modifi
 
 @Composable
 private fun ProfileCard(title: String, body: @Composable () -> Unit) {
-    Surface(shape = RoundedCornerShape(20.dp), color = Color.White, shadowElevation = 2.dp, modifier = Modifier.fillMaxWidth().staggerIn(4)) {
-        Column(Modifier.padding(14.dp)) {
-            Text(title, color = Navy, fontWeight = FontWeight.Bold, style = MaterialTheme.typography.titleSmall, fontFamily = FontFamily.Serif)
-            Box(Modifier.padding(vertical = 8.dp).width(36.dp).height(2.dp).background(Gold))
-            body()
-        }
-    }
+    RoyalPanel(title, Modifier.staggerIn(4)) { body() }
 }
 
 /** Daily sales bars that grow in; days on duty get a gold bar, other days a faint stub. */

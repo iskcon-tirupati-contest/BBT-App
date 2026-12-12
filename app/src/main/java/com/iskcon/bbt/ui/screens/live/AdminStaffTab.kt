@@ -6,7 +6,28 @@ import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.foundation.background
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.filled.Description
+import androidx.compose.material.icons.filled.Groups
+import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.filled.Person
+import androidx.compose.material.icons.filled.School
+import androidx.compose.material.icons.filled.Work
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.font.FontFamily
+import com.iskcon.bbt.ui.theme.Gold
+import com.iskcon.bbt.ui.theme.GoldSoft
+import com.iskcon.bbt.ui.theme.Ivory
+import com.iskcon.bbt.ui.theme.NavyDeep
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -241,125 +262,168 @@ private fun StaffEditor(
         return body
     }
 
-    Column(
-        Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp),
-        verticalArrangement = Arrangement.spacedBy(10.dp)
-    ) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back") }
-            Text(if (creating) "Create staff" else "Edit staff", style = MaterialTheme.typography.headlineSmall, color = Navy)
+    val canSave = !session.busy && session.pending.isEmpty() &&
+        fullName.isNotBlank() &&
+        (if (creating) username.isNotBlank() && password.length >= 8 else (password.isEmpty() || password.length >= 8))
+
+    fun save() = run {
+        val body = buildBody()
+        if (creating) {
+            body.put("username", username.trim()).put("password", password)
+            request("/staff", session.token, body)
+            session.message = "Staff created: ${username.trim()}"
+        } else {
+            body.put("requestId", UUID.randomUUID().toString()).put("staffId", staffId)
+            if (password.isNotBlank()) body.put("password", password)
+            submit("/staff/update", body)
+            session.message = "Updated ${fullName.trim()}"
         }
-
-        SectionTitle("Login & role")
-        OutlinedTextField(
-            username, { username = it }, label = { Text("Username") }, singleLine = true,
-            enabled = creating, modifier = Modifier.fillMaxWidth()
-        )
-        OutlinedTextField(
-            password, { password = it },
-            label = { Text(if (creating) "Password (8+)" else "New password (optional, 8+)") },
-            singleLine = true, visualTransformation = PasswordVisualTransformation(),
-            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
-            modifier = Modifier.fillMaxWidth()
-        )
-        OutlinedTextField(employeeCode, { employeeCode = it }, label = { Text("Employee code") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-        Text("Role", style = MaterialTheme.typography.labelLarge)
-        Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            createRoles.forEachIndexed { i, opt ->
-                FilterChip(selected = roleIdx == i, onClick = { roleIdx = i }, label = { Text(opt.label) })
-            }
-        }
-        Text("Assigned locations", style = MaterialTheme.typography.labelLarge)
-        Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            stalls.forEach { loc ->
-                val id = loc.optString("id")
-                FilterChip(
-                    selected = id in locationIds,
-                    onClick = { locationIds = if (id in locationIds) locationIds - id else locationIds + id },
-                    label = { Text(loc.optString("name")) }
-                )
-            }
-        }
-
-        SectionTitle("Personal")
-        Field(fullName, { fullName = it }, "Full name")
-        Field(maritalStatus, { maritalStatus = it }, "Marital status")
-        Field(dependents, { dependents = it }, "No. of dependents", KeyboardType.Number)
-        Field(address, { address = it }, "Present address", singleLine = false)
-        RoyalDateField("Date of birth", dob, { dob = it }, Modifier.fillMaxWidth(), clearable = true, maxDate = todayIst())
-        Field(mobile, { mobile = it }, "Mobile no", KeyboardType.Phone)
-        Field(altMobile, { altMobile = it }, "Alt mobile no", KeyboardType.Phone)
-        Field(bloodGroup, { bloodGroup = it }, "Blood group")
-        Text("Two wheeler driving", style = MaterialTheme.typography.labelLarge)
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            listOf("Yes", "No").forEach { v ->
-                FilterChip(selected = twoWheeler == v, onClick = { twoWheeler = v }, label = { Text(v) })
-            }
-        }
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-            FilterChip(selected = hasPhoto, onClick = { hasPhoto = !hasPhoto }, label = { Text("Passport photo on file") })
-        }
-
-        SectionTitle("Education")
-        Field(qualification, { qualification = it }, "Qualification")
-        Field(yearPassing, { yearPassing = it }, "Year of passing", KeyboardType.Number)
-        Field(university, { university = it }, "University")
-        Field(grade, { grade = it }, "Grade")
-        Field(percentage, { percentage = it }, "%", KeyboardType.Decimal)
-        Field(specialization, { specialization = it }, "Specialization")
-
-        SectionTitle("Previous experience")
-        Field(prevCompany, { prevCompany = it }, "Previous company name")
-        Field(prevDesignation, { prevDesignation = it }, "Designation")
-        Field(workExp, { workExp = it }, "Work experience")
-        RoyalDateField("Date of resign (previous job)", dateResign, { dateResign = it }, Modifier.fillMaxWidth(), clearable = true, maxDate = todayIst())
-
-        SectionTitle("References (family / relatives)")
-        refs.forEachIndexed { i, r ->
-            Text("Reference ${i + 1}", style = MaterialTheme.typography.titleSmall, color = Navy)
-            Field(r.name, { v -> refs = refs.toMutableList().also { list -> list[i] = r.copy(name = v) } }, if (i == 0) "Parents / name" else "Name")
-            Field(r.relation, { v -> refs = refs.toMutableList().also { list -> list[i] = r.copy(relation = v) } }, "Relation")
-            Field(r.mobile, { v -> refs = refs.toMutableList().also { list -> list[i] = r.copy(mobile = v) } }, "Mobile no", KeyboardType.Phone)
-            Field(r.profession, { v -> refs = refs.toMutableList().also { list -> list[i] = r.copy(profession = v) } }, "Profession")
-            Field(r.address, { v -> refs = refs.toMutableList().also { list -> list[i] = r.copy(address = v) } }, "Address", singleLine = false)
-        }
-
-        SectionTitle("Documents received")
-        Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            FilterChip(selected = docResume, onClick = { docResume = !docResume }, label = { Text("Resume") })
-            FilterChip(selected = docBank, onClick = { docBank = !docBank }, label = { Text("Bank pass book") })
-            FilterChip(selected = docAadhar, onClick = { docAadhar = !docAadhar }, label = { Text("Aadhar") })
-            FilterChip(selected = docRefAadhar, onClick = { docRefAadhar = !docRefAadhar }, label = { Text("Ref. Aadhar") })
-        }
-        RoyalDateField("Date of joining", dateJoining, { dateJoining = it }, Modifier.fillMaxWidth(), clearable = true)
-
-        val canSave = !session.busy && session.pending.isEmpty() &&
-            fullName.isNotBlank() &&
-            (if (creating) username.isNotBlank() && password.length >= 8 else (password.isEmpty() || password.length >= 8))
-
-        Button(
-            enabled = canSave,
-            onClick = {
-                run {
-                    val body = buildBody()
-                    if (creating) {
-                        body.put("username", username.trim()).put("password", password)
-                        request("/staff", session.token, body)
-                        session.message = "Staff created: ${username.trim()}"
-                    } else {
-                        body.put("requestId", UUID.randomUUID().toString()).put("staffId", staffId)
-                        if (password.isNotBlank()) body.put("password", password)
-                        submit("/staff/update", body)
-                        session.message = "Updated ${fullName.trim()}"
-                    }
-                    refreshAll()
-                    onBack()
-                }
-            },
-            modifier = Modifier.fillMaxWidth()
-        ) { Text(if (creating) "Create staff" else "Save changes") }
-        TextButton(onClick = onBack) { Text("Cancel") }
+        refreshAll()
+        onBack()
     }
+
+    Column(Modifier.fillMaxSize().background(Ivory)) {
+        Column(
+            Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(horizontal = 14.dp, vertical = 8.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            MoreBackRow(if (creating) "New staff" else "Edit staff", onBack)
+
+            // Name card: live avatar and role as you type.
+            Box(
+                Modifier.fillMaxWidth().staggerIn(0).clip(RoundedCornerShape(24.dp)).background(RoyalNavy).shine(periodMs = 5600, alpha = 0.10f)
+            ) {
+                RotatingMandala(Modifier.size(170.dp).align(Alignment.CenterEnd).offset(x = 50.dp), alpha = 0.10f)
+                Row(Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
+                    RingAvatar(fullName.ifBlank { username.ifBlank { "?" } }, 60.dp)
+                    Column(Modifier.weight(1f).padding(start = 14.dp)) {
+                        Text(if (creating) "NEW SEVAK" else "EDITING", color = GoldSoft, style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold)
+                        Text(fullName.ifBlank { "Full name" }, color = Color.White, style = MaterialTheme.typography.titleLarge, fontFamily = FontFamily.Serif, fontWeight = FontWeight.Bold, maxLines = 1)
+                        Text(createRoles[roleIdx].label + if (employeeCode.isNotBlank()) " • $employeeCode" else "", color = GoldSoft, style = MaterialTheme.typography.bodySmall)
+                    }
+                }
+            }
+
+            RoyalPanel("Login & role", Modifier.staggerIn(1), icon = Icons.Filled.Lock) {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    if (creating) Field(username, { username = it }, "Username")
+                    else KeyValue("Username", username)
+                    RoyalPasswordField(password, { password = it }, if (creating) "Password (8+)" else "New password (optional, 8+)")
+                    Field(employeeCode, { employeeCode = it }, "Employee code")
+                    Text("Role", color = Muted2, style = MaterialTheme.typography.labelMedium)
+                    Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        createRoles.forEachIndexed { i, opt -> RoyalToggle(opt.label, roleIdx == i) { roleIdx = i } }
+                    }
+                    Text("Works at", color = Muted2, style = MaterialTheme.typography.labelMedium)
+                    Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        stalls.forEach { loc ->
+                            val id = loc.optString("id")
+                            RoyalToggle(loc.optString("name"), id in locationIds) { locationIds = if (id in locationIds) locationIds - id else locationIds + id }
+                        }
+                    }
+                }
+            }
+
+            RoyalPanel("Personal", Modifier.staggerIn(2), icon = Icons.Filled.Person) {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Field(fullName, { fullName = it }, "Full name")
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Box(Modifier.weight(1f)) { Field(mobile, { mobile = it }, "Mobile", KeyboardType.Phone) }
+                        Box(Modifier.weight(1f)) { Field(altMobile, { altMobile = it }, "Alt mobile", KeyboardType.Phone) }
+                    }
+                    RoyalDateField("Date of birth", dob, { dob = it }, Modifier.fillMaxWidth(), clearable = true, maxDate = todayIst())
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Box(Modifier.weight(1f)) { Field(bloodGroup, { bloodGroup = it }, "Blood group") }
+                        Box(Modifier.weight(1f)) { Field(maritalStatus, { maritalStatus = it }, "Marital status") }
+                    }
+                    Field(dependents, { dependents = it }, "No. of dependents", KeyboardType.Number)
+                    Field(address, { address = it }, "Present address", singleLine = false)
+                    Text("Drives a two-wheeler", color = Muted2, style = MaterialTheme.typography.labelMedium)
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        listOf("Yes", "No").forEach { v -> RoyalToggle(v, twoWheeler == v) { twoWheeler = v } }
+                    }
+                }
+            }
+
+            RoyalPanel("Education", Modifier.staggerIn(3), icon = Icons.Filled.School) {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Field(qualification, { qualification = it }, "Qualification")
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Box(Modifier.weight(1f)) { Field(yearPassing, { yearPassing = it }, "Year passed", KeyboardType.Number) }
+                        Box(Modifier.weight(1f)) { Field(percentage, { percentage = it }, "%", KeyboardType.Decimal) }
+                    }
+                    Field(university, { university = it }, "University")
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Box(Modifier.weight(1f)) { Field(grade, { grade = it }, "Grade") }
+                        Box(Modifier.weight(1f)) { Field(specialization, { specialization = it }, "Specialization") }
+                    }
+                }
+            }
+
+            RoyalPanel("Previous work", Modifier.staggerIn(4), icon = Icons.Filled.Work) {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Field(prevCompany, { prevCompany = it }, "Company")
+                    Field(prevDesignation, { prevDesignation = it }, "Designation")
+                    Field(workExp, { workExp = it }, "Work experience")
+                    RoyalDateField("Date of resign (previous job)", dateResign, { dateResign = it }, Modifier.fillMaxWidth(), clearable = true, maxDate = todayIst())
+                }
+            }
+
+            RoyalPanel("References", Modifier.staggerIn(5), icon = Icons.Filled.Groups) {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    refs.forEachIndexed { i, r ->
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Box(Modifier.size(22.dp).clip(CircleShape).background(RoyalGold), contentAlignment = Alignment.Center) {
+                                Text("${i + 1}", color = NavyDeep, style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold)
+                            }
+                            Text("  Reference ${i + 1}" + if (i == 0) " (parents)" else "", color = Navy, fontWeight = FontWeight.SemiBold)
+                        }
+                        Field(r.name, { v -> refs = refs.toMutableList().also { list -> list[i] = r.copy(name = v) } }, "Name")
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Box(Modifier.weight(1f)) { Field(r.relation, { v -> refs = refs.toMutableList().also { list -> list[i] = r.copy(relation = v) } }, "Relation") }
+                            Box(Modifier.weight(1f)) { Field(r.mobile, { v -> refs = refs.toMutableList().also { list -> list[i] = r.copy(mobile = v) } }, "Mobile", KeyboardType.Phone) }
+                        }
+                        Field(r.profession, { v -> refs = refs.toMutableList().also { list -> list[i] = r.copy(profession = v) } }, "Profession")
+                        Field(r.address, { v -> refs = refs.toMutableList().also { list -> list[i] = r.copy(address = v) } }, "Address", singleLine = false)
+                        if (i < refs.lastIndex) Box(Modifier.fillMaxWidth().height(1.dp).background(GoldSoft.copy(alpha = 0.6f)))
+                    }
+                }
+            }
+
+            RoyalPanel("Documents & joining", Modifier.staggerIn(6), icon = Icons.Filled.Description) {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        RoyalToggle("Resume", docResume) { docResume = !docResume }
+                        RoyalToggle("Bank passbook", docBank) { docBank = !docBank }
+                        RoyalToggle("Aadhaar", docAadhar) { docAadhar = !docAadhar }
+                        RoyalToggle("Ref. Aadhaar", docRefAadhar) { docRefAadhar = !docRefAadhar }
+                        RoyalToggle("Passport photo", hasPhoto) { hasPhoto = !hasPhoto }
+                    }
+                    RoyalDateField("Date of joining", dateJoining, { dateJoining = it }, Modifier.fillMaxWidth(), clearable = true)
+                }
+            }
+            Spacer(Modifier.height(8.dp))
+        }
+        RoyalSaveBar(
+            visible = true, label = if (creating) "Create staff" else "Save changes", enabled = canSave,
+            onSave = { save() }, cancelLabel = "Cancel", onCancel = onBack
+        )
+    }
+}
+
+@Composable
+private fun RoyalPasswordField(value: String, onChange: (String) -> Unit, label: String) {
+    OutlinedTextField(
+        value, onChange, label = { Text(label) }, singleLine = true,
+        visualTransformation = PasswordVisualTransformation(),
+        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
+        shape = RoundedCornerShape(14.dp),
+        colors = androidx.compose.material3.OutlinedTextFieldDefaults.colors(
+            focusedBorderColor = Gold, unfocusedBorderColor = GoldSoft, focusedLabelColor = Navy, cursorColor = Navy,
+            focusedContainerColor = Color.White, unfocusedContainerColor = Color.White
+        ),
+        modifier = Modifier.fillMaxWidth()
+    )
 }
 
 @Composable

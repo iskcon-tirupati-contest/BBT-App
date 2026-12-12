@@ -46,6 +46,20 @@ test('book page shows price history, barcodes and stock by place', async () => {
   await status(get(`/books/${rid()}/detail`, S.admin), 404);
 });
 
+test('cover photo: set, replace, refuse non-JPEG, remove', async () => {
+  const jpeg = Buffer.concat([Buffer.from([0xff, 0xd8, 0xff, 0xe0]), Buffer.alloc(200, 7)]).toString('base64');
+  const first = await ok(post('/books/cover', { requestId: rid(), bookId: S.book, photo: jpeg }, S.admin));
+  assert.ok(first.coverId);
+  assert.equal((await ok(get(`/books/${S.book}/detail`, S.admin))).book.cover_id, first.coverId);
+  assert.equal((await ok(get('/books', S.admin))).find(b => b.id === S.book).cover_id, first.coverId);
+  const second = await ok(post('/books/cover', { requestId: rid(), bookId: S.book, photo: jpeg }, S.admin));
+  assert.notEqual(second.coverId, first.coverId);
+  await status(post('/books/cover', { requestId: rid(), bookId: S.book, photo: Buffer.alloc(200, 1).toString('base64') }, S.admin), 400);
+  await status(post('/books/cover', { requestId: rid(), bookId: S.book, photo: jpeg }, S.seller), 403);
+  await ok(post('/books/cover', { requestId: rid(), bookId: S.book, photo: null }, S.admin));
+  assert.equal((await ok(get(`/books/${S.book}/detail`, S.admin))).book.cover_id, null);
+});
+
 test('switched-off titles are listed separately and can come back', async () => {
   await ok(post('/books/update', { requestId: rid(), bookId: S.plain, active: false }, S.admin));
   assert.ok(!(await ok(get('/books', S.admin))).some(b => b.id === S.plain));
