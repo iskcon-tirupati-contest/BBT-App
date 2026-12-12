@@ -81,7 +81,9 @@ import com.iskcon.bbt.ui.theme.Navy
 import com.iskcon.bbt.ui.theme.NavyDeep
 import org.json.JSONObject
 
-private val moreTabs = setOf(AdminTab.Staff, AdminTab.Payroll, AdminTab.Books, AdminTab.Stalls, AdminTab.Profile)
+/** More's sections, in chip order. Books is first and is where More opens. */
+private val moreTabList = listOf(AdminTab.Books, AdminTab.Staff, AdminTab.Payroll, AdminTab.Stalls, AdminTab.Profile)
+private val moreTabs = moreTabList.toSet()
 
 private fun adminTitle(tab: AdminTab): String = when (tab) {
     AdminTab.Home -> "Dashboard"
@@ -154,7 +156,7 @@ fun AdminShell(
                             1 -> AdminTab.Stock
                             2 -> AdminTab.Shifts
                             3 -> AdminTab.Reports
-                            else -> if (moreSelected) session.adminTab else AdminTab.Staff
+                            else -> if (moreSelected) session.adminTab else AdminTab.Books
                         }
                     }
                 )
@@ -162,25 +164,28 @@ fun AdminShell(
         }
     ) { padding ->
         Column(Modifier.fillMaxSize().padding(padding).then(if (session.adminFullScreen) Modifier.navigationBarsPadding() else Modifier)) {
+            // More's sections have no title bar: their chips are pinned at the very top and the content scrolls under them.
             AnimatedVisibility(
-                session.adminTab !in setOf(AdminTab.Home, AdminTab.Shifts, AdminTab.Staff),
+                session.adminTab !in setOf(AdminTab.Home, AdminTab.Shifts) && !moreSelected,
                 enter = expandVertically() + fadeIn(),
                 exit = shrinkVertically() + fadeOut()
             ) {
                 AdminTopBar(adminTitle(session.adminTab), adminSubtitle(session.adminTab), !session.busy, onBack = { session.adminTab = AdminTab.Home }, onLogout = onLogout)
             }
-            PendingBanner(session, pending)
-            if (session.busy) LinearProgressIndicator(Modifier.fillMaxWidth(), color = Gold, trackColor = GoldSoft.copy(alpha = 0.4f))
-            AnimatedVisibility(moreSelected, enter = expandVertically() + fadeIn(), exit = shrinkVertically() + fadeOut()) {
-                Row(
-                    Modifier.fillMaxWidth().background(Color.White).horizontalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 10.dp),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    listOf(AdminTab.Staff, AdminTab.Payroll, AdminTab.Books, AdminTab.Stalls, AdminTab.Profile).forEach { t ->
-                        AdminChip(adminTitle(t).substringBefore(" &").removeSuffix(" Directory"), session.adminTab == t) { session.adminTab = t }
+            if (moreSelected) {
+                Surface(color = Color.White, shadowElevation = 3.dp) {
+                    Row(
+                        Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 14.dp, vertical = 8.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        moreTabList.forEach { t ->
+                            AdminChip(adminTitle(t).substringBefore(" &").removeSuffix(" Directory"), session.adminTab == t) { session.adminTab = t }
+                        }
                     }
                 }
             }
+            PendingBanner(session, pending)
+            if (session.busy) LinearProgressIndicator(Modifier.fillMaxWidth(), color = Gold, trackColor = GoldSoft.copy(alpha = 0.4f))
             AnimatedContent(
                 targetState = session.adminTab,
                 modifier = Modifier.weight(1f),

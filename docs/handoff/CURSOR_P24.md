@@ -12,18 +12,28 @@ together (same steps below; the backend test run covers both).
 - Test: `backend/test/books.test.mjs`.
 
 **App** (written, not compiled)
+- `AdminShell.kt` (More):
+  - Chip order **Books, Staff, Payroll, Stalls, Profile**. Tapping More opens Books.
+  - In More sections the navy title bar is gone. The chips are pinned at the very top and only the section content scrolls.
+  - Other tabs keep their title bar.
 - `AdminBooksTab.kt` rewritten. Admin → More → **Books**:
-  - List: search box doubles as a scan box (USB/Bluetooth scanner or camera). A known barcode opens the book; an unknown one shows
-    "New barcode X: tap the book it belongs to" and the tapped row gets linked. Chips: All, No price, No barcode, In godown,
-    Out of stock, Switched off. Hero shows "Barcodes x/y". Buttons **Add barcodes** (fast mode) and **Paste list** (SKU, barcode → `/barcodes/import`).
-  - Book page (tap a row; Back closes): details (edit, switch off/on with confirm), price (current, upcoming, history, change),
-    barcodes (list, remove, scan to add), stock per place with total.
-  - Fast barcode mode: queue of books with no barcode/ISBN ("Only books in stock" on by default), sorted godown qty, stall qty, title.
-    Big card + Scan / Skip; scanner field has focus; optional "Open camera automatically" (1.5 s after each book; cancelling the camera turns it off).
-    A 409 keeps the same book and shows the message.
-  - Add book dialog has a Barcode field with a camera button; saves through `/books/create`.
-- `AdminShell.kt`: title "Books", subtitle "Details, prices, barcodes and stock".
-- `InventoryWorkspace.kt`: Inventory → Barcodes now shows for the **godown keeper only**; Receive unchanged (admin + godown keeper).
+  - **List:**
+    - Catalogue card (total titles, godown/stall units, languages).
+    - Sticky search box. It doubles as a scan box: a known barcode opens the book; an unknown one shows "tap the book it belongs to" and links the tapped row.
+    - **+ Add** button.
+    - Filter chips: **Language** dropdown, **In stock**, **Out of stock**, **Not selling** (was "switched off": `active=false`, loads `/books/inactive`).
+    - Segmented **All / In godown / In stalls**. This sets which stock counts: on its own, "In godown" lists books with godown stock; with "Out of stock" it lists books with none in the godown.
+    - Rows show name, language, price and a green tick (in stock) or red cross (out of stock).
+  - **Book page** (royal editor; Back closes):
+    - Navy hero with a large generated cover, name, language, price and On sale / Not selling.
+    - Stock tiles: Total, In godown, In stalls (stalls only if >0), plus a per-place list when there is more than one place.
+    - Details: name, language dropdown (plus "New language…"), price. A changed price shows "applies from" (today or later). No SKU.
+    - A Save bar (Undo / Save changes) appears only when something changed. Save calls `/books/update`, then `/books/price` if the price changed.
+    - **On sale** switch. Turning it off asks for confirmation.
+    - Barcodes: list, remove, scan to add.
+    - Stock is read-only here (it changes through Inventory).
+  - **Add a book:** name, language dropdown, price, optional barcode (camera). No SKU field: the app generates `BBT-<20 hex>`.
+  - The fast barcode mode and the Paste list button were removed from Books. Admin bulk barcode import stays in **Inventory → Barcodes** (unchanged for admin and godown keeper).
 - `LiveSellTab.kt`: unknown-barcode message now says "link it in Books (admin) or Inventory → Barcodes".
 - `app/build.gradle.kts`: **2.9.2 / 31**.
 
@@ -36,12 +46,16 @@ together (same steps below; the backend test run covers both).
 3. App: `./gradlew assembleProdRelease bundleProdRelease`. Fix trivial compile errors only (imports, a Compose API name) and list them.
    Copy to `/home/radha/Desktop/BBT-Launch/` as `BBT-2.9.2.apk` / `BBT-2.9.2.aab`. Install on the phone.
 4. On the phone, as admin, using **test books only** (TST-…):
-   - More → Books opens; chips work; "Switched off" loads.
-   - Scan an unknown code in the search box → banner → tap TST-001 → linked; scan it again → opens TST-001's page.
-   - Book page: edit title back and forth, schedule a price for tomorrow (shows under upcoming), remove and re-add a barcode, stock per place shows.
-   - Switch TST-010 off → appears under Switched off → switch back on.
-   - Add barcodes: queue shows TST books without barcode; link one, Skip one, a code already used shows the 409 message and stays.
-   - Add a book `TST-050` (₹1, with a barcode) → appears with price and barcode. (It matches `^TST-[0-9]+$`, so the go-live reset removes it.)
-   - Inventory tab (admin) no longer shows Barcodes; as `t_godown` it still does.
-5. Commit on `main`: `Phase 24: one Books section (details, prices, barcodes, stock, fast barcode mode) (2.9.2)`. Do not push.
+   - More opens on Books. Chips stay pinned at the top on Books, Staff, Payroll, Stalls and Profile. No navy title bar in these sections.
+   - Language dropdown, In stock / Out of stock, Not selling and All / In godown / In stalls all filter as described. Rows show the tick or cross.
+   - Scan an unknown code in the search box → banner → tap TST-001 → linked. Scan it again → TST-001's page opens.
+   - On TST-001's page:
+     - Change the name and save, then change it back.
+     - Change the language through the dropdown.
+     - Set a price for tomorrow: the "Coming" line shows. Then set it back to ₹1 from today.
+     - Remove the barcode and add it again.
+   - Turn TST-010 off (confirm) → it is listed under Not selling → turn it back on.
+   - **Do not** use + Add on production: new books get a `BBT-…` code that the go-live reset does not remove.
+     If you must test it, name the book "Test add book", and turn it off afterwards.
+5. Commit on `main`: `Phase 24: one Books section, pinned More tabs, royal book editor (2.9.2)`. Do not push.
 6. Report: test count, /health output, build result (and any compile fixes), artifact paths, phone check results, commit hash.
