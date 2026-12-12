@@ -18,10 +18,12 @@ together (same steps below; the backend test run covers both).
   - Other tabs keep their title bar.
 - `AdminBooksTab.kt` rewritten. Admin → More → **Books**:
   - **List:**
-    - Catalogue card (total titles, godown/stall units, languages).
-    - Sticky search box. It doubles as a scan box: a known barcode opens the book; an unknown one shows "tap the book it belongs to" and links the tapped row.
-    - **+ Add** button.
-    - Filter chips: **Language** dropdown, **In stock**, **Out of stock**, **Not selling** (was "switched off": `active=false`, loads `/books/inactive`).
+    - Slim catalogue card: total titles, a gold **+ New book** button at top right, one line of mini figures (godown, stalls, languages), and an unpriced warning if any.
+    - Sticky 42dp search bar across the whole row, with an × to clear. It has no scan or add button.
+      While the search is focused or has text, the bottom navigation bar hides (`session.adminFullScreen`). Back clears the search first.
+    - Rows of books with **no barcode** have a gold scan button on the right. Its camera scan links the code straight to that book (`POST /barcodes`).
+      Books that already have a barcode or ISBN show no button.
+    - Filter chips: wide royal **Language** picker (menu with a book count per language and a tick on the chosen one), **In stock**, **Out of stock**, **Not selling** (was "switched off": `active=false`, loads `/books/inactive`).
     - Segmented **All / In godown / In stalls**. This sets which stock counts: on its own, "In godown" lists books with godown stock; with "Out of stock" it lists books with none in the godown.
     - Rows show name, language, price and a green tick (in stock) or red cross (out of stock).
   - **Book page** (royal editor; Back closes):
@@ -48,7 +50,10 @@ together (same steps below; the backend test run covers both).
 4. On the phone, as admin, using **test books only** (TST-…):
    - More opens on Books. Chips stay pinned at the top on Books, Staff, Payroll, Stalls and Profile. No navy title bar in these sections.
    - Language dropdown, In stock / Out of stock, Not selling and All / In godown / In stalls all filter as described. Rows show the tick or cross.
-   - Scan an unknown code in the search box → banner → tap TST-001 → linked. Scan it again → TST-001's page opens.
+   - Tap the search bar: the bottom bar hides. Type, then tap × to clear. Back clears the search and the bar returns.
+   - Search "TST-00": rows without a barcode show the scan button. Scan any test barcode on TST-001 → message "linked" and its button disappears.
+     Scanning the same code on TST-002 shows "already linked" and links nothing.
+   - The New book button sits on the catalogue card. The language picker lists counts, and a tick shows on the chosen language.
    - On TST-001's page:
      - Change the name and save, then change it back.
      - Change the language through the dropdown.

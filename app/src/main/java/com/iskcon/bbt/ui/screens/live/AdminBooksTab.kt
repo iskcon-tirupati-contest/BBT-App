@@ -64,6 +64,22 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.KeyboardArrowDown
+import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.Translate
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.unit.sp
 import com.google.mlkit.vision.codescanner.GmsBarcodeScanning
 import com.iskcon.bbt.ui.theme.Danger
 import com.iskcon.bbt.ui.theme.Gold
@@ -177,9 +193,17 @@ private fun BooksList(
     refreshBooks: suspend () -> Unit,
     onOpen: (String) -> Unit
 ) {
-    var unknownCode by rememberSaveable { mutableStateOf<String?>(null) }
+    val context = LocalContext.current
+    val focusManager = LocalFocusManager.current
     var inactive by remember { mutableStateOf<List<JSONObject>?>(null) }
     var creating by remember { mutableStateOf(false) }
+    var searchFocused by remember { mutableStateOf(false) }
+
+    // While searching, the bottom bar steps aside so more results fit; it comes back when the search is cleared or the list closes.
+    val searching = searchFocused || search.isNotEmpty()
+    LaunchedEffect(searching) { session.adminFullScreen = searching }
+    DisposableEffect(Unit) { onDispose { session.adminFullScreen = false } }
+    BackHandler(enabled = searching) { onSearch(""); focusManager.clearFocus() }
 
     LaunchedEffect(notSelling) {
         if (notSelling && inactive == null) run { inactive = rows(request("/books/inactive", session.token)) }
@@ -187,6 +211,7 @@ private fun BooksList(
 
     val books = session.books
     val languages = remember(books) { languagesOf(books) }
+    val languageCounts = remember(books) { books.groupingBy { it.optString("language").trim() }.eachCount() }
     val source = if (notSelling) inactive.orEmpty() else books
     val filtered = remember(source, search, language, stock, place) {
         val q = search.trim()
@@ -204,78 +229,39 @@ private fun BooksList(
     }
     val unpriced = remember(books) { books.count { bookPrice(it) <= 0 } }
 
-    fun onSearchSubmit(raw: String) {
-        val text = raw.trim()
-        if (!looksLikeBarcode(text)) { onSearch(text); return }
-        val code = normBarcode(text)
-        onSearch("")
-        unknownCode = null
-        val local = (books + inactive.orEmpty()).firstOrNull { code in codesOf(it) }
-        if (local != null) { onOpen(local.optString("id")); return }
-        run {
-            try {
-                onOpen(JSONObject(request("/barcodes/$code", session.token)).optString("book_id"))
-            } catch (e: ApiError) {
-                if (e.status != 404) throw e
-                unknownCode = code
+    /** Camera scan for one book without a barcode; the scanned code is linked straight to it. */
+    fun scanFor(book: JSONObject) {
+        GmsBarcodeScanning.getClient(context).startScan()
+            .addOnSuccessListener { b ->
+                val code = normBarcode(b.rawValue.orEmpty())
+                if (code.length < 4) { session.message = "That scan was too short for a barcode"; return@addOnSuccessListener }
+                run {
+                    submit("/barcodes", JSONObject().put("requestId", newRequestId()).put("bookId", book.optString("id")).put("code", code))
+                    session.message = "Barcode $code linked to ${book.optString("title")}"
+                    refreshBooks()
+                }
             }
-        }
+            .addOnFailureListener { session.message = "Camera scan unavailable: ${it.message}" }
     }
 
-    fun linkUnknown(book: JSONObject) {
-        val code = unknownCode ?: return
-        run {
-            submit("/barcodes", JSONObject().put("requestId", newRequestId()).put("bookId", book.optString("id")).put("code", code))
-            session.message = "Barcode $code linked to ${book.optString("title")}"
-            unknownCode = null
-            refreshBooks()
-        }
-    }
-
-    LazyColumn(Modifier.fillMaxSize().background(Ivory), contentPadding = PaddingValues(start = 14.dp, end = 14.dp, top = 12.dp, bottom = 24.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+    LazyColumn(Modifier.fillMaxSize().background(Ivory), contentPadding = PaddingValues(start = 14.dp, end = 14.dp, top = 10.dp, bottom = 24.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         item {
-            RoyalHero(
-                "Catalogue", "${books.size} titles",
-                sub = if (unpriced > 0) "$unpriced without a price: sellers can't sell them" else "Every title has a price",
-                figures = listOf(
-                    "Godown units" to "%,d".format(books.sumOf { it.optInt("godown_qty") }),
-                    "Stall units" to "%,d".format(books.sumOf { it.optInt("stall_qty") }),
-                    "Languages" to languages.size.toString()
-                )
+            CatalogueCard(
+                titles = books.size, unpriced = unpriced,
+                godownUnits = books.sumOf { it.optInt("godown_qty") }, stallUnits = books.sumOf { it.optInt("stall_qty") },
+                languages = languages.size, onAdd = { creating = true }
             )
         }
         stickyHeader {
             Column(Modifier.fillMaxWidth().background(Ivory).padding(vertical = 6.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    ScanInput(
-                        value = search, onValueChange = onSearch, onSubmit = { onSearchSubmit(it) },
-                        label = "Search books or scan", onCameraError = { session.message = it },
-                        modifier = Modifier.weight(1f), autofocus = false
-                    )
-                    Spacer(Modifier.width(8.dp))
-                    Surface(shape = RoundedCornerShape(50), color = Saffron, shadowElevation = 3.dp, modifier = Modifier.bouncyClick { creating = true }) {
-                        Row(Modifier.padding(horizontal = 14.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-                            Icon(Icons.Filled.Add, contentDescription = null, tint = Color.White, modifier = Modifier.size(18.dp))
-                            Text(" Add", color = Color.White, fontWeight = FontWeight.Bold)
-                        }
-                    }
-                }
+                BookSearch(search, "Search ${"%,d".format(source.size)} books", onSearch, onFocus = { searchFocused = it })
                 Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                    LanguageChip(language, languages, onLanguage)
+                    LanguagePickerChip(language, languages, languageCounts, onLanguage)
                     AdminChip("In stock", stock == StockFilter.InStock) { onStock(if (stock == StockFilter.InStock) StockFilter.Any else StockFilter.InStock) }
                     AdminChip("Out of stock", stock == StockFilter.OutOfStock) { onStock(if (stock == StockFilter.OutOfStock) StockFilter.Any else StockFilter.OutOfStock) }
                     AdminChip("Not selling", notSelling) { onNotSelling(!notSelling) }
                 }
-                PlaceTabs(place, onPlace)
-                unknownCode?.let { code ->
-                    Surface(shape = RoundedCornerShape(14.dp), color = Saffron.copy(alpha = 0.14f), modifier = Modifier.fillMaxWidth()) {
-                        Row(Modifier.padding(horizontal = 12.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                            Text("New barcode $code: tap the book it belongs to", color = Navy, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
-                            TextButton(onClick = { unknownCode = null }) { Text("Cancel", color = Muted2) }
-                        }
-                    }
-                }
-                Text("${filtered.size} books" + if (notSelling) " not selling" else "", color = Muted2, style = MaterialTheme.typography.labelMedium)
+                PlaceTabs(place, filtered.size, onPlace)
             }
         }
         if (filtered.isEmpty()) item {
@@ -284,14 +270,18 @@ private fun BooksList(
                 when {
                     notSelling && inactive == null -> "Loading…"
                     notSelling -> "Every book is on sale"
-                    books.isEmpty() -> "No books yet. Tap Add."
+                    books.isEmpty() -> "No books yet. Tap New book."
                     else -> "No books match"
                 }
             )
         }
         items(filtered, key = { it.optString("id") }) { book ->
-            val linking = unknownCode != null && !notSelling
-            BookRow(book, qtyIn(book, place), linking) { if (linking) linkUnknown(book) else onOpen(book.optString("id")) }
+            val canScan = !notSelling && book.optBoolean("active", true) && codesOf(book).isEmpty()
+            BookRow(
+                book, qtyIn(book, place),
+                onScan = if (canScan) ({ scanFor(book) }) else null,
+                onClick = { focusManager.clearFocus(); onOpen(book.optString("id")) }
+            )
         }
     }
 
@@ -309,65 +299,197 @@ private fun BooksList(
     }
 }
 
-/** Chip that opens a menu of languages. */
+/** Slim navy card: total titles with a New book button, then three small figures in one line. */
 @Composable
-private fun LanguageChip(selected: String?, languages: List<String>, onSelect: (String?) -> Unit) {
+private fun CatalogueCard(titles: Int, unpriced: Int, godownUnits: Int, stallUnits: Int, languages: Int, onAdd: () -> Unit) {
+    Box(
+        Modifier.fillMaxWidth().clip(RoundedCornerShape(20.dp))
+            .background(Brush.linearGradient(listOf(NavyDeep, Navy, Color(0xFF2B4C80))))
+    ) {
+        RotatingMandala(Modifier.size(120.dp).align(Alignment.CenterEnd).padding(start = 40.dp), alpha = 0.08f)
+        Column(Modifier.padding(horizontal = 14.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text("CATALOGUE", color = GoldSoft, style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold, letterSpacing = 1.5.sp)
+                    Row(verticalAlignment = Alignment.Bottom) {
+                        Text("%,d".format(titles), color = Color.White, style = MaterialTheme.typography.headlineSmall, fontFamily = FontFamily.Serif, fontWeight = FontWeight.Bold)
+                        Text(" titles", color = Color.White.copy(alpha = 0.8f), style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(bottom = 3.dp))
+                    }
+                }
+                NewBookButton(onAdd)
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                MiniFigure("%,d".format(godownUnits), "godown", Modifier.weight(1f))
+                MiniFigure("%,d".format(stallUnits), "stalls", Modifier.weight(1f))
+                MiniFigure(languages.toString(), "languages", Modifier.weight(1f))
+            }
+            if (unpriced > 0) Text("$unpriced books have no price yet: sellers can't sell them", color = Color(0xFFFFC46B), style = MaterialTheme.typography.labelSmall)
+        }
+    }
+}
+
+@Composable
+private fun MiniFigure(value: String, label: String, modifier: Modifier) {
+    Surface(modifier, shape = RoundedCornerShape(12.dp), color = Color.White.copy(alpha = 0.10f)) {
+        Row(Modifier.padding(horizontal = 8.dp, vertical = 6.dp), verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.Center) {
+            Text(value, color = Color.White, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold, maxLines = 1)
+            Text(" $label", color = Color.White.copy(alpha = 0.7f), style = MaterialTheme.typography.labelSmall, maxLines = 1)
+        }
+    }
+}
+
+/** Gold pill on the navy card. */
+@Composable
+private fun NewBookButton(onClick: () -> Unit) {
+    Box(
+        Modifier.shadow(6.dp, RoundedCornerShape(50), ambientColor = Gold, spotColor = Gold).clip(RoundedCornerShape(50))
+            .background(Brush.verticalGradient(listOf(Color(0xFFFFD976), Color(0xFFF5B83D), Color(0xFFE09A1F))))
+            .bouncyClick(onClick = onClick)
+            .padding(horizontal = 14.dp, vertical = 9.dp)
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Icon(Icons.Filled.Add, contentDescription = null, tint = NavyDeep, modifier = Modifier.size(18.dp))
+            Text(" New book", color = NavyDeep, fontWeight = FontWeight.Bold, style = MaterialTheme.typography.labelLarge)
+        }
+    }
+}
+
+/** 42dp search pill across the whole row, with an × to clear. */
+@Composable
+private fun BookSearch(query: String, hint: String, onChange: (String) -> Unit, onFocus: (Boolean) -> Unit) {
+    val focusManager = LocalFocusManager.current
+    Surface(shape = RoundedCornerShape(50), color = Color.White, border = BorderStroke(1.dp, GoldSoft), shadowElevation = 1.dp, modifier = Modifier.fillMaxWidth()) {
+        Row(Modifier.fillMaxWidth().height(42.dp).padding(start = 14.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+            Icon(Icons.Filled.Search, contentDescription = null, tint = Navy, modifier = Modifier.size(20.dp))
+            Box(Modifier.weight(1f).padding(horizontal = 10.dp), contentAlignment = Alignment.CenterStart) {
+                if (query.isEmpty()) Text(hint, color = Muted2, style = MaterialTheme.typography.bodyMedium, maxLines = 1)
+                BasicTextField(
+                    query, onChange, singleLine = true,
+                    textStyle = MaterialTheme.typography.bodyLarge.copy(color = Navy),
+                    cursorBrush = SolidColor(Navy),
+                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                    keyboardActions = KeyboardActions(onSearch = { focusManager.clearFocus() }),
+                    modifier = Modifier.fillMaxWidth().onFocusChanged { onFocus(it.isFocused) }
+                )
+            }
+            if (query.isNotEmpty()) {
+                Box(
+                    Modifier.size(34.dp).clip(CircleShape).bouncyClick { onChange("") },
+                    contentAlignment = Alignment.Center
+                ) {
+                    Box(Modifier.size(22.dp).clip(CircleShape).background(Muted2.copy(alpha = 0.15f)), contentAlignment = Alignment.Center) {
+                        Icon(Icons.Filled.Close, contentDescription = "Clear search", tint = Navy, modifier = Modifier.size(14.dp))
+                    }
+                }
+            }
+        }
+    }
+}
+
+/** Wide language pill; opens a royal menu with a book count per language and a tick on the chosen one. */
+@Composable
+private fun LanguagePickerChip(selected: String?, languages: List<String>, counts: Map<String, Int>, onSelect: (String?) -> Unit) {
     var open by remember { mutableStateOf(false) }
+    val on = selected != null
     Box {
         Surface(
-            Modifier.bouncyClick { open = true }, shape = RoundedCornerShape(50),
-            color = if (selected != null) Navy else Color.White,
-            border = if (selected != null) null else BorderStroke(0.8.dp, Gold.copy(alpha = 0.5f))
+            Modifier.width(176.dp).bouncyClick { open = true }, shape = RoundedCornerShape(50),
+            color = if (on) Navy else Color.White,
+            border = BorderStroke(1.dp, if (on) Gold else Gold.copy(alpha = 0.5f)),
+            shadowElevation = if (on) 3.dp else 0.dp
         ) {
-            Row(Modifier.padding(start = 16.dp, end = 8.dp, top = 6.dp, bottom = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-                Text(selected ?: "All languages", color = if (selected != null) GoldSoft else Navy, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold)
-                Icon(Icons.Filled.ArrowDropDown, contentDescription = null, tint = if (selected != null) GoldSoft else Navy)
+            Row(Modifier.padding(start = 12.dp, end = 6.dp, top = 6.dp, bottom = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+                Icon(Icons.Filled.Translate, contentDescription = null, tint = if (on) Gold else Saffron, modifier = Modifier.size(18.dp))
+                Text(
+                    selected ?: "All languages", color = if (on) GoldSoft else Navy, style = MaterialTheme.typography.labelLarge,
+                    fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f).padding(start = 8.dp)
+                )
+                Icon(Icons.Filled.KeyboardArrowDown, contentDescription = null, tint = if (on) GoldSoft else Navy)
             }
         }
-        DropdownMenu(open, onDismissRequest = { open = false }) {
-            DropdownMenuItem(text = { Text("All languages", fontWeight = FontWeight.SemiBold) }, onClick = { onSelect(null); open = false })
-            languages.forEach { l -> DropdownMenuItem(text = { Text(l, color = if (l == selected) Saffron else Navy) }, onClick = { onSelect(l); open = false }) }
-        }
-    }
-}
-
-/** All / In godown / In stalls as one segmented royal control. */
-@Composable
-private fun PlaceTabs(selected: Place, onSelect: (Place) -> Unit) {
-    Surface(shape = RoundedCornerShape(50), color = Color.White, border = BorderStroke(0.8.dp, Gold.copy(alpha = 0.5f)), modifier = Modifier.fillMaxWidth()) {
-        Row(Modifier.padding(4.dp)) {
-            Place.values().forEach { p ->
-                val sel = p == selected
-                Box(
-                    Modifier.weight(1f).clip(RoundedCornerShape(50)).background(if (sel) Navy else Color.Transparent)
-                        .bouncyClick { onSelect(p) }.padding(vertical = 9.dp),
-                    contentAlignment = Alignment.Center
-                ) { Text(p.label, color = if (sel) GoldSoft else Navy, fontWeight = FontWeight.SemiBold, style = MaterialTheme.typography.labelLarge) }
-            }
+        DropdownMenu(
+            open, onDismissRequest = { open = false },
+            modifier = Modifier.width(260.dp).heightIn(max = 420.dp).background(Ivory).border(1.dp, GoldSoft, RoundedCornerShape(4.dp))
+        ) {
+            Text(
+                "Choose a language", color = Navy, fontFamily = FontFamily.Serif, fontWeight = FontWeight.Bold,
+                style = MaterialTheme.typography.titleSmall, modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)
+            )
+            Box(Modifier.fillMaxWidth().height(1.dp).background(Brush.horizontalGradient(listOf(Color.Transparent, Gold, Color.Transparent))))
+            LanguageMenuItem("All languages", counts.values.sum(), selected == null) { onSelect(null); open = false }
+            languages.forEach { l -> LanguageMenuItem(l, counts[l] ?: 0, l == selected) { onSelect(l); open = false } }
         }
     }
 }
 
 @Composable
-private fun BookRow(book: JSONObject, qty: Int, linking: Boolean, onClick: () -> Unit) {
+private fun LanguageMenuItem(name: String, count: Int, chosen: Boolean, onClick: () -> Unit) {
+    DropdownMenuItem(
+        text = { Text(name, color = Navy, fontWeight = if (chosen) FontWeight.Bold else FontWeight.Normal, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+        leadingIcon = {
+            if (chosen) Icon(Icons.Filled.Check, contentDescription = null, tint = Saffron, modifier = Modifier.size(18.dp))
+            else Spacer(Modifier.size(18.dp))
+        },
+        trailingIcon = {
+            Surface(shape = RoundedCornerShape(50), color = if (chosen) Saffron else GoldSoft.copy(alpha = 0.5f)) {
+                Text("%,d".format(count), color = if (chosen) Color.White else Navy, style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold, modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp))
+            }
+        },
+        onClick = onClick
+    )
+}
+
+/** All / In godown / In stalls as one slim segmented control, with the result count at the end. */
+@Composable
+private fun PlaceTabs(selected: Place, count: Int, onSelect: (Place) -> Unit) {
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Surface(shape = RoundedCornerShape(50), color = Color.White, border = BorderStroke(0.8.dp, Gold.copy(alpha = 0.5f)), modifier = Modifier.weight(1f)) {
+            Row(Modifier.padding(3.dp)) {
+                Place.values().forEach { p ->
+                    val sel = p == selected
+                    Box(
+                        Modifier.weight(1f).clip(RoundedCornerShape(50)).background(if (sel) Navy else Color.Transparent)
+                            .bouncyClick { onSelect(p) }.padding(vertical = 7.dp),
+                        contentAlignment = Alignment.Center
+                    ) { Text(p.label, color = if (sel) GoldSoft else Navy, fontWeight = FontWeight.SemiBold, style = MaterialTheme.typography.labelLarge, maxLines = 1) }
+                }
+            }
+        }
+        Text("%,d".format(count), color = Muted2, style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold, modifier = Modifier.padding(start = 10.dp))
+    }
+}
+
+/** Name, language, price and an in/out-of-stock mark; a scan button only for books that have no barcode yet. */
+@Composable
+private fun BookRow(book: JSONObject, qty: Int, onScan: (() -> Unit)?, onClick: () -> Unit) {
     val price = bookPrice(book)
     val inStock = qty > 0
-    RoyalCard(onClick = onClick, padding = 12) {
+    RoyalCard(onClick = onClick, padding = 10) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            BookTile(book.optString("title"), book.optString("language"), 46.dp, dimmed = !book.optBoolean("active", true))
+            BookTile(book.optString("title"), book.optString("language"), 44.dp, dimmed = !book.optBoolean("active", true))
             Column(Modifier.weight(1f).padding(start = 12.dp)) {
                 Text(book.optString("title"), color = Navy, fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                Text(book.optString("language"), color = Muted2, style = MaterialTheme.typography.labelMedium, maxLines = 1)
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(book.optString("language"), color = Muted2, style = MaterialTheme.typography.labelMedium, maxLines = 1)
+                    Spacer(Modifier.width(8.dp))
+                    Icon(
+                        if (inStock) Icons.Filled.CheckCircle else Icons.Filled.Cancel,
+                        contentDescription = if (inStock) "In stock" else "Out of stock",
+                        tint = if (inStock) Success else Danger.copy(alpha = 0.75f), modifier = Modifier.size(16.dp)
+                    )
+                }
             }
-            if (linking) RoyalTag("Link here", Saffron, solid = true)
-            else {
-                Text(if (price > 0) formatRupees(price) else "No price", color = if (price > 0) Navy else Danger, fontWeight = FontWeight.Bold)
+            Text(if (price > 0) formatRupees(price) else "No price", color = if (price > 0) Navy else Danger, fontWeight = FontWeight.Bold)
+            if (onScan != null) {
                 Spacer(Modifier.width(10.dp))
-                Icon(
-                    if (inStock) Icons.Filled.CheckCircle else Icons.Filled.Cancel,
-                    contentDescription = if (inStock) "In stock" else "Out of stock",
-                    tint = if (inStock) Success else Danger.copy(alpha = 0.75f), modifier = Modifier.size(22.dp)
-                )
+                Box(
+                    Modifier.size(38.dp).shadow(3.dp, RoundedCornerShape(12.dp), ambientColor = Gold, spotColor = Gold).clip(RoundedCornerShape(12.dp))
+                        .background(Brush.verticalGradient(listOf(Color(0xFFFFF4D6), Color(0xFFFFE3A0))))
+                        .border(1.5.dp, Color(0xFFE0A12A), RoundedCornerShape(12.dp))
+                        .bouncyClick(onClick = onScan),
+                    contentAlignment = Alignment.Center
+                ) { Icon(Icons.Filled.QrCodeScanner, contentDescription = "Scan a barcode for ${book.optString("title")}", tint = Navy, modifier = Modifier.size(20.dp)) }
             }
         }
     }
