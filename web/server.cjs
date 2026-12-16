@@ -32,11 +32,21 @@ function proxy(req, res) {
   req.pipe(p);
 }
 
-function serve(res, dir, name, csp) {
-  res.setHeader('Content-Security-Policy', csp);
-  res.setHeader('Content-Type', TYPES[path.extname(name)] || 'application/octet-stream');
-  res.setHeader('Cache-Control', name === 'index.html' ? 'no-cache' : FONT_FILE.test(name) ? 'public, max-age=31536000, immutable' : 'public, max-age=3600');
-  fs.createReadStream(path.join(dir, name)).on('error', () => { res.removeHeader('Cache-Control'); res.writeHead(404); res.end(); }).pipe(res);
+// Pages, scripts and styles are always revalidated (cheap 304 when unchanged), so a deploy shows up on the
+// next visit and a browser never mixes a new page with an old script. Fonts never change, so they cache for a year.
+function serve(req, res, dir, name, csp) {
+  const file = path.join(dir, name);
+  fs.stat(file, (err, st) => {
+    if (err || !st.isFile()) { res.writeHead(404); res.end(); return; }
+    const etag = `"${st.size.toString(36)}-${Math.floor(st.mtimeMs).toString(36)}"`;
+    res.setHeader('Content-Security-Policy', csp);
+    res.setHeader('Content-Type', TYPES[path.extname(name)] || 'application/octet-stream');
+    res.setHeader('Cache-Control', FONT_FILE.test(name) ? 'public, max-age=31536000, immutable' : 'no-cache');
+    res.setHeader('ETag', etag);
+    if (req.headers['if-none-match'] === etag) { res.writeHead(304); res.end(); return; }
+    if (req.method === 'HEAD') { res.setHeader('Content-Length', st.size); res.end(); return; }
+    fs.createReadStream(file).on('error', () => res.destroy()).pipe(res);
+  });
 }
 
 http.createServer((req, res) => {
@@ -49,9 +59,9 @@ http.createServer((req, res) => {
   if (url.pathname.startsWith('/admin/')) {
     const name = url.pathname.slice(7);
     res.setHeader('X-Robots-Tag', 'noindex');
-    return serve(res, ADMIN_DIR, ADMIN_FILES.has(name) ? name : 'index.html', ADMIN_CSP);
+    return serve(req, res, ADMIN_DIR, ADMIN_FILES.has(name) ? name : 'index.html', ADMIN_CSP);
   }
   const name = url.pathname.replace(/^\/+/, '');
-  if (FONT_FILE.test(name)) return serve(res, SHOP_DIR, name, SHOP_CSP); // a missing font is a 404, never the page
-  serve(res, SHOP_DIR, SHOP_FILES.has(name) ? name : 'index.html', SHOP_CSP); // storefront: unknown paths open the store
+  if (FONT_FILE.test(name)) return serve(req, res, SHOP_DIR, name, SHOP_CSP); // a missing font is a 404, never the page
+  serve(req, res, SHOP_DIR, SHOP_FILES.has(name) ? name : 'index.html', SHOP_CSP); // storefront: unknown paths open the store
 }).listen(PORT, '127.0.0.1', () => console.log(`[web] store + admin on 127.0.0.1:${PORT}`));
