@@ -1,0 +1,50 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="robots" content="noindex">
+<title>BBT Tirupati Admin</title>
+<link rel="icon" href="/logo.svg" type="image/svg+xml">
+<link rel="stylesheet" href="/admin/admin.css">
+</head>
+<body>
+<section id="login" class="login" hidden>
+  <form id="loginForm" class="loginCard">
+    <img src="/logo.svg" alt="" width="64" height="64">
+    <h1>BBT Tirupati</h1>
+    <p>Admin console · godown, stalls and online store</p>
+    <label>Username<input name="username" required autocomplete="username"></label>
+    <label>Password<input name="password" type="password" required autocomplete="current-password"></label>
+    <button class="btn primary block">Sign in</button>
+    <p class="err" id="loginErr" role="alert"></p>
+    <a href="/" class="back">← Back to the book store</a>
+  </form>
+</section>
+
+<div id="app" class="app" hidden>
+  <aside class="side" id="side">
+    <a class="brand" href="#/dashboard"><img src="/logo.svg" alt="" width="38" height="38"><span><b>BBT Tirupati</b><small>Admin</small></span></a>
+    <nav id="nav"></nav>
+    <div class="me"><span id="meName"></span><small id="meRole"></small><button id="logout" class="link" type="button">Sign out</button></div>
+  </aside>
+  <div class="mainCol">
+    <header class="top">
+      <button class="menu" id="menuBtn" type="button" aria-label="Menu">☰</button>
+      <h1 id="title"></h1>
+      <div class="topRight"><a href="/" target="_blank" rel="noopener">View store ↗</a></div>
+    </header>
+    <main id="page"></main>
+  </div>
+</div>
+
+<aside class="drawer" id="drawer" aria-hidden="true">
+  <div class="drawerPanel" role="dialog" aria-modal="true" aria-labelledby="drawerTitle">
+    <div class="drawerHead"><h2 id="drawerTitle"></h2><button class="x" id="drawerClose" type="button" aria-label="Close">×</button></div>
+    <div class="drawerBody" id="drawerBody"></div>
+  </div>
+</aside>
+<div class="toast" id="toast" role="status" aria-live="polite"></div>
+<script src="/admin/admin.js" defer></script>
+</body>
+</html>

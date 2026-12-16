@@ -1,1 +1,55 @@
-const http=require('node:http'),fs=require('node:fs'),path=require('node:path');const files={'/':['index.html','text/html; charset=utf-8'],'/app.js':['app.js','text/javascript; charset=utf-8'],'/style.css':['style.css','text/css; charset=utf-8']};http.createServer((req,res)=>{res.setHeader('X-Content-Type-Options','nosniff');res.setHeader('Cache-Control','no-store');res.setHeader('Content-Security-Policy',"default-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'");if(req.url.startsWith('/api/')&&['GET','POST'].includes(req.method)){const headers={'content-type':'application/json'};if(req.headers.authorization)headers.authorization=req.headers.authorization;if(req.headers['content-length'])headers['content-length']=req.headers['content-length'];const p=http.request({hostname:'127.0.0.1',port:4000,path:req.url.slice(4),method:req.method,headers,timeout:15000},r=>{res.writeHead(r.statusCode,{'content-type':'application/json'});r.pipe(res)});p.on('timeout',()=>p.destroy());p.on('error',()=>{if(!res.headersSent)res.writeHead(502,{'content-type':'application/json'});res.end(JSON.stringify({message:'Backend unavailable'}))});req.pipe(p);return}const f=files[req.url];if(!f||req.method!=='GET'){res.writeHead(404);res.end();return}res.setHeader('Content-Type',f[1]);res.end(fs.readFileSync(path.join(__dirname,f[0])))}).listen(3000,'127.0.0.1');
+// krishnacontest.org: one server for everything public.
+//   /            the online book store (files in ../shop)
+//   /admin       the admin console (files in ./admin), same features as the Android admin
+//   /api/*       the BBT API (bbt-api on 127.0.0.1:4000), path without the /api prefix
+// Runs under pm2 as `bbt-web` on 127.0.0.1:3000 behind nginx.
+'use strict';
+const http = require('node:http'), fs = require('node:fs'), path = require('node:path');
+const PORT = Number(process.env.WEB_PORT || 3000);
+const API_HOST = process.env.API_HOST || '127.0.0.1', API_PORT = Number(process.env.API_PORT || 4000);
+const SHOP_DIR = path.join(__dirname, '..', 'shop'), ADMIN_DIR = path.join(__dirname, 'admin');
+const TYPES = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.svg': 'image/svg+xml', '.png': 'image/png', '.jpg': 'image/jpeg', '.ico': 'image/x-icon', '.webmanifest': 'application/manifest+json', '.txt': 'text/plain; charset=utf-8' };
+const SHOP_FILES = new Set(['index.html', 'shop.js', 'shop.css', 'logo.svg', 'robots.txt', 'manifest.webmanifest']);
+const ADMIN_FILES = new Set(['index.html', 'admin.js', 'admin.css']);
+
+const COMMON = ["frame-ancestors 'none'", "base-uri 'none'", "form-action 'self'"];
+const SHOP_CSP = ["default-src 'self'", "script-src 'self' https://checkout.razorpay.com", 'frame-src https://api.razorpay.com https://checkout.razorpay.com',
+  "connect-src 'self' https://api.razorpay.com https://lumberjack.razorpay.com", "img-src 'self' data: https:", "style-src 'self' 'unsafe-inline'", "font-src 'self' data:", ...COMMON].join('; ');
+const ADMIN_CSP = ["default-src 'self'", "img-src 'self' data: blob:", "style-src 'self' 'unsafe-inline'", ...COMMON].join('; ');
+
+function proxy(req, res) {
+  const headers = {};
+  for (const k of ['content-type', 'content-length', 'authorization', 'x-razorpay-signature']) if (req.headers[k]) headers[k] = req.headers[k];
+  headers['x-real-ip'] = String(req.headers['x-real-ip'] || req.socket.remoteAddress || '');
+  const p = http.request({ hostname: API_HOST, port: API_PORT, path: req.url.slice(4) || '/', method: req.method, headers, timeout: 30000 }, r => {
+    const out = { 'content-type': r.headers['content-type'] || 'application/json', 'cache-control': r.headers['cache-control'] || 'no-store' };
+    res.writeHead(r.statusCode, out);
+    r.pipe(res);
+  });
+  p.on('timeout', () => p.destroy());
+  p.on('error', () => { if (!res.headersSent) res.writeHead(502, { 'content-type': 'application/json' }); res.end(JSON.stringify({ message: 'Server busy; please try again in a moment' })); });
+  req.pipe(p);
+}
+
+function serve(res, dir, name, csp) {
+  res.setHeader('Content-Security-Policy', csp);
+  res.setHeader('Content-Type', TYPES[path.extname(name)] || 'application/octet-stream');
+  res.setHeader('Cache-Control', name === 'index.html' ? 'no-cache' : 'public, max-age=3600');
+  fs.createReadStream(path.join(dir, name)).on('error', () => { res.writeHead(404); res.end(); }).pipe(res);
+}
+
+http.createServer((req, res) => {
+  res.setHeader('X-Content-Type-Options', 'nosniff');
+  res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
+  const url = new URL(req.url, 'http://x');
+  if (url.pathname.startsWith('/api/') && ['GET', 'POST'].includes(req.method)) return proxy(req, res);
+  if (req.method !== 'GET' && req.method !== 'HEAD') { res.writeHead(405); res.end(); return; }
+  if (url.pathname === '/admin') { res.writeHead(301, { location: '/admin/' }); res.end(); return; }
+  if (url.pathname.startsWith('/admin/')) {
+    const name = url.pathname.slice(7);
+    res.setHeader('X-Robots-Tag', 'noindex');
+    return serve(res, ADMIN_DIR, ADMIN_FILES.has(name) ? name : 'index.html', ADMIN_CSP);
+  }
+  const name = url.pathname.replace(/^\/+/, '');
+  serve(res, SHOP_DIR, SHOP_FILES.has(name) ? name : 'index.html', SHOP_CSP); // storefront: unknown paths open the store
+}).listen(PORT, '127.0.0.1', () => console.log(`[web] store + admin on 127.0.0.1:${PORT}`));

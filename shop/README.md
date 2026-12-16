@@ -1,24 +1,26 @@
-# BBT Tirupati online book store (Phase 25)
+# krishnacontest.org: online book store + admin console (Phases 25–26)
 
-Public website where customers buy books. It runs on the **same backend and database** as the Android app:
-same books, prices (`STANDARD` price list), covers and stock ledger.
+One domain, one Node server (`web/server.cjs`, pm2 `bbt-web`, 127.0.0.1:3000), one API, one database:
 
 ```
-Browser ──> shop.<domain> ──nginx──> bbt-shop (shop/server.cjs, :3100) ──/api/shop/*──> bbt-api (:4000) ──> PostgreSQL
-Android / web admin ───────────────────────────────────────────────────────────────> bbt-api (same API)
+krishnacontest.org/          → online book store for the public   (files in shop/)
+krishnacontest.org/admin/    → admin console, same features as the Android admin (files in web/admin/)
+krishnacontest.org/api/*     → BBT API (bbt-api :4000), path without /api
+Android app (admin + sellers) → api.krishnacontest.org (same API)
 ```
 
-## How an order works
-1. Customer browses `/shop/books`, adds to cart (kept in the browser), fills contact + address.
+Same books, prices (STANDARD list), covers, stock ledger and Razorpay keys as the Android app.
+
+## How an online order works
+1. Customer browses, adds to cart (kept in the browser), fills contact + address.
 2. `POST /shop/orders` re-checks live price and stock at the **shop location**, saves the order as
    `pending_payment` and creates a Razorpay order. Nothing leaves the shelf yet.
-3. Razorpay Checkout (UPI, cards, net banking) opens. Payment is confirmed three ways (any one is enough):
-   the signed checkout response (`/verify`), the webhook (`payment.captured` / `order.paid`), or polling.
-4. On confirmation stock moves out of the shop location (`online_sale` in `inventory_movements`) and the order is `paid`.
-   If stock ran out in between, the order is `needs_review` (admin: Retry after restocking, or Cancel + refund).
-5. Staff (web admin → **Online orders**, or API) mark it packed → shipped (courier + tracking no.) → delivered.
-   Customer sees progress on the order page or **Track order** (order no. + mobile).
-6. Admin cancel puts the books back (`online_cancel`) and marks a refund due; refund in the Razorpay dashboard, then press "Refund done".
+3. Razorpay Checkout (UPI, cards, net banking). Payment is confirmed by the signed checkout response (`/verify`),
+   the webhook (`payment.captured` / `order.paid`) or polling: any one is enough.
+4. On confirmation stock leaves the shop location (`online_sale`) and the order is `paid`.
+   If stock ran out meanwhile it is `needs_review` (admin: Retry after restocking, or Cancel + refund).
+5. Staff (website /admin → Online orders, or Android → More → Online) mark packed → shipped (courier + tracking) → delivered.
+6. Cancel puts the books back (`online_cancel`) and marks a refund due; refund in Razorpay, then "Refund done".
 
 ## Server settings (backend `.env`)
 | Variable | Default | Meaning |
@@ -26,27 +28,18 @@ Android / web admin ────────────────────
 | `SHOP_LOCATION_ID` | first active godown by name | Location online orders are packed from (BBT MAIN) |
 | `SHOP_SHIPPING_PAISE` | `6000` (₹60) | Flat delivery charge |
 | `SHOP_FREE_SHIPPING_PAISE` | `99900` (₹999) | Free delivery at or above this cart value |
-| `RAZORPAY_KEY_ID` / `RAZORPAY_KEY_SECRET` | existing | Same keys as the stalls |
-| `RAZORPAY_WEBHOOK_SECRET` | existing | Same webhook |
 
 Razorpay dashboard → Webhooks → existing URL `https://api.krishnacontest.org/webhooks/razorpay`:
-also tick **payment.captured** and **order.paid**. Make sure *auto-capture* is on (the server also captures authorised payments itself).
+also tick **payment.captured** and **order.paid**. Auto-capture on (the server also captures authorised payments).
 
-## Running it
-```bash
-pm2 start shop/server.cjs --name bbt-shop     # 127.0.0.1:3100, proxies /api/shop/* to 127.0.0.1:4000
-```
-nginx (example, new subdomain, e.g. `books.krishnacontest.org`):
+## nginx
+`krishnacontest.org` already proxies to `127.0.0.1:3000`; keep it, and pass the client IP:
 ```nginx
-server {
-  server_name books.krishnacontest.org;
-  location / { proxy_pass http://127.0.0.1:3100; proxy_set_header X-Real-IP $remote_addr; proxy_set_header Host $host; }
-}
+location / { proxy_pass http://127.0.0.1:3000; proxy_set_header Host $host; proxy_set_header X-Real-IP $remote_addr; client_max_body_size 4m; }
 ```
-then `certbot --nginx -d books.krishnacontest.org`.
+(`client_max_body_size` lets the admin upload book covers.)
 
 ## Before go-live
-- Fill `STORE.phone` and `STORE.email` at the top of `shop/shop.js` and check the address.
-- Read the policy pages (Shipping, Refunds, Terms, Privacy). Razorpay asks for these when it reviews a website.
-- Mark home-page titles as featured: `POST /shop/admin/books {requestId, bookId, featured:true, description}`.
-- Only titles with a price above zero are listed. Upload covers from the app's Books section for a richer store.
+- Fill `STORE.phone` / `STORE.email` at the top of `shop/shop.js`; check the address and the policy pages.
+- Feature titles for the store home page: admin → Books → a book → Online store.
+- Only titles with a price above zero are listed. Covers make the store look much better.

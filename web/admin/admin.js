@@ -1,0 +1,885 @@
+'use strict';
+// BBT Tirupati admin console (krishnacontest.org/admin). Same API and the same admin features as the Android app:
+// dashboard, online orders, sales, books, stock, godown operations, staff, stalls, shifts & attendance, payroll.
+
+// ===================== helpers =====================
+const $ = id => document.getElementById(id);
+function h(tag, attrs, ...kids) {
+  const n = document.createElement(tag);
+  if (attrs) for (const [k, v] of Object.entries(attrs)) {
+    if (v == null || v === false) continue;
+    if (k === 'class') n.className = v;
+    else if (k.startsWith('on') && typeof v === 'function') n.addEventListener(k.slice(2), v);
+    else if (k === 'value') n.value = v;
+    else n.setAttribute(k, v === true ? '' : v);
+  }
+  for (const c of kids.flat(Infinity)) if (c != null && c !== false) n.append(c.nodeType ? c : String(c));
+  return n;
+}
+const rs = p => (p == null || p === '' ? '—' : '₹' + (Number(p) / 100).toLocaleString('en-IN', { maximumFractionDigits: 2 }));
+const toPaise = (v, allowZero) => { const n = Number(String(v).replace(/[₹,\s]/g, '')); if (!Number.isFinite(n) || n < 0 || (!allowZero && n === 0)) throw new Error('Enter an amount in rupees'); return Math.round(n * 100); };
+const istDay = (off = 0) => new Date(Date.now() + 19800000 + off * 864e5).toISOString().slice(0, 10);
+const istMonth = () => istDay().slice(0, 7);
+const fmt = d => (d ? new Date(d).toLocaleString('en-IN', { day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' }) : '—');
+const fmtDay = d => (d ? new Date(String(d).slice(0, 10) + 'T00:00:00').toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' }) : '—');
+const time = d => (d ? new Date(d).toLocaleTimeString('en-IN', { hour: 'numeric', minute: '2-digit' }) : '—');
+const n0 = v => Number(v || 0).toLocaleString('en-IN');
+const uuid = () => (crypto.randomUUID ? crypto.randomUUID() : 'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g, c => { const r = (Math.random() * 16) | 0; return (c === 'x' ? r : (r & 3) | 8).toString(16); }));
+const ROLES = { super_admin: 'Super admin', godown_manager: 'Godown keeper', stall_manager: 'Stall manager', seller: 'Seller', auditor: 'Auditor' };
+
+let toastT;
+function toast(msg, bad) { const t = $('toast'); t.textContent = msg; t.className = 'toast show' + (bad ? ' bad' : ''); clearTimeout(toastT); toastT = setTimeout(() => (t.className = 'toast'), 3500); }
+
+// ===================== session + API =====================
+const S = { token: sessionStorage.getItem('bbtAdminToken') || '', me: null };
+async function api(path, body, opts = {}) {
+  const r = await fetch('/api/' + path, { method: body === undefined ? 'GET' : 'POST', headers: { 'content-type': 'application/json', ...(S.token ? { authorization: 'Bearer ' + S.token } : {}) }, body: body === undefined ? undefined : JSON.stringify(body) });
+  if (r.status === 401 && path !== 'auth/login') { signOut(true); throw new Error('Session expired; please sign in again'); }
+  if (opts.blob) { if (!r.ok) throw new Error('Could not load image'); return r.blob(); }
+  const data = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(Array.isArray(data.message) ? data.message.join(', ') : data.message || `Request failed (${r.status})`);
+  return data;
+}
+const mutate = (path, body = {}) => api(path, { ...body, requestId: uuid() });
+const isAdmin = () => S.me?.role === 'super_admin';
+
+/** Runs an async action from a button: disables it, shows errors as a toast, returns the result. */
+async function run(btn, fn, okMsg) {
+  if (btn) btn.disabled = true;
+  try { const r = await fn(); if (okMsg) toast(typeof okMsg === 'function' ? okMsg(r) : okMsg); return r; }
+  catch (e) { toast(e.message, true); return undefined; }
+  finally { if (btn) btn.disabled = false; }
+}
+
+// ===================== cached reference data =====================
+const cache = {};
+async function cached(key, path, ttl = 60000) {
+  const c = cache[key];
+  if (c && Date.now() - c.at < ttl) return c.data;
+  const data = await api(path);
+  cache[key] = { at: Date.now(), data };
+  return data;
+}
+const forget = (...keys) => keys.forEach(k => delete cache[k]);
+const locations = () => cached('locations', 'locations');
+const books = () => cached('books', 'books', 120000);
+const staffList = () => cached('staff', 'staff');
+const locName = (list, id) => list.find(l => l.id === id)?.name || '—';
+
+// ===================== UI building blocks =====================
+function table(rows, cols, opts = {}) {
+  if (!rows.length) return h('div', { class: 'tbl' }, h('div', { class: 'empty' }, opts.empty || 'Nothing here yet'));
+  return h('div', { class: 'tbl' }, h('table', null,
+    h('thead', null, h('tr', null, cols.map(c => h('th', { class: c[2] || null }, c[0])))),
+    h('tbody', null, rows.map(r => h('tr', { class: opts.onRow ? 'click' : null, onclick: opts.onRow ? () => opts.onRow(r) : null },
+      cols.map(c => { const v = c[1](r); return h('td', { class: c[2] || null }, v == null || v === '' ? '—' : v); }))))));
+}
+const kpi = (label, value, sub, cls, onclick) => h('div', { class: 'kpi' + (cls ? ' ' + cls : '') + (onclick ? ' click' : ''), onclick }, h('span', null, label), h('b', null, value), sub ? h('small', null, sub) : null);
+const panel = (title, ...kids) => h('section', { class: 'panel' }, title ? h('h2', null, title) : null, ...kids);
+const field = (label, input, cls) => h('label', { class: 'f' + (cls ? ' ' + cls : '') }, label, input);
+const inp = (attrs = {}) => h('input', { type: 'text', ...attrs });
+function sel(options, value, attrs = {}) { return h('select', attrs, options.map(([v, l]) => h('option', { value: v, selected: String(v) === String(value ?? '') }, l))); }
+const pill = (text, cls) => h('span', { class: 'pill' + (cls ? ' ' + cls : '') }, text);
+const btn = (label, onclick, cls = 'dark', attrs = {}) => h('button', { type: 'button', class: 'btn ' + cls, onclick, ...attrs }, label);
+const spinner = () => h('div', { class: 'spin' });
+function tabs(items, current, onPick) {
+  return h('div', { class: 'tabs' }, items.map(([k, l]) => h('button', { type: 'button', class: k === current ? 'on' : null, onclick: () => onPick(k) }, l)));
+}
+/** A tabbed page: keeps the chosen tab in the URL (#/page?tab=x). */
+function tabbed(params, items, renderers) {
+  const cur = params.get('tab') || items[0][0];
+  const body = h('div', null, spinner());
+  const root = h('div', null, tabs(items, cur, k => { location.hash = `#/${currentRoute}?tab=${k}`; }), body);
+  Promise.resolve(renderers[cur](params)).then(n => body.replaceChildren(n)).catch(e => body.replaceChildren(h('div', { class: 'empty' }, e.message)));
+  return root;
+}
+const STATUS_PILL = { paid: 'warn', packed: 'info', shipped: 'info', delivered: 'ok', needs_review: 'bad', pending_payment: '', cancelled: 'bad', expired: '', open: 'ok', scheduled: 'info', closed: '', approved: 'ok', present: 'ok', on_duty: 'info', absent: 'bad', absent_not_closed: 'warn', not_yet: '' };
+const statusPill = s => pill(String(s || '').replace(/_/g, ' '), STATUS_PILL[s] ?? '');
+
+// drawer
+function openDrawer(title, ...nodes) {
+  $('drawerTitle').textContent = title;
+  $('drawerBody').replaceChildren(...nodes);
+  $('drawer').classList.add('open'); $('drawer').setAttribute('aria-hidden', 'false');
+}
+function closeDrawer() { $('drawer').classList.remove('open'); $('drawer').setAttribute('aria-hidden', 'true'); }
+async function drawerLoad(title, loader) {
+  openDrawer(title, spinner());
+  try { $('drawerBody').replaceChildren(await loader()); } catch (e) { $('drawerBody').replaceChildren(h('div', { class: 'empty' }, e.message)); }
+}
+
+// images that need the bearer token (covers, attendance photos)
+const blobUrls = new Map();
+function authImg(path, alt) {
+  const img = h('img', { alt: alt || '' });
+  const hit = blobUrls.get(path);
+  if (hit) img.src = hit;
+  else api(path, undefined, { blob: true }).then(b => { const u = URL.createObjectURL(b); blobUrls.set(path, u); img.src = u; }).catch(() => img.replaceWith(h('span', { class: 'muted small' }, 'no photo')));
+  return img;
+}
+const cover = b => h('div', { class: 'cover' }, b.cover_id ? authImg('books/cover/' + b.cover_id, b.title) : (b.title || '').slice(0, 60));
+
+/** Search box over the catalogue (title, SKU, ISBN, barcode). onPick(book). */
+function bookPicker(onPick, placeholder = 'Search book by title, SKU or barcode…') {
+  const input = inp({ placeholder, autocomplete: 'off' });
+  const list = h('div', { class: 'list', hidden: true });
+  let items = [], idx = 0;
+  const draw = () => list.replaceChildren(...items.map((b, i) => h('div', { class: i === idx ? 'on' : null, onmousedown: e => { e.preventDefault(); pick(b); } },
+    h('b', null, b.title), ' ', h('span', { class: 'muted small' }, `${b.language} · ${b.sku} · ${rs(b.effective_price_paise)} · godown ${n0(b.godown_qty)}`))));
+  const pick = b => { onPick(b); input.value = ''; list.hidden = true; input.focus(); };
+  input.addEventListener('input', async () => {
+    const q = input.value.trim().toLowerCase();
+    if (q.length < 2) { list.hidden = true; return; }
+    const all = await books();
+    const code = q.toUpperCase().replace(/[^0-9A-Z]/g, '');
+    items = all.filter(b => b.title.toLowerCase().includes(q) || b.sku.toLowerCase().includes(q) || (code.length >= 4 && ((b.isbn || '').toUpperCase().replace(/[^0-9A-Z]/g, '') === code || (b.barcodes || []).includes(code)))).slice(0, 12);
+    idx = 0; draw(); list.hidden = !items.length;
+  });
+  input.addEventListener('keydown', e => {
+    if (list.hidden) return;
+    if (e.key === 'ArrowDown') { idx = Math.min(idx + 1, items.length - 1); draw(); e.preventDefault(); }
+    else if (e.key === 'ArrowUp') { idx = Math.max(idx - 1, 0); draw(); e.preventDefault(); }
+    else if (e.key === 'Enter') { if (items[idx]) pick(items[idx]); e.preventDefault(); }
+    else if (e.key === 'Escape') list.hidden = true;
+  });
+  input.addEventListener('blur', () => setTimeout(() => (list.hidden = true), 150));
+  return h('div', { class: 'picker grow' }, input, list);
+}
+
+/** Editable list of {book, qty} lines with a picker. signed=true allows negative numbers (adjustments). */
+function lineEditor({ qtyLabel = 'Qty', signed = false, hint } = {}) {
+  let lines = [];
+  const body = h('div');
+  const draw = () => body.replaceChildren(lines.length ? table(lines, [
+    ['Title', l => h('span', null, h('b', null, l.book.title), ' ', h('span', { class: 'muted small' }, l.book.language))],
+    ['SKU', l => l.book.sku],
+    hint ? ['Available', l => hint(l.book), 'num'] : null,
+    [qtyLabel, l => h('input', { type: 'number', value: l.qty, style: 'width:90px', step: 1, min: signed ? null : 0, oninput: e => { l.qty = Number(e.target.value); } }), 'num'],
+    ['', l => btn('Remove', () => { lines = lines.filter(x => x !== l); draw(); }, 'danger sm')],
+  ].filter(Boolean)) : h('p', { class: 'muted' }, 'Add books with the search box above.'));
+  const picker = bookPicker(b => {
+    const ex = lines.find(l => l.book.id === b.id);
+    if (ex) ex.qty += signed ? 0 : 1; else lines.push({ book: b, qty: signed ? 0 : 1 });
+    draw();
+  });
+  draw();
+  return {
+    el: h('div', null, h('div', { class: 'row', style: 'margin-bottom:10px' }, picker), body),
+    lines: () => {
+      const out = lines.filter(l => l.qty !== 0);
+      for (const l of out) if (!Number.isInteger(l.qty) || (!signed && l.qty < 0)) throw new Error(`Check the quantity for ${l.book.title}`);
+      if (!out.length) throw new Error('Add at least one book with a quantity');
+      return out;
+    },
+    clear: () => { lines = []; draw(); },
+    units: () => lines.reduce((t, l) => t + (Number(l.qty) || 0), 0),
+  };
+}
+
+// ===================== router =====================
+const ROUTES = {};
+let currentRoute = 'dashboard';
+const route = (key, def) => (ROUTES[key] = def);
+function buildNav() {
+  const role = S.me.role, nav = $('nav');
+  nav.replaceChildren();
+  let grp = '';
+  for (const [k, r] of Object.entries(ROUTES)) {
+    if (r.roles && !r.roles.includes(role)) continue;
+    if (r.group !== grp) { grp = r.group; nav.append(h('div', { class: 'grp' }, grp)); }
+    nav.append(h('a', { href: '#/' + k, 'data-k': k }, h('i', null, r.icon), r.label, h('em', { id: 'badge_' + k, hidden: true })));
+  }
+}
+function badge(k, n) { const e = $('badge_' + k); if (e) { e.textContent = n; e.hidden = !n; } }
+async function render() {
+  if (!S.me) return;
+  const [path, qs] = (location.hash.replace(/^#\/?/, '') || 'dashboard').split('?');
+  let key = path.split('/')[0];
+  const r = ROUTES[key] && (!ROUTES[key].roles || ROUTES[key].roles.includes(S.me.role)) ? ROUTES[key] : ROUTES[key = Object.keys(ROUTES).find(k => !ROUTES[k].roles || ROUTES[k].roles.includes(S.me.role))];
+  currentRoute = key;
+  document.querySelectorAll('#nav a').forEach(a => a.classList.toggle('on', a.dataset.k === key));
+  $('side').classList.remove('open');
+  $('title').textContent = r.label;
+  document.title = `${r.label} · BBT Admin`;
+  const page = $('page');
+  page.replaceChildren(spinner());
+  try {
+    const node = await r.render(new URLSearchParams(qs || ''));
+    if (currentRoute === key) { page.replaceChildren(node); page.style.animation = 'none'; void page.offsetWidth; page.style.animation = ''; }
+  } catch (e) { page.replaceChildren(h('div', { class: 'empty' }, e.message)); }
+}
+const reload = () => render();
+
+// ===================== Dashboard =====================
+route('dashboard', { label: 'Dashboard', icon: '🏠', group: 'Overview', roles: ['super_admin', 'auditor'], render: async () => {
+  const [ov, shop, today, week, review, low] = await Promise.all([
+    api('admin/overview'), api('shop/admin/summary').catch(() => null),
+    api(`reports/sales-summary?from=${istDay()}&to=${istDay()}`), api(`reports/sales-summary?from=${istDay(-6)}&to=${istDay()}`),
+    api('payments/razorpay/review').catch(() => []), api('reports/low-stock?threshold=3').catch(() => ({ rows: [] })),
+  ]);
+  if (shop) badge('orders', shop.to_pack + shop.needs_review);
+  const t = today.totals;
+  const days = Array.from({ length: 7 }, (_, i) => istDay(i - 6));
+  const perDay = Object.fromEntries(days.map(d => [d, 0]));
+  for (const r of week.byDay) perDay[r.day] = (perDay[r.day] || 0) + r.total_paise;
+  const max = Math.max(1, ...Object.values(perDay));
+  return h('div', null,
+    h('div', { class: 'kpis' },
+      kpi('Stall sales today', rs(t.total_paise), `${t.txns} bills · ${t.books} books`, 'good', () => (location.hash = '#/sales')),
+      shop ? kpi('Online today', rs(shop.today_paise), `${shop.today_orders} orders · month ${rs(shop.month_paise)}`, '', () => (location.hash = '#/orders')) : null,
+      shop ? kpi('Online to pack / ship', `${shop.to_pack} / ${shop.to_ship}`, shop.needs_review ? `${shop.needs_review} need review` : 'All clear', shop.needs_review ? 'alert' : '', () => (location.hash = '#/orders')) : null,
+      kpi('Godown stock', n0(ov.stockUnits.godown), `${ov.locations.godown || 0} godown`),
+      kpi('Stall stock', n0(ov.stockUnits.stall), `${ov.locations.stall || 0} stalls`),
+      kpi('Books', n0(ov.books.total), `${n0(ov.books.unpriced)} without price`, ov.books.unpriced ? 'alert' : '', () => (location.hash = '#/books?unpriced=1')),
+      kpi('Shifts open', n0(ov.shiftsByStatus.open), `${n0(ov.shiftsByStatus.scheduled)} scheduled`, '', () => (location.hash = '#/shifts')),
+      kpi('Staff', n0(Object.entries(ov.staffByRole).filter(([r]) => r !== 'super_admin').reduce((s, [, v]) => s + v, 0)), Object.entries(ov.staffByRole).map(([r, n]) => `${n} ${(ROLES[r] || r).toLowerCase()}`).join(' · ')),
+      review.length ? kpi('Payments to review', review.length, 'Paid but not recorded', 'alert', () => (location.hash = '#/sales?tab=review')) : null,
+      kpi('Low stock at stalls', n0(low.rows.length), 'titles at 3 or fewer', low.rows.length ? 'alert' : '', () => (location.hash = '#/stock?tab=low'))),
+    h('div', { class: 'cols2' },
+      panel('Stall sales, last 7 days',
+        h('div', { style: 'display:flex;gap:10px;align-items:end;height:170px;padding-top:10px' }, days.map(d => h('div', { style: 'flex:1;text-align:center' },
+          h('div', { class: 'small muted' }, perDay[d] ? rs(perDay[d]) : ''),
+          h('div', { title: rs(perDay[d]), style: `height:${Math.max(3, (perDay[d] / max) * 120)}px;background:linear-gradient(180deg,var(--saffron-2),var(--maroon));border-radius:6px 6px 0 0;margin-top:4px` }),
+          h('div', { class: 'small' }, new Date(d + 'T00:00').toLocaleDateString('en-IN', { weekday: 'short' }))))),
+        h('p', { class: 'muted small' }, `Week: ${rs(week.totals.total_paise)} · cash ${rs(week.totals.cash_paise)} · UPI ${rs(week.totals.upi_paise)} · refunds ${rs(week.totals.refund_paise)}`)),
+      panel('Stalls', table(ov.stalls, [['Stall', r => r.name], ['Books', r => n0(r.qty), 'num'], ['Staff', r => r.staff_count, 'num'],
+        ['Today', r => rs(today.byDay.filter(x => x.location_id === r.id).reduce((s, x) => s + x.total_paise, 0)), 'num']], { onRow: r => (location.hash = `#/stock?location=${r.id}`) }))),
+    panel('Top titles today', table(today.byTitle.slice(0, 10), [['Title', r => r.title], ['Language', r => r.language], ['Books', r => r.books, 'num'], ['Amount', r => rs(r.total_paise), 'num']], { empty: 'No sales yet today' })));
+} });
+
+// ===================== Online orders =====================
+const ORDER_FILTERS = [['open', 'To do'], ['paid', 'To pack'], ['packed', 'To ship'], ['shipped', 'Shipped'], ['delivered', 'Delivered'], ['needs_review', 'Needs review'], ['refund_due', 'Refund due'], ['pending_payment', 'Awaiting payment'], ['cancelled', 'Cancelled'], ['all', 'All']];
+route('orders', { label: 'Online orders', icon: '🛒', group: 'Overview', roles: ['super_admin', 'godown_manager', 'auditor'], render: async params => {
+  const f = params.get('tab') || 'open', q = params.get('q') || '';
+  const [s, rows] = await Promise.all([api('shop/admin/summary'), api(`shop/admin/orders?status=${f}&q=${encodeURIComponent(q)}`)]);
+  badge('orders', s.to_pack + s.needs_review);
+  const search = inp({ placeholder: 'Order no., mobile or name', value: q });
+  search.addEventListener('keydown', e => { if (e.key === 'Enter') location.hash = `#/orders?tab=${f}&q=${encodeURIComponent(search.value.trim())}`; });
+  return h('div', null,
+    h('div', { class: 'kpis' }, kpi('To pack', s.to_pack, null, s.to_pack ? 'alert' : ''), kpi('To ship', s.to_ship), kpi('In transit', s.in_transit),
+      kpi('Needs review', s.needs_review, null, s.needs_review ? 'alert' : ''), kpi('Refund due', s.refund_due, null, s.refund_due ? 'alert' : ''),
+      kpi('Today', rs(s.today_paise), `${s.today_orders} orders`, 'good'), kpi('This month', rs(s.month_paise)), kpi('Payments', s.payments, s.payments === 'off' ? 'Store cannot take orders' : 'Razorpay', s.payments === 'off' ? 'alert' : '')),
+    tabs(ORDER_FILTERS, f, k => (location.hash = `#/orders?tab=${k}`)),
+    h('div', { class: 'row', style: 'margin-bottom:12px' }, h('div', { class: 'grow' }, search)),
+    table(rows, [['Order', r => h('b', null, r.order_no)], ['Status', r => h('span', null, statusPill(r.status), r.refund_due ? [' ', pill('refund due', 'bad')] : null)],
+      ['Customer', r => r.customer_name], ['Mobile', r => r.phone], ['City', r => `${r.city} ${r.pincode}`], ['Books', r => r.items, 'num'],
+      ['Total', r => rs(r.total_paise), 'num'], ['Placed', r => fmt(r.created_at)], ['Tracking', r => r.tracking_no]],
+    { onRow: r => orderDrawer(r.id), empty: 'No orders in this list' }));
+} });
+function orderDrawer(id) {
+  drawerLoad('Order', async () => {
+    const o = await api('shop/admin/orders/' + id);
+    $('drawerTitle').textContent = `Order ${o.order_no}`;
+    const act = (action, extra = {}) => async e => { const r = await run(e.target, () => mutate('shop/admin/orders/action', { orderId: id, action, ...extra }), `${o.order_no}: done`); if (r) { orderDrawer(id); reload(); } };
+    const courier = inp({ value: o.courier || 'India Post' }), tracking = inp({ value: o.tracking_no || '' }), note = h('textarea', { rows: 2, placeholder: 'Internal note' });
+    return h('div', null,
+      h('p', null, statusPill(o.status), o.refund_due ? [' ', pill('refund due', 'bad')] : null, o.review_reason ? h('div', { class: 'pill bad', style: 'margin-top:8px;white-space:normal' }, o.review_reason) : null),
+      h('div', { class: 'cols2' },
+        panel('Deliver to', h('pre', { class: 'addr' }, [o.customer_name, o.address_line1, o.address_line2, `${o.city}, ${o.state} ${o.pincode}`, `📞 ${o.phone}`, o.email].filter(Boolean).join('\n')),
+          o.customer_note ? h('p', null, h('b', null, 'Customer note: '), o.customer_note) : null),
+        panel('Payment', h('dl', { class: 'kv' }, h('dt', null, 'Subtotal'), h('dd', null, rs(o.subtotal_paise)), h('dt', null, 'Delivery'), h('dd', null, rs(o.shipping_paise)),
+          h('dt', null, 'Total'), h('dd', null, rs(o.total_paise)), h('dt', null, 'Paid'), h('dd', null, o.paid_at ? `${rs(o.paid_amount_paise)} · ${fmt(o.paid_at)}` : 'Not paid'),
+          h('dt', null, 'Razorpay'), h('dd', { class: 'small' }, o.razorpay_payment_id || o.razorpay_order_id || '—'), h('dt', null, 'Ships from'), h('dd', null, o.location_name)))),
+      panel('Books', table(o.lines, [['Title', l => l.title], ['Language', l => l.language], ['Qty', l => l.quantity, 'num'], ['Price', l => rs(l.price_paise), 'num'], ['Total', l => rs(l.quantity * l.price_paise), 'num']])),
+      panel('Actions',
+        o.status === 'paid' ? h('div', { class: 'actions' }, btn('Mark packed', act('pack'), 'dark')) : null,
+        ['paid', 'packed'].includes(o.status) ? h('div', { class: 'row', style: 'margin-top:10px' }, field('Courier', courier), field('Tracking number', tracking, 'grow'),
+          btn('Mark shipped', e => { if (!tracking.value.trim()) return toast('Enter the tracking number', true); act('ship', { courier: courier.value.trim(), trackingNo: tracking.value.trim() })(e); }, 'primary')) : null,
+        o.status === 'shipped' ? h('div', { class: 'actions' }, h('span', null, `${o.courier} · ${o.tracking_no}`), btn('Mark delivered', act('deliver'), 'dark')) : null,
+        isAdmin() ? h('div', { class: 'actions' },
+          o.status === 'needs_review' ? btn('Retry: take stock now', act('retry'), 'primary') : null,
+          ['pending_payment', 'paid', 'packed', 'needs_review', 'expired'].includes(o.status) ? btn('Cancel order', e => { if (confirm(`Cancel ${o.order_no}?${o.stock_taken ? ' The books go back to stock.' : ''}${o.paid_at ? ' A refund will be marked due.' : ''}`)) act('cancel')(e); }, 'danger') : null,
+          o.refund_due ? btn('Refund done in Razorpay', act('refunded'), 'ghost') : null) : null,
+        h('div', { class: 'row', style: 'margin-top:12px' }, field('Note', note, 'grow'), btn('Save note', e => { if (!note.value.trim()) return; act('note', { note: note.value.trim() })(e); }, 'ghost')),
+        o.admin_note ? h('p', { class: 'muted' }, 'Note: ', o.admin_note, o.updated_by_name ? ` (${o.updated_by_name})` : '') : null));
+  });
+}
+
+// ===================== Sales =====================
+route('sales', { label: 'Sales', icon: '💰', group: 'Overview', roles: ['super_admin', 'auditor'], render: params => tabbed(params,
+  [['summary', 'Summary'], ['recent', 'Recent bills'], ['receipt', 'Find a bill'], ['review', 'Payments to review'], ['cash', 'Cash differences']], {
+  summary: async p => {
+    const from = inp({ type: 'date', value: p.get('from') || istDay(-6) }), to = inp({ type: 'date', value: p.get('to') || istDay() });
+    const locs = (await locations()).filter(l => l.kind === 'stall');
+    const loc = sel([['', 'All stalls'], ...locs.map(l => [l.id, l.name])], p.get('location') || '');
+    const out = h('div', null, spinner());
+    const load = async () => {
+      try {
+        const r = await api(`reports/sales-summary?from=${from.value}&to=${to.value}${loc.value ? '&locationId=' + loc.value : ''}`);
+        const t = r.totals;
+        out.replaceChildren(
+          h('div', { class: 'kpis' }, kpi('Sales', rs(t.total_paise), `${t.txns} bills`, 'good'), kpi('Cash', rs(t.cash_paise)), kpi('UPI / EMI', rs(t.upi_paise)), kpi('Books', n0(t.books)),
+            kpi('Refunds', rs(t.refund_paise), `${t.books_returned} books back`), kpi('Discounts', rs(t.discount_paise), `${t.discounted} bills`), kpi('Net', rs(t.net_paise)), kpi('Voided', t.voided, null, t.voided ? 'alert' : '')),
+          h('div', { class: 'cols2' },
+            panel('By day and stall', table(r.byDay, [['Day', x => fmtDay(x.day)], ['Stall', x => x.location_name], ['Bills', x => x.txns, 'num'], ['Books', x => x.books, 'num'], ['Cash', x => rs(x.cash_paise), 'num'], ['UPI', x => rs(x.upi_paise), 'num'], ['Net', x => rs(x.net_paise), 'num']])),
+            panel('Top titles', table(r.byTitle, [['Title', x => x.title], ['Language', x => x.language], ['Books', x => x.books, 'num'], ['Amount', x => rs(x.total_paise), 'num']]))));
+      } catch (e) { out.replaceChildren(h('div', { class: 'empty' }, e.message)); }
+    };
+    load();
+    return h('div', null, panel(null, h('div', { class: 'row' }, field('From', from), field('To', to), field('Stall', loc), btn('Show', load, 'dark'))), out);
+  },
+  recent: async () => {
+    const [rows, locs, staff] = await Promise.all([api('sales?limit=200'), locations(), staffList()]);
+    const who = id => { const s = staff.find(x => x.id === id); return s ? s.full_name || s.username : '—'; };
+    return table(rows, [['Bill', r => r.receipt_no ? '#' + r.receipt_no : '—'], ['When', r => fmt(r.created_at)], ['Stall', r => locName(locs, r.location_id)], ['Seller', r => who(r.seller_id)],
+      ['Pay', r => r.payment_method], ['Total', r => rs(r.total_paise), 'num'], ['', r => (r.voided_at ? pill('voided', 'bad') : null)]], { onRow: r => saleDrawer(r.id) });
+  },
+  receipt: () => {
+    const no = inp({ placeholder: 'Bill number', inputmode: 'numeric' }); const out = h('div');
+    const go = async e => { const s = await run(e?.target, () => api('sales/by-receipt/' + encodeURIComponent(no.value.trim()))); if (s) saleDrawer(s.id); };
+    no.addEventListener('keydown', e => { if (e.key === 'Enter') go(); });
+    return panel('Find a bill', h('div', { class: 'row' }, field('Bill number', no), btn('Open', go)), out);
+  },
+  review: async () => {
+    const rows = await api('payments/razorpay/review');
+    return h('div', null, h('p', { class: 'muted' }, 'Customers paid by Razorpay QR or EMI link, but the sale could not be recorded (stock gone, shift closed or amount changed). Refund them in the Razorpay dashboard, or record the sale by hand.'),
+      table(rows, [['When', r => fmt(r.createdAt)], ['Stall', r => r.locationName], ['Seller', r => r.seller], ['Paid', r => rs(r.paidAmountPaise), 'num'], ['Razorpay payment', r => r.paymentId], ['Reason', r => r.reviewReason]], { empty: 'Nothing to review' }));
+  },
+  cash: async p => {
+    const from = inp({ type: 'date', value: istDay(-30) }), to = inp({ type: 'date', value: istDay() }), only = h('input', { type: 'checkbox', checked: true });
+    const out = h('div', null, spinner());
+    const load = async () => {
+      try {
+        const r = await api(`reports/cash-differences?from=${from.value}&to=${to.value}&onlyMismatch=${only.checked}`);
+        out.replaceChildren(h('div', { class: 'kpis' }, kpi('Net cash difference', rs(r.net.cash_diff_paise), null, r.net.cash_diff_paise < 0 ? 'alert' : ''), kpi('Net UPI difference', rs(r.net.upi_diff_paise), null, r.net.upi_diff_paise < 0 ? 'alert' : '')),
+          table(r.rows, [['Day', x => fmtDay(x.business_date)], ['Stall', x => x.location_name], ['Cash expected', x => rs(x.expected_cash_paise), 'num'], ['Counted', x => rs(x.counted_cash_paise), 'num'],
+            ['Diff', x => h('b', { style: x.cash_diff_paise < 0 ? 'color:var(--bad)' : '' }, rs(x.cash_diff_paise)), 'num'], ['UPI expected', x => rs(x.expected_upi_paise), 'num'], ['Declared', x => rs(x.declared_upi_paise), 'num'],
+            ['Diff', x => rs(x.upi_diff_paise), 'num'], ['Closed by', x => x.closed_by], ['Notes', x => x.notes]], { empty: 'All shifts balanced' }));
+      } catch (e) { out.replaceChildren(h('div', { class: 'empty' }, e.message)); }
+    };
+    load();
+    return h('div', null, panel(null, h('div', { class: 'row' }, field('From', from), field('To', to), h('label', { class: 'chk' }, only, 'Only shifts that do not match'), btn('Show', load))), out);
+  },
+}) });
+function saleDrawer(id) {
+  drawerLoad('Bill', async () => {
+    const s = await api('sales/' + id);
+    $('drawerTitle').textContent = `Bill #${s.receiptNo || '—'}`;
+    const reason = inp({ placeholder: 'Why is this bill being voided?' });
+    return h('div', null,
+      h('dl', { class: 'kv' }, h('dt', null, 'Stall'), h('dd', null, s.locationName), h('dt', null, 'Seller'), h('dd', null, s.seller), h('dt', null, 'When'), h('dd', null, fmt(s.createdAt)),
+        h('dt', null, 'Payment'), h('dd', null, s.payments.map(p => `${p.method} ${rs(p.amountPaise)}`).join(' + ')), h('dt', null, 'Total'), h('dd', null, rs(s.totalPaise), s.discountPaise ? ` (discount ${rs(s.discountPaise)}${s.discountReason ? ': ' + s.discountReason : ''})` : ''),
+        s.voidedAt ? [h('dt', null, 'Voided'), h('dd', { style: 'color:var(--bad)' }, `${fmt(s.voidedAt)} · ${s.voidReason}`)] : null,
+        s.returnedPaise ? [h('dt', null, 'Returned'), h('dd', null, rs(s.returnedPaise))] : null),
+      panel('Books', table(s.lines, [['Title', l => l.title], ['Qty', l => l.quantity, 'num'], ['Price', l => rs(l.pricePaise), 'num'], ['Total', l => rs(l.lineTotalPaise), 'num'], ['Returned', l => l.returnedQty || '', 'num']])),
+      isAdmin() && !s.voidedAt ? panel('Void this bill', h('p', { class: 'muted small' }, 'Only while the shift is open. The books go back to the stall and the money is shown as refunded.'),
+        h('div', { class: 'row' }, h('div', { class: 'grow' }, reason), btn('Void bill', async e => { if (!reason.value.trim()) return toast('Write a reason', true); if (!confirm('Void this whole bill?')) return; if (await run(e.target, () => mutate('sales/void', { saleId: id, reason: reason.value.trim() }), 'Bill voided')) saleDrawer(id); }, 'danger'))) : null);
+  });
+}
+
+// ===================== Books =====================
+route('books', { label: 'Books & prices', icon: '📚', group: 'Books & stock', roles: ['super_admin', 'auditor'], render: async params => {
+  const all = await books();
+  const langs = [...new Set(all.map(b => b.language))].sort();
+  const q = inp({ placeholder: 'Search title, SKU, ISBN or barcode', value: params.get('q') || '' });
+  const lang = sel([['', 'All languages'], ...langs.map(l => [l, l])], params.get('lang') || '');
+  const show = sel([['', 'All books'], ['unpriced', 'Without price'], ['stocked', 'In stock'], ['nocover', 'Without cover']], params.get('unpriced') ? 'unpriced' : '');
+  const out = h('div');
+  const draw = () => {
+    const s = q.value.trim().toLowerCase(), code = s.toUpperCase().replace(/[^0-9A-Z]/g, '');
+    const rows = all.filter(b => (!lang.value || b.language === lang.value)
+      && (!s || b.title.toLowerCase().includes(s) || b.sku.toLowerCase().includes(s) || (code.length >= 4 && ((b.isbn || '').toUpperCase().replace(/[^0-9A-Z]/g, '').includes(code) || (b.barcodes || []).some(c => c.includes(code)))))
+      && (show.value !== 'unpriced' || !(b.effective_price_paise > 0)) && (show.value !== 'stocked' || b.godown_qty + b.stall_qty > 0) && (show.value !== 'nocover' || !b.cover_id));
+    out.replaceChildren(h('p', { class: 'muted small' }, `${rows.length} of ${all.length} titles`), table(rows.slice(0, 400), [
+      ['', b => h('div', { class: 'thumb' }, cover(b))], ['Title', b => h('b', null, b.title)], ['Language', b => b.language], ['SKU', b => b.sku],
+      ['Price', b => (b.effective_price_paise > 0 ? rs(b.effective_price_paise) : pill('no price', 'warn')), 'num'], ['Godown', b => n0(b.godown_qty), 'num'], ['Stalls', b => n0(b.stall_qty), 'num'],
+      ['Barcodes', b => (b.barcodes || []).length || (b.isbn ? 'ISBN' : pill('none', 'warn'))]], { onRow: b => bookDrawer(b.id) }));
+  };
+  for (const e of [q, lang, show]) e.addEventListener('input', draw);
+  draw();
+  return h('div', null, panel(null, h('div', { class: 'row' }, h('div', { class: 'grow' }, q), lang, show,
+    isAdmin() ? btn('+ New book', newBookDrawer, 'primary') : null, isAdmin() ? btn('Switched-off books', inactiveBooksDrawer, 'ghost') : null)), out);
+} });
+function newBookDrawer() {
+  const f = { sku: inp(), title: inp(), language: inp({ value: 'English' }), isbn: inp(), price: inp({ inputmode: 'decimal', placeholder: '₹' }), barcode: inp({ placeholder: 'Scan or type (optional)' }) };
+  openDrawer('New book', panel(null, h('div', { class: 'cols2' }, field('Title', f.title), field('Language', f.language), field('SKU', f.sku), field('ISBN', f.isbn), field('Selling price (₹)', f.price), field('Barcode', f.barcode)),
+    h('div', { class: 'actions' }, btn('Create book', async e => {
+      const r = await run(e.target, () => mutate('books/create', { sku: f.sku.value.trim(), title: f.title.value.trim(), language: f.language.value.trim(), isbn: f.isbn.value.trim() || undefined, pricePaise: f.price.value.trim() ? toPaise(f.price.value) : 0, barcode: f.barcode.value.trim() || undefined }), 'Book created');
+      if (r) { forget('books'); bookDrawer(r.book.id); reload(); }
+    }, 'primary'))));
+}
+function inactiveBooksDrawer() {
+  drawerLoad('Switched-off books', async () => {
+    const rows = await api('books/inactive');
+    return table(rows, [['Title', b => b.title], ['Language', b => b.language], ['SKU', b => b.sku], ['Godown', b => b.godown_qty, 'num'], ['Stalls', b => b.stall_qty, 'num'],
+      ['', b => btn('Switch on', async e => { if (await run(e.target, () => mutate('books/update', { bookId: b.id, active: true }), 'Book is back on')) { forget('books'); inactiveBooksDrawer(); reload(); } }, 'ghost sm')]], { empty: 'No switched-off books' });
+  });
+}
+async function fileToJpeg(file, max = 1000) {
+  const img = await createImageBitmap(file);
+  const k = Math.min(1, max / Math.max(img.width, img.height));
+  const c = h('canvas', { width: Math.round(img.width * k), height: Math.round(img.height * k) });
+  c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
+  return c.toDataURL('image/jpeg', 0.85);
+}
+function bookDrawer(id) {
+  drawerLoad('Book', async () => {
+    const [d, shopBook] = await Promise.all([api(`books/${id}/detail`), api('shop/books/' + id).catch(() => null)]);
+    const b = d.book;
+    $('drawerTitle').textContent = b.title;
+    const after = () => { forget('books'); bookDrawer(id); reload(); };
+    const f = { title: inp({ value: b.title }), language: inp({ value: b.language }), sku: inp({ value: b.sku }), isbn: inp({ value: b.isbn || '' }) };
+    const price = inp({ inputmode: 'decimal', placeholder: '₹' }), from = inp({ type: 'date', value: istDay() });
+    const code = inp({ placeholder: 'Scan or type a barcode' });
+    const file = h('input', { type: 'file', accept: 'image/*', hidden: true });
+    file.addEventListener('change', async () => {
+      if (!file.files[0]) return;
+      const photo = await fileToJpeg(file.files[0]);
+      if (await run(null, () => mutate('books/cover', { bookId: id, photo }), 'Cover saved')) after();
+    });
+    const featured = h('input', { type: 'checkbox', checked: !!shopBook?.featured }), desc = h('textarea', { rows: 4, value: shopBook?.description || '', placeholder: 'A few lines about this book for the online store' });
+    const admin = isAdmin();
+    return h('div', null,
+      h('div', { style: 'display:grid;grid-template-columns:160px 1fr;gap:18px;margin-bottom:18px' },
+        h('div', null, cover(b), admin ? h('div', { class: 'actions' }, btn(b.cover_id ? 'Change cover' : 'Add cover', () => file.click(), 'ghost sm'),
+          b.cover_id ? btn('Remove', async e => { if (await run(e.target, () => mutate('books/cover', { bookId: id, photo: null }), 'Cover removed')) after(); }, 'danger sm') : null, file) : null),
+        h('div', null, h('div', { class: 'kpis' }, kpi('Selling price', b.effective_price_paise > 0 ? rs(b.effective_price_paise) : 'Not set', null, b.effective_price_paise > 0 ? 'good' : 'alert'),
+          kpi('In stock', n0(d.stock.reduce((s, x) => s + x.quantity, 0)), `${d.stock.length} places`)),
+          b.active ? pill('active', 'ok') : pill('switched off', 'bad'), ' ', shopBook ? pill('on the online store', 'gold') : pill('not on the online store'))),
+      admin ? panel('Details', h('div', { class: 'cols2' }, field('Title', f.title), field('Language', f.language), field('SKU', f.sku), field('ISBN', f.isbn)),
+        h('div', { class: 'actions' }, btn('Save details', async e => { if (await run(e.target, () => mutate('books/update', { bookId: id, title: f.title.value.trim(), language: f.language.value.trim(), sku: f.sku.value.trim(), isbn: f.isbn.value.trim() || null }), 'Saved')) after(); }),
+          btn(b.active ? 'Switch off this book' : 'Switch on', async e => { if (b.active && !confirm('Switch off this book? It disappears from selling and the store.')) return; if (await run(e.target, () => mutate('books/update', { bookId: id, active: !b.active }), 'Updated')) after(); }, b.active ? 'danger' : 'ghost'))) : null,
+      panel('Price', admin ? h('div', { class: 'row' }, field('New price (₹)', price), field('From date', from), btn('Set price', async e => {
+        if (await run(e.target, () => mutate('books/price', { bookId: id, pricePaise: toPaise(price.value), effectiveFrom: from.value }), 'Price saved')) after();
+      }, 'primary')) : null,
+        h('div', { style: 'margin-top:10px' }, table(d.prices, [['From', p => fmtDay(p.effective_from)], ['Price', p => rs(p.price_paise), 'num'], ['', p => (p.upcoming ? pill('upcoming', 'info') : null)]], { empty: 'No price history' }))),
+      panel('Barcodes', table(d.barcodes, [['Code', c => h('code', null, c.code)], ['Added by', c => c.added_by || (c.removable ? '—' : 'ISBN')], ['When', c => (c.created_at ? fmtDay(c.created_at) : '')],
+        ['', c => (admin && c.removable ? btn('Remove', async e => { if (await run(e.target, () => mutate('barcodes/unlink', { code: c.code }), 'Barcode removed')) after(); }, 'danger sm') : null)]], { empty: 'No barcode yet' }),
+        admin ? h('div', { class: 'row', style: 'margin-top:10px' }, h('div', { class: 'grow' }, code), btn('Link barcode', async e => { if (await run(e.target, () => mutate('barcodes', { code: code.value.trim(), bookId: id }), 'Barcode linked')) after(); })) : null),
+      panel('Stock', table(d.stock, [['Location', s => s.name], ['Kind', s => s.kind], ['Qty', s => n0(s.quantity), 'num'], ['', s => btn('History', () => ledgerDrawer(s.location_id, id, `${b.title} · ${s.name}`), 'ghost sm')]], { empty: 'No stock anywhere' })),
+      admin ? panel('Online store', h('p', { class: 'muted small' }, shopBook ? 'Shown on the store because it has a price.' : 'Not shown: set a price to list it.'),
+        h('label', { class: 'chk' }, featured, 'Feature on the store home page'), field('Description', desc),
+        h('div', { class: 'actions' }, btn('Save store details', async e => { if (await run(e.target, () => mutate('shop/admin/books', { bookId: id, featured: featured.checked, description: desc.value }), 'Store details saved')) after(); }, 'dark'),
+          shopBook ? h('a', { class: 'btn ghost', href: `/#/book/${id}`, target: '_blank' }, 'View on store ↗') : null)) : null);
+  });
+}
+function ledgerDrawer(locationId, bookId, title) {
+  drawerLoad(title, async () => {
+    const r = await api(`ledger?locationId=${locationId}&bookId=${bookId}&limit=300`);
+    const KIND = { receipt: 'Received', dispatch: 'Sent out', transfer_receipt: 'Received (challan)', sale: 'Sold', return: 'Returned', adjustment: 'Adjusted', transit_restore: 'Restored', count: 'Stock count', sale_void: 'Bill voided', sale_return: 'Customer return', online_sale: 'Online order', online_cancel: 'Online cancelled' };
+    return h('div', null, h('div', { class: 'kpis' }, kpi('Now', n0(r.currentQty)), r.unrecordedOpening ? kpi('Opening stock', n0(r.unrecordedOpening), 'loaded before history') : null),
+      table(r.movements, [['When', m => fmt(m.created_at)], ['What', m => KIND[m.kind] || m.kind], ['Change', m => h('b', { style: m.delta < 0 ? 'color:var(--bad)' : 'color:var(--ok)' }, (m.delta > 0 ? '+' : '') + m.delta), 'num'], ['Balance', m => n0(m.balance), 'num'], ['By', m => m.actor]], { empty: 'No movements' }));
+  });
+}
+
+// ===================== Stock =====================
+route('stock', { label: 'Stock', icon: '📦', group: 'Books & stock', roles: ['super_admin', 'auditor', 'godown_manager'], render: params => tabbed(params,
+  [['where', 'By location'], ['value', 'Stock value'], ['low', 'Low at stalls'], ['unpriced', 'Unpriced at stalls'], ['codes', 'Barcode coverage']], {
+  where: async p => {
+    const [locs, rows] = await Promise.all([locations(), api('stock')]);
+    const loc = sel(locs.map(l => [l.id, `${l.name} (${l.kind})`]), p.get('location') || locs.find(l => l.kind === 'godown')?.id);
+    const q = inp({ placeholder: 'Search title or SKU' }), out = h('div');
+    const draw = () => {
+      const s = q.value.trim().toLowerCase();
+      const list = rows.filter(r => r.location_id === loc.value && r.quantity > 0 && (!s || r.title.toLowerCase().includes(s) || r.sku.toLowerCase().includes(s))).sort((a, b) => a.title.localeCompare(b.title));
+      const units = list.reduce((t, r) => t + r.quantity, 0), value = list.reduce((t, r) => t + r.quantity * Math.max(0, Number(r.effective_price_paise) || 0), 0);
+      out.replaceChildren(h('div', { class: 'kpis' }, kpi('Titles', n0(list.length)), kpi('Books', n0(units)), kpi('Value', rs(value))),
+        table(list.slice(0, 500), [['Title', r => r.title], ['Language', r => r.language], ['SKU', r => r.sku], ['Qty', r => n0(r.quantity), 'num'], ['Price', r => (r.effective_price_paise > 0 ? rs(r.effective_price_paise) : pill('no price', 'warn')), 'num']],
+          { onRow: r => ledgerDrawer(r.location_id, r.book_id, `${r.title} · ${locName(locs, r.location_id)}`), empty: 'No stock here' }));
+    };
+    loc.addEventListener('change', draw); q.addEventListener('input', draw); draw();
+    return h('div', null, panel(null, h('div', { class: 'row' }, field('Location', loc), h('div', { class: 'grow' }, q))), out);
+  },
+  value: async () => {
+    const r = await api('reports/stock-value');
+    return h('div', null, h('div', { class: 'kpis' }, kpi('All books', n0(r.total.units)), kpi('Total value', rs(r.total.value_paise), 'at today\'s prices', 'good')),
+      table(r.locations, [['Location', l => l.name], ['Kind', l => l.kind], ['Titles', l => n0(l.titles), 'num'], ['Books', l => n0(l.units), 'num'], ['Value', l => rs(l.value_paise), 'num'], ['Unpriced books', l => (l.unpriced_units ? h('span', { style: 'color:var(--warn)' }, n0(l.unpriced_units)) : '0'), 'num']],
+        { onRow: l => (location.hash = `#/stock?tab=where&location=${l.id}`) }));
+  },
+  low: async () => {
+    const th = inp({ type: 'number', value: 3, style: 'width:80px' }), out = h('div', null, spinner());
+    const load = async () => {
+      const r = await api(`reports/low-stock?threshold=${th.value}`);
+      out.replaceChildren(table(r.rows, [['Stall', x => x.location_name], ['Title', x => x.title], ['Language', x => x.language], ['Sold in 30 days', x => x.sold_30d, 'num'], ['At stall', x => h('b', { style: 'color:var(--bad)' }, x.stall_qty), 'num'], ['In godown', x => n0(x.godown_qty), 'num']], { empty: 'No stall is running low' }));
+    };
+    load();
+    return h('div', null, panel(null, h('div', { class: 'row' }, field('Show titles with this many or fewer', th), btn('Show', load), btn('Make a challan →', () => (location.hash = '#/godown?tab=dispatch'), 'ghost'))), out);
+  },
+  unpriced: async () => {
+    const rows = await api('reports/unpriced-stall-stock');
+    return h('div', null, h('p', { class: 'muted' }, 'These books are at stalls but cannot be sold because they have no price. Click one to set its price.'),
+      table(rows, [['Title', r => r.title], ['Language', r => r.language], ['SKU', r => r.sku], ['At stalls', r => n0(r.stall_qty), 'num'], ['Godown', r => n0(r.godown_qty), 'num'], ['Stalls', r => Object.entries(r.stall_quantities).map(([k, v]) => `${k} ${v}`).join(', ')]],
+        { onRow: r => bookDrawer(r.book_id), empty: 'Every stocked book has a price' }));
+  },
+  codes: async () => {
+    const r = await api('barcodes/coverage');
+    const c = r.counts || r;
+    return h('div', null, h('div', { class: 'kpis' }, Object.entries(c).filter(([, v]) => typeof v === 'number').map(([k, v]) => kpi(k.replace(/_/g, ' '), n0(v)))),
+      h('p', { class: 'muted' }, 'Stocked books with no barcode or ISBN: link one so sellers can scan.'),
+      table(r.missing || [], [['Title', x => x.title], ['Language', x => x.language], ['SKU', x => x.sku], ['Books in stock', x => n0(x.units), 'num']], { onRow: x => bookDrawer(x.book_id), empty: 'Every stocked book can be scanned' }));
+  },
+}) });
+
+// ===================== Godown operations =====================
+route('godown', { label: 'Godown & challans', icon: '🚚', group: 'Books & stock', roles: ['super_admin', 'godown_manager', 'auditor'], render: params => tabbed(params,
+  [['receive', 'Receive supply'], ['dispatch', 'Send to stall'], ['challans', 'Challans'], ['adjust', 'Adjustments'], ['counts', 'Stock counts']], {
+  receive: async () => {
+    const godowns = (await locations()).filter(l => l.kind === 'godown');
+    const loc = sel(godowns.map(l => [l.id, l.name])), supplier = inp({ placeholder: 'e.g. BBT Mumbai' }), invoice = inp(), notes = inp();
+    const lines = lineEditor({ qtyLabel: 'Books received' });
+    const list = h('div', null, spinner());
+    const loadList = async () => list.replaceChildren(table(await api('receipts'), [['When', r => fmt(r.created_at)], ['Godown', r => r.location_name], ['Supplier', r => r.supplier], ['Invoice', r => r.invoice_ref], ['Titles', r => r.line_count, 'num'], ['Books', r => n0(r.units), 'num'], ['By', r => r.created_by_username]], { empty: 'No receipts yet' }));
+    loadList();
+    return h('div', null, panel('New supply into the godown', h('div', { class: 'row' }, field('Godown', loc), field('Supplier', supplier, 'grow'), field('Invoice / DC no.', invoice), field('Notes', notes, 'grow')),
+      h('div', { style: 'margin-top:12px' }, lines.el),
+      h('div', { class: 'actions' }, btn('Save receipt', async e => {
+        const r = await run(e.target, () => mutate('receipts/batch', { locationId: loc.value, supplier: supplier.value.trim() || undefined, invoiceRef: invoice.value.trim() || undefined, notes: notes.value.trim() || undefined, lines: lines.lines().map(l => ({ bookId: l.book.id, quantity: l.qty })) }), r => `Received ${r.units} books`);
+        if (r) { lines.clear(); forget('books'); loadList(); }
+      }, 'primary'))), panel('Recent receipts', list));
+  },
+  dispatch: async () => {
+    const [dir, stock] = await Promise.all([cached('dir', 'locations/directory'), api('stock')]);
+    const src = sel(dir.filter(l => l.kind === 'godown' || isAdmin()).map(l => [l.id, `${l.name} (${l.kind})`]), dir.find(l => l.kind === 'godown')?.id);
+    const dst = sel(dir.map(l => [l.id, `${l.name} (${l.kind})`]), dir.find(l => l.kind === 'stall')?.id), notes = inp();
+    const have = b => n0(stock.find(s => s.location_id === src.value && s.book_id === b.id)?.quantity || 0);
+    const lines = lineEditor({ qtyLabel: 'Send', hint: have });
+    return panel('New challan', h('p', { class: 'muted small' }, 'Godown → stall sends stock out; stall → godown is a return; stall → stall needs the admin. The receiving side confirms on the phone (or in Challans).'),
+      h('div', { class: 'row' }, field('From', src), field('To', dst), field('Notes', notes, 'grow')), h('div', { style: 'margin-top:12px' }, lines.el),
+      h('div', { class: 'actions' }, btn('Create challan', async e => {
+        if (src.value === dst.value) return toast('From and To must differ', true);
+        const r = await run(e.target, () => mutate('transfers/batch', { sourceId: src.value, destinationId: dst.value, notes: notes.value.trim() || undefined, lines: lines.lines().map(l => ({ bookId: l.book.id, quantity: l.qty })) }), r => `Challan #${r.challanNo} created`);
+        if (r) { lines.clear(); forget('books'); transferDrawer(r.id); }
+      }, 'primary')));
+  },
+  challans: async p => {
+    const open = p.get('all') !== '1';
+    const rows = await api('transfers' + (open ? '?open=true' : ''));
+    const by = new Map();
+    for (const r of rows) { const t = by.get(r.id) || { ...r, titles: 0, units: 0, received: 0 }; t.titles++; t.units += r.dispatched; t.received += r.received + (r.restored || 0); by.set(r.id, t); }
+    return h('div', null, h('div', { class: 'actions', style: 'margin:0 0 12px' }, btn(open ? 'Show closed too' : 'Only open challans', () => (location.hash = `#/godown?tab=challans${open ? '&all=1' : ''}`), 'ghost')),
+      table([...by.values()], [['No.', t => (t.challan_no ? '#' + t.challan_no : '—')], ['When', t => fmt(t.created_at)], ['Kind', t => (t.kind || '').replace('_', ' ')], ['From', t => t.source_name], ['To', t => t.destination_name],
+        ['Titles', t => t.titles, 'num'], ['Books', t => n0(t.units), 'num'], ['Received', t => n0(t.received), 'num'], ['', t => (t.closed_at ? pill('closed') : pill('open', 'warn'))]], { onRow: t => transferDrawer(t.id), empty: 'No open challans' }));
+  },
+  adjust: async () => {
+    const locs = await locations();
+    const loc = sel(locs.map(l => [l.id, `${l.name} (${l.kind})`])), reason = sel([['damaged', 'Damaged'], ['lost', 'Lost'], ['found', 'Found'], ['correction', 'Correction'], ['other', 'Other']]), notes = inp({ placeholder: 'Required: what happened' });
+    const lines = lineEditor({ qtyLabel: '+ / − books', signed: true });
+    const list = h('div', null, spinner());
+    const loadList = async () => list.replaceChildren(table(await api('adjustments'), [['When', r => fmt(r.created_at)], ['Location', r => r.location_name], ['Reason', r => r.reason], ['Notes', r => r.notes],
+      ['Books', r => (r.lines || []).map(x => `${x.title} ${x.delta > 0 ? '+' : ''}${x.delta}`).join(', ')], ['By', r => r.created_by_username]], { empty: 'No adjustments' }));
+    loadList();
+    return h('div', null, isAdmin() ? panel('Correct stock (admin)', h('p', { class: 'muted small' }, 'Use a minus number to take books off (damaged, lost) and a plus number to add (found).'),
+      h('div', { class: 'row' }, field('Location', loc), field('Reason', reason), field('Notes', notes, 'grow')), h('div', { style: 'margin-top:12px' }, lines.el),
+      h('div', { class: 'actions' }, btn('Save adjustment', async e => {
+        if (!notes.value.trim()) return toast('Write what happened', true);
+        if (await run(e.target, () => mutate('adjustments', { locationId: loc.value, reason: reason.value, notes: notes.value.trim(), lines: lines.lines().map(l => ({ bookId: l.book.id, delta: l.qty })) }), 'Stock corrected')) { lines.clear(); forget('books'); loadList(); }
+      }, 'primary'))) : null, panel('History', list));
+  },
+  counts: async () => {
+    const [locs, rows] = await Promise.all([locations(), api('stock-counts')]);
+    const loc = sel(locs.map(l => [l.id, `${l.name} (${l.kind})`])), notes = inp();
+    return h('div', null, panel('Start a physical count', h('div', { class: 'row' }, field('Location', loc), field('Notes', notes, 'grow'), btn('Start count', async e => {
+      const r = await run(e.target, () => mutate('stock-counts', { locationId: loc.value, notes: notes.value.trim() || undefined }), 'Count started');
+      if (r) { countDrawer(r.id); reload(); }
+    }, 'primary'))),
+    table(rows, [['Started', r => fmt(r.created_at)], ['Location', r => r.location_name], ['Status', r => statusPill(r.status)], ['Counted', r => r.lines_counted, 'num'], ['Differences', r => r.lines_with_difference, 'num'], ['Notes', r => r.notes]], { onRow: r => countDrawer(r.id), empty: 'No counts yet' }));
+  },
+}) });
+function transferDrawer(id) {
+  drawerLoad('Challan', async () => {
+    const t = await api('transfers/' + id);
+    $('drawerTitle').textContent = `Challan #${t.challan_no || ''}`;
+    const notes = inp({ placeholder: 'Why some books did not arrive' }), restore = h('input', { type: 'checkbox' });
+    const pending = t.lines.reduce((s, l) => s + Number(l.pending), 0);
+    const done = () => { forget('books'); transferDrawer(id); reload(); };
+    return h('div', null, h('dl', { class: 'kv' }, h('dt', null, 'From'), h('dd', null, t.source_name), h('dt', null, 'To'), h('dd', null, t.destination_name), h('dt', null, 'Created'), h('dd', null, `${fmt(t.created_at)} by ${t.created_by_username}`),
+      t.notes ? [h('dt', null, 'Notes'), h('dd', null, t.notes)] : null, t.closed_at ? [h('dt', null, 'Closed'), h('dd', null, fmt(t.closed_at) + (t.close_notes ? ' · ' + t.close_notes : ''))] : null),
+      panel('Books', table(t.lines, [['Title', l => l.title], ['Language', l => l.language], ['Sent', l => l.dispatched, 'num'], ['Received', l => l.received, 'num'], ['Restored', l => l.restored || '', 'num'], ['Pending', l => (Number(l.pending) ? h('b', { style: 'color:var(--warn)' }, l.pending) : '0'), 'num']])),
+      !t.closed_at ? panel('Settle', h('div', { class: 'actions' }, pending ? btn(`Receive all ${pending} books`, async e => { if (await run(e.target, () => mutate('transfers/receive-all', { transferId: id }), 'Received')) done(); }, 'primary') : null),
+        h('div', { class: 'row', style: 'margin-top:12px' }, field('Close with shortage: notes', notes, 'grow'), isAdmin() ? h('label', { class: 'chk' }, restore, 'Put the missing books back at the source') : null,
+          btn('Close challan', async e => { if (pending && !notes.value.trim()) return toast('Explain the shortage', true); if (await run(e.target, () => mutate('transfers/close', { transferId: id, notes: notes.value.trim() || undefined, restoreToSource: restore.checked }), 'Challan closed')) done(); }, 'danger'))) : null);
+  });
+}
+function countDrawer(id) {
+  drawerLoad('Stock count', async () => {
+    const k = await api('stock-counts/' + id);
+    $('drawerTitle').textContent = `Count · ${k.location_name}`;
+    const lines = lineEditor({ qtyLabel: 'Counted' });
+    const open = k.status === 'open';
+    const done = () => { forget('books'); countDrawer(id); reload(); };
+    return h('div', null, h('p', null, statusPill(k.status), ' started ', fmt(k.created_at), k.notes ? ` · ${k.notes}` : ''),
+      open ? panel('Enter counted books', lines.el, h('div', { class: 'actions' }, btn('Save counts', async e => {
+        if (await run(e.target, () => mutate('stock-counts/lines', { countId: id, lines: lines.lines().map(l => ({ bookId: l.book.id, countedQty: l.qty })) }), 'Counts saved')) done();
+      }, 'primary'))) : null,
+      panel('Counted so far', table(k.lines, [['Title', l => l.title], ['Language', l => l.language], ['System', l => l.system_qty, 'num'], ['Counted', l => l.counted_qty, 'num'],
+        ['Difference', l => h('b', { style: l.difference ? `color:var(--${l.difference < 0 ? 'bad' : 'ok'})` : '' }, (l.difference > 0 ? '+' : '') + l.difference), 'num'], ['By', l => l.counted_by]], { empty: 'Nothing counted yet' })),
+      open ? h('div', { class: 'actions' }, isAdmin() ? btn('Approve: correct stock to the counted numbers', async e => { if (!confirm('Post the differences to stock?')) return; if (await run(e.target, () => mutate('stock-counts/approve', { countId: id }), r => `Adjusted ${r.adjustedLines} titles`)) done(); }, 'primary') : null,
+        btn('Cancel count', async e => { if (confirm('Cancel this count?') && await run(e.target, () => mutate('stock-counts/cancel', { countId: id }), 'Cancelled')) done(); }, 'danger')) : null);
+  });
+}
+
+// ===================== Staff =====================
+// staff/update rewrites the whole profile, so every field is sent back (snake_case row → camelCase body).
+const PROFILE = [['full_name', 'fullName', 'Full name'], ['mobile', 'mobile', 'Mobile'], ['alt_mobile', 'altMobile', 'Other mobile'], ['date_of_birth', 'dateOfBirth', 'Date of birth', 'date'],
+  ['date_of_joining', 'dateOfJoining', 'Date of joining', 'date'], ['blood_group', 'bloodGroup', 'Blood group'], ['marital_status', 'maritalStatus', 'Marital status'], ['dependents_count', 'dependentsCount', 'Dependents', 'number'],
+  ['present_address', 'presentAddress', 'Address', 'area'], ['qualification', 'qualification', 'Qualification'], ['year_of_passing', 'yearOfPassing', 'Year of passing', 'number'], ['university', 'university', 'University'],
+  ['grade', 'grade', 'Grade'], ['percentage', 'percentage', 'Percentage', 'number'], ['specialization', 'specialization', 'Specialisation'], ['previous_company', 'previousCompany', 'Previous company'],
+  ['previous_designation', 'previousDesignation', 'Previous designation'], ['work_experience', 'workExperience', 'Work experience'], ['date_of_resign', 'dateOfResign', 'Date of leaving', 'date'],
+  ['two_wheeler', 'twoWheeler', 'Has a two-wheeler', 'bool'], ['has_passport_photo', 'hasPassportPhoto', 'Passport photo given', 'bool'], ['doc_resume', 'docResume', 'Resume', 'bool'],
+  ['doc_bank_passbook', 'docBankPassbook', 'Bank passbook', 'bool'], ['doc_aadhar', 'docAadhar', 'Aadhaar', 'bool'], ['doc_reference_aadhar', 'docReferenceAadhar', 'Reference Aadhaar', 'bool']];
+function profileInputs(row = {}) {
+  const els = {};
+  for (const [snake, , , type] of PROFILE) {
+    const v = row[snake];
+    els[snake] = type === 'bool' ? h('input', { type: 'checkbox', checked: !!v }) : type === 'area' ? h('textarea', { rows: 2, value: v ?? '' }) : inp({ type: type === 'date' ? 'date' : type === 'number' ? 'number' : 'text', value: v ?? '' });
+  }
+  const values = () => Object.fromEntries(PROFILE.map(([snake, camel, , type]) => {
+    const e = els[snake];
+    if (type === 'bool') return [camel, e.checked];
+    const v = e.value.trim();
+    return [camel, v === '' ? null : type === 'number' ? Number(v) : v];
+  }));
+  const node = h('div', null, h('div', { class: 'cols3' }, PROFILE.filter(p => p[3] !== 'bool').map(([snake, , label, type]) => field(label, els[snake], type === 'area' ? 'grow' : null))),
+    h('div', { class: 'actions' }, PROFILE.filter(p => p[3] === 'bool').map(([snake, , label]) => h('label', { class: 'chk' }, els[snake], label))));
+  return { node, values };
+}
+function locationChecks(locs, chosen = []) {
+  const boxes = locs.map(l => ({ l, b: h('input', { type: 'checkbox', checked: chosen.includes(l.id) }) }));
+  return { node: h('div', { class: 'actions' }, boxes.map(({ l, b }) => h('label', { class: 'chk' }, b, l.name))), ids: () => boxes.filter(x => x.b.checked).map(x => x.l.id) };
+}
+const roleOptions = [['seller', 'Seller'], ['stall_manager', 'Stall manager'], ['godown_manager', 'Godown keeper'], ['auditor', 'Auditor']];
+route('staff', { label: 'Staff', icon: '👥', group: 'People & stalls', roles: ['super_admin', 'auditor'], render: async () => {
+  const rows = await staffList();
+  const q = inp({ placeholder: 'Search name, username, code or mobile' }), role = sel([['', 'All roles'], ...roleOptions]), act = sel([['1', 'Active'], ['0', 'Left / switched off'], ['', 'Everyone']], '1'), out = h('div');
+  const draw = () => {
+    const s = q.value.trim().toLowerCase();
+    const list = rows.filter(r => r.role !== 'super_admin' && r.username !== 'online_shop' && (!role.value || r.role === role.value) && (act.value === '' || String(+r.active) === act.value)
+      && (!s || [r.full_name, r.username, r.employee_code, r.mobile].some(x => String(x || '').toLowerCase().includes(s))));
+    out.replaceChildren(table(list, [['Name', r => h('b', null, r.full_name || r.username)], ['Username', r => r.username], ['Code', r => r.employee_code], ['Role', r => ROLES[r.role] || r.role],
+      ['Stalls', r => r.location_names.join(', ')], ['Mobile', r => r.mobile], ['', r => (r.active ? null : pill('switched off', 'bad'))]], { onRow: r => staffDrawer(r.id), empty: 'No staff match' }));
+  };
+  for (const e of [q, role, act]) e.addEventListener('input', draw);
+  draw();
+  return h('div', null, panel(null, h('div', { class: 'row' }, h('div', { class: 'grow' }, q), role, act, isAdmin() ? btn('+ Add staff', newStaffDrawer, 'primary') : null)), out);
+} });
+async function newStaffDrawer() {
+  const locs = await locations();
+  const f = { username: inp({ autocomplete: 'off' }), password: inp({ type: 'password', autocomplete: 'new-password', placeholder: '8 or more characters' }), role: sel(roleOptions), code: inp(), rate: inp({ inputmode: 'decimal', placeholder: 'blank = default' }), salary: inp({ inputmode: 'decimal', placeholder: 'blank = default' }) };
+  const prof = profileInputs(), lc = locationChecks(locs);
+  openDrawer('Add staff', panel('Login', h('div', { class: 'cols3' }, field('Username', f.username), field('Password', f.password), field('Role', f.role), field('Employee code', f.code), field('Incentive %', f.rate), field('Monthly salary (₹)', f.salary))),
+    panel('Stalls / godown they work at', lc.node), panel('Profile', prof.node),
+    h('div', { class: 'actions' }, btn('Create staff', async e => {
+      const r = await run(e.target, async () => {
+        const body = { username: f.username.value.trim(), password: f.password.value, role: f.role.value, employeeCode: f.code.value.trim() || undefined, locationIds: lc.ids(),
+          incentiveRateBps: f.rate.value.trim() ? Math.round(Number(f.rate.value) * 100) : undefined, ...prof.values() };
+        const s = await api('staff', body);
+        if (f.salary.value.trim()) await mutate('staff/pay', { staffId: s.id, monthlySalaryPaise: toPaise(f.salary.value) });
+        return s;
+      }, 'Staff created');
+      if (r) { forget('staff'); staffDrawer(r.id); reload(); }
+    }, 'primary')));
+}
+function staffDrawer(id) {
+  drawerLoad('Staff', async () => {
+    forget('staff');
+    const [rows, locs, hist, pay] = await Promise.all([staffList(), locations(), api(`staff/${id}/history?days=30`), api(`payroll/staff/${id}`).catch(() => null)]);
+    const r = rows.find(x => x.id === id);
+    if (!r) throw new Error('Unknown staff');
+    $('drawerTitle').textContent = r.full_name || r.username;
+    const after = () => { forget('staff'); staffDrawer(id); reload(); };
+    const a = hist.attendance, inc = hist.incentives;
+    const admin = isAdmin();
+    const f = { role: sel(roleOptions, r.role), code: inp({ value: r.employee_code || '' }), password: inp({ type: 'password', autocomplete: 'new-password', placeholder: 'leave blank to keep' }) };
+    const prof = profileInputs(r), lc = locationChecks(locs, r.location_ids);
+    const salary = inp({ inputmode: 'decimal', value: pay?.salaryCustom ? pay.salaryPaise / 100 : '', placeholder: pay ? `default ${rs(pay.salaryPaise)}` : '' });
+    const rate = inp({ inputmode: 'decimal', value: r.incentive_rate_bps != null ? r.incentive_rate_bps / 100 : '', placeholder: 'blank = default' });
+    return h('div', null,
+      h('p', null, pill(ROLES[r.role] || r.role, 'gold'), ' ', r.active ? pill('active', 'ok') : pill('switched off', 'bad'), ' ', h('span', { class: 'muted' }, `@${r.username}`, r.mobile ? ` · ${r.mobile}` : '')),
+      h('div', { class: 'kpis' }, kpi('Days worked', a.daysWorked, `${a.shiftsAttended} shifts`), kpi('Attendance', a.attendancePct == null ? '—' : a.attendancePct + '%', `${a.shiftsNotOpened} missed`, a.shiftsNotOpened ? 'alert' : ''),
+        kpi('Hours', a.hoursWorked), kpi('Sales (all time)', rs(hist.sales.netPaise), `${hist.sales.count} bills · ${hist.sales.books} books`, 'good'), kpi('Incentive earned', rs(inc.earnedPaise), `${rs(inc.pendingPaise)} not approved`),
+        pay ? kpi('This month', rs(pay.totalPaise), `salary ${rs(pay.salaryPaise)} + incentive ${rs(pay.incentivePaise)}`) : null),
+      panel('Recent shifts', table(hist.recentShifts, [['Day', s => fmtDay(s.day)], ['Stall', s => s.locationName], ['Status', s => statusPill(s.status)], ['In', s => time(s.checkinAt)], ['Out', s => time(s.checkoutAt)],
+        ['Attended', s => (s.attended ? '✓' : s.autoClosed ? pill('not closed', 'warn') : '')], ['Incentive', s => (s.incentivePaise == null ? '' : rs(s.incentivePaise)), 'num']], { empty: 'No shifts yet' })),
+      admin ? panel('Login and role', h('div', { class: 'cols3' }, field('Role', f.role), field('Employee code', f.code), field('New password', f.password)), h('h3', null, 'Works at'), lc.node) : null,
+      admin ? panel('Profile', prof.node, h('div', { class: 'actions' }, btn('Save staff', async e => {
+        if (f.password.value && f.password.value.length < 8) return toast('Password must be 8 or more characters', true);
+        if (await run(e.target, () => mutate('staff/update', { staffId: id, role: f.role.value, employeeCode: f.code.value.trim() || null, password: f.password.value || undefined, locationIds: lc.ids(), references: r.references, ...prof.values() }), 'Staff saved')) after();
+      }, 'primary'))) : null,
+      admin ? panel('Pay', h('div', { class: 'row' }, field('Monthly salary (₹)', salary), field('Incentive % (blank = default)', rate), btn('Save pay', async e => {
+        if (await run(e.target, () => mutate('staff/pay', { staffId: id, monthlySalaryPaise: salary.value.trim() ? toPaise(salary.value) : null, incentiveRateBps: rate.value.trim() ? Math.round(Number(rate.value) * 100) : null }), 'Pay saved')) after();
+      }))) : null,
+      admin ? h('div', { class: 'actions' }, btn(r.active ? 'Switch off (left the job)' : 'Switch back on', async e => {
+        if (r.active && !confirm(`Switch off ${r.full_name || r.username}? They can no longer sign in.`)) return;
+        if (await run(e.target, () => mutate('staff/active', { staffId: id, active: !r.active }), 'Updated')) after();
+      }, r.active ? 'danger' : 'ghost')) : null);
+  });
+}
+
+// ===================== Stalls =====================
+route('stalls', { label: 'Stalls & godowns', icon: '🏪', group: 'People & stalls', roles: ['super_admin', 'auditor'], render: async () => {
+  forget('locations');
+  const [locs, ov, qrs, staff] = await Promise.all([locations(), api('admin/overview'), api('payment-qr-codes'), staffList()]);
+  const name = inp({ placeholder: 'Name' }), kind = sel([['stall', 'Stall'], ['godown', 'Godown']]);
+  return h('div', null,
+    isAdmin() ? panel('Add a stall or godown', h('div', { class: 'row' }, field('Name', name, 'grow'), field('Kind', kind), btn('Add', async e => {
+      if (await run(e.target, () => api('locations', { name: name.value.trim(), kind: kind.value }), 'Added')) { forget('locations', 'dir'); reload(); }
+    }, 'primary'))) : null,
+    table(locs, [['Name', l => h('b', null, l.name)], ['Kind', l => l.kind], ['Books', l => n0(ov.stalls.find(s => s.id === l.id)?.qty ?? (l.kind === 'godown' ? '' : 0)), 'num'],
+      ['Staff', l => staff.filter(s => s.active && s.location_ids.includes(l.id)).map(s => s.full_name || s.username).join(', ')],
+      ['GPS pin', l => (l.kind === 'stall' ? (l.latitude != null ? pill(`pinned · ${l.geofence_m || 150} m`, 'ok') : pill('not pinned', 'warn')) : '')],
+      ['UPI QR', l => qrs.filter(q => q.location_id === l.id).length || '']], { onRow: l => stallDrawer(l, qrs) }));
+} });
+function stallDrawer(l, qrs) {
+  const name = inp({ value: l.name }), radius = inp({ type: 'number', value: l.geofence_m || 150, style: 'width:100px' });
+  const qid = inp({ placeholder: 'QR identifier / merchant id' }), upi = inp({ placeholder: 'UPI id (optional)' });
+  const after = () => { forget('locations', 'dir'); closeDrawer(); reload(); };
+  openDrawer(l.name,
+    isAdmin() ? panel('Name', h('div', { class: 'row' }, h('div', { class: 'grow' }, name), btn('Rename', async e => { if (await run(e.target, () => mutate('locations/rename', { locationId: l.id, name: name.value.trim() }), 'Renamed')) after(); }))) : null,
+    l.kind === 'stall' && isAdmin() ? panel('Attendance GPS pin', h('p', { class: 'muted small' }, 'Stand at the stall with this phone or laptop and press the button. Staff must be within the radius to open their shift.'),
+      l.latitude != null ? h('p', null, `Pinned at ${Number(l.latitude).toFixed(5)}, ${Number(l.longitude).toFixed(5)} `, h('a', { href: `https://maps.google.com/?q=${l.latitude},${l.longitude}`, target: '_blank', rel: 'noopener' }, 'map ↗')) : null,
+      h('div', { class: 'row' }, field('Radius (m)', radius), btn('Pin to where I am now', e => {
+        if (!navigator.geolocation) return toast('This browser cannot read GPS', true);
+        e.target.disabled = true;
+        navigator.geolocation.getCurrentPosition(async p => {
+          await run(e.target, () => api('locations/pin', { locationId: l.id, latitude: p.coords.latitude, longitude: p.coords.longitude, accuracyM: p.coords.accuracy, radiusM: Number(radius.value), deviceTime: new Date().toISOString() }), `Pinned (±${Math.round(p.coords.accuracy)} m)`);
+          after();
+        }, err => { e.target.disabled = false; toast(err.message || 'Could not read location', true); }, { enableHighAccuracy: true, timeout: 20000 });
+      }, 'primary'))) : null,
+    l.kind === 'stall' ? panel('UPI QR codes for books', table(qrs.filter(q => q.location_id === l.id), [['Identifier', q => q.qr_identifier], ['UPI', q => q.upi_id], ['Purpose', q => q.purpose], ['From', q => fmtDay(q.active_from)]], { empty: 'No QR yet' }),
+      isAdmin() ? h('div', { class: 'row', style: 'margin-top:10px' }, h('div', { class: 'grow' }, qid), upi, btn('Add QR', async e => { if (await run(e.target, () => mutate('payment-qr-codes', { locationId: l.id, qrIdentifier: qid.value.trim(), purpose: 'books', upiId: upi.value.trim() || undefined }), 'QR added')) after(); })) : null) : null,
+    isAdmin() ? h('div', { class: 'actions' }, btn('Switch off this location', async e => { if (confirm(`Switch off ${l.name}? It disappears from lists.`) && await run(e.target, () => mutate('locations/active', { locationId: l.id, active: false }), 'Switched off')) after(); }, 'danger')) : null);
+}
+
+// ===================== Shifts & attendance =====================
+const shiftTime = (date, t) => `${date}T${t}:00+05:30`;
+route('shifts', { label: 'Shifts & attendance', icon: '🕰️', group: 'People & stalls', roles: ['super_admin', 'auditor'], render: params => tabbed(params,
+  [['roster', 'Roster'], ['allocate', 'Allocate staff'], ['attendance', 'Attendance'], ['incentives', 'Incentives']], {
+  roster: async p => {
+    const day = inp({ type: 'date', value: p.get('day') || istDay() });
+    const [rows, locs] = await Promise.all([api('shifts'), locations()]);
+    const stall = sel([['', 'All stalls'], ...locs.filter(l => l.kind === 'stall').map(l => [l.id, l.name])]), out = h('div');
+    const draw = () => out.replaceChildren(table(rows.filter(s => String(s.business_date).slice(0, 10) === day.value && (!stall.value || s.location_id === stall.value)), [
+      ['Stall', s => h('b', null, s.location_name)], ['Time', s => `${time(s.starts_at)} – ${time(s.ends_at)}`], ['Status', s => statusPill(s.status)], ['Staff', s => (s.member_names || []).join(', ')], ['Rate', s => (s.rate_bps != null ? s.rate_bps / 100 + '%' : ''), 'num']],
+      { onRow: s => shiftDrawer(s), empty: 'No shifts on this day. Use "Allocate staff".' }));
+    day.addEventListener('change', draw); stall.addEventListener('change', draw); draw();
+    return h('div', null, panel(null, h('div', { class: 'row' }, field('Day', day), field('Stall', stall), btn('◀', () => { day.value = new Date(Date.parse(day.value) - 864e5).toISOString().slice(0, 10); draw(); }, 'ghost'), btn('Today', () => { day.value = istDay(); draw(); }, 'ghost'), btn('▶', () => { day.value = new Date(Date.parse(day.value) + 864e5).toISOString().slice(0, 10); draw(); }, 'ghost'))), out);
+  },
+  allocate: async () => {
+    const [locs, staff] = await Promise.all([locations(), staffList()]);
+    const stall = sel(locs.filter(l => l.kind === 'stall').map(l => [l.id, l.name])), day = inp({ type: 'date', value: istDay(), min: istDay() }), start = inp({ type: 'time', value: '09:00' }), end = inp({ type: 'time', value: '21:00' });
+    const workers = staff.filter(s => s.active && ['seller', 'stall_manager'].includes(s.role));
+    const boxes = workers.map(w => ({ w, b: h('input', { type: 'checkbox' }) }));
+    const draw = () => boxes.forEach(({ w, b }) => { b.parentElement.style.opacity = w.location_ids.includes(stall.value) ? 1 : 0.7; });
+    const node = panel('Put staff on a stall for a day', h('div', { class: 'row' }, field('Stall', stall), field('Day', day), field('From', start), field('To', end)),
+      h('h3', { style: 'margin-top:14px' }, 'Staff'), h('p', { class: 'muted small' }, 'Faded names do not work at this stall yet; ticking them adds the stall to their list.'),
+      h('div', { class: 'actions' }, boxes.map(({ w, b }) => h('label', { class: 'chk' }, b, w.full_name || w.username, h('span', { class: 'muted small' }, ` (${w.location_names.join(', ') || 'no stall'})`)))),
+      h('div', { class: 'actions' }, btn('Save allocation', async e => {
+        const r = await run(e.target, () => mutate('shifts/allocate', { locationId: stall.value, businessDate: day.value, startsAt: shiftTime(day.value, start.value), endsAt: shiftTime(day.value, end.value), staffIds: boxes.filter(x => x.b.checked).map(x => x.w.id) }), r => `Allocated: ${(r.memberNames || []).join(', ') || 'nobody'}`);
+        if (r) { forget('staff'); location.hash = `#/shifts?tab=roster&day=${day.value}`; }
+      }, 'primary')));
+    stall.addEventListener('change', draw); setTimeout(draw);
+    return node;
+  },
+  attendance: async p => {
+    const day = inp({ type: 'date', value: p.get('day') || istDay() }), out = h('div', null, spinner());
+    const load = async () => {
+      const r = await api('attendance?date=' + day.value);
+      const count = st => r.rows.filter(x => x.status === st).length;
+      out.replaceChildren(h('div', { class: 'kpis' }, kpi('Present', count('present'), null, 'good'), kpi('On duty', count('on_duty')), kpi('Absent', count('absent'), null, count('absent') ? 'alert' : ''), kpi('Did not close', count('absent_not_closed'), null, count('absent_not_closed') ? 'alert' : ''), kpi('Not yet', count('not_yet'))),
+        table(r.rows, [['Stall', x => x.locationName], ['Staff', x => h('b', null, x.staffName)], ['Shift', x => `${time(x.startsAt)} – ${time(x.endsAt)}`], ['Status', x => statusPill(x.status)],
+          ['In', x => (x.checkin ? `${time(x.checkin.at)}${x.lateMinutes ? ` (${x.lateMinutes} min late)` : ''}` : '')], ['Out', x => (x.checkout ? time(x.checkout.at) + (x.checkout.byOther ? ' (by other)' : '') : '')],
+          ['Worked', x => (x.workedMinutes != null ? `${Math.floor(x.workedMinutes / 60)}h ${x.workedMinutes % 60}m` : '')]],
+        { onRow: x => openDrawer(`${x.staffName} · ${x.locationName}`, h('div', { class: 'cols2' }, ...[['Check-in', x.checkin], ['Check-out', x.checkout]].map(([t, c]) => panel(t, c ? h('div', null,
+          c.photoId ? h('div', { class: 'photos' }, authImg('attendance/photo/' + c.photoId, t)) : null, h('dl', { class: 'kv' }, h('dt', null, 'Time'), h('dd', null, fmt(c.at)), h('dt', null, 'Distance'), h('dd', null, c.distanceM != null ? `${Math.round(c.distanceM)} m` : '—'), h('dt', null, 'GPS accuracy'), h('dd', null, c.accuracyM != null ? `${Math.round(c.accuracyM)} m` : '—'))) : h('p', { class: 'muted' }, 'Not recorded'))))),
+        empty: 'No shifts on this day' }));
+    };
+    day.addEventListener('change', load); load();
+    return h('div', null, panel(null, h('div', { class: 'row' }, field('Day', day))), out);
+  },
+  incentives: async () => {
+    const [rows, locs, staff] = await Promise.all([api('incentives'), locations(), staffList()]);
+    const rate = inp({ inputmode: 'decimal', placeholder: 'e.g. 4' }), from = inp({ type: 'date', value: istDay() });
+    const who = id => { const s = staff.find(x => x.id === id); return s ? s.full_name || s.username : '—'; };
+    return h('div', null, isAdmin() ? panel('Default incentive rate for new shifts', h('div', { class: 'row' }, field('Rate %', rate), field('From', from), btn('Set rate', async e => {
+      await run(e.target, () => mutate('incentive-rules', { rateBps: Math.round(Number(rate.value) * 100), effectiveFrom: from.value }), 'Rate saved');
+    }, 'primary'))) : null,
+    table(rows.slice(0, 300), [['Day', r => fmtDay(r.business_date)], ['Stall', r => locName(locs, r.location_id)], ['Staff', r => who(r.staff_id)], ['Sales credit', r => rs(r.sales_credit_paise), 'num'], ['Incentive', r => rs(r.incentive_paise), 'num'], ['', r => (r.approved_at ? pill('approved', 'ok') : pill('to approve', 'warn'))]], { empty: 'No closed shifts yet' }));
+  },
+}) });
+function shiftDrawer(s) {
+  drawerLoad(`${s.location_name} · ${fmtDay(s.business_date)}`, async () => {
+    const staff = await staffList();
+    const workers = staff.filter(w => w.active && ['seller', 'stall_manager'].includes(w.role) && w.location_ids.includes(s.location_id));
+    const boxes = workers.map(w => ({ w, b: h('input', { type: 'checkbox', checked: (s.member_ids || []).includes(w.id) }) }));
+    const cash = inp({ inputmode: 'decimal', placeholder: '₹' }), upi = inp({ inputmode: 'decimal', placeholder: '₹' }), notes = inp();
+    const after = () => { closeDrawer(); reload(); };
+    const exp = s.status === 'open' ? await api('attendance/expected/' + s.id).catch(() => null) : null;
+    const admin = isAdmin();
+    return h('div', null, h('p', null, statusPill(s.status), ` ${time(s.starts_at)} – ${time(s.ends_at)}`),
+      ['scheduled', 'open'].includes(s.status) && admin ? panel('Who is on this shift', h('div', { class: 'actions' }, boxes.map(({ w, b }) => h('label', { class: 'chk' }, b, w.full_name || w.username))),
+        h('div', { class: 'actions' }, btn('Save staff', async e => { if (await run(e.target, () => mutate('shifts/members', { shiftId: s.id, staffIds: boxes.filter(x => x.b.checked).map(x => x.w.id) }), 'Staff updated')) after(); }))) : null,
+      s.status === 'scheduled' && admin ? panel('Open the shift', h('p', { class: 'muted small' }, 'Normally staff open their own shift with a photo at the stall. Use this only if needed.'), btn('Open shift now', async e => { if (await run(e.target, () => mutate('shifts/open', { shiftId: s.id }), 'Shift opened')) after(); }, 'primary')) : null,
+      s.status === 'open' && admin ? panel('Close the shift', exp ? h('p', null, `Expected: cash ${rs(exp.expectedCashPaise)} · UPI ${rs(exp.expectedUpiPaise)}`) : null,
+        h('div', { class: 'row' }, field('Cash counted (₹)', cash), field('UPI shown on phone (₹)', upi), field('Notes', notes, 'grow')),
+        h('div', { class: 'actions' }, btn('Close shift', async e => { if (await run(e.target, () => mutate('shifts/close', { shiftId: s.id, countedCashPaise: toPaise(cash.value, true), declaredUpiPaise: toPaise(upi.value, true), notes: notes.value.trim() || undefined }), 'Shift closed')) after(); }, 'danger'))) : null,
+      s.status === 'closed' && admin ? panel('Incentives', btn('Approve incentives for this shift', async e => { if (await run(e.target, () => mutate('incentives/approve', { shiftId: s.id }), r => `Approved ${r.approved}`)) after(); }, 'primary')) : null);
+  });
+}
+
+// ===================== Payroll =====================
+route('payroll', { label: 'Payroll', icon: '🧾', group: 'People & stalls', roles: ['super_admin', 'auditor'], render: async params => {
+  const month = params.get('month') || istMonth();
+  const r = await api('payroll?month=' + month);
+  const m = inp({ type: 'month', value: month, max: r.currentMonth });
+  m.addEventListener('change', () => (location.hash = '#/payroll?month=' + m.value));
+  const st = r.settings, admin = isAdmin();
+  const set = { salary: inp({ value: st.defaultSalaryPaise / 100 }), rate: inp({ value: st.defaultIncentiveBps / 100 }), threshold: inp({ value: st.thresholdPaise / 100 }), divisor: inp({ type: 'number', value: st.creditDivisor }) };
+  const ticks = new Map();
+  return h('div', null,
+    panel(null, h('div', { class: 'row' }, field('Month', m), r.generated ? pill(`payslips made ${fmtDay(r.generated.at)}${r.generated.auto ? ' (auto)' : ''}`, 'ok') : pill(month === r.currentMonth ? 'live preview' : 'not generated', 'warn'),
+      admin && r.canGenerate && !r.generated ? btn('Generate payslips', async e => { if (confirm(`Generate payslips for ${month}?`) && await run(e.target, () => mutate('payroll/generate', { month }), 'Payslips generated')) reload(); }, 'primary') : null,
+      admin && r.generated ? btn('Mark ticked as paid', async e => { const ids = [...ticks].filter(([, b]) => b.checked).map(([k]) => k); if (!ids.length) return toast('Tick staff first', true); if (await run(e.target, () => mutate('payroll/paid', { month, staffIds: ids, paid: true }), 'Marked paid')) reload(); }, 'dark') : null)),
+    h('div', { class: 'kpis' }, kpi('Staff', r.totals.staff), kpi('Salaries', rs(r.totals.salaryPaise)), kpi('Incentives', rs(r.totals.incentivePaise), `${r.totals.eligible} earned one`, 'good'), kpi('Total to pay', rs(r.totals.totalPaise)), kpi('Paid', `${r.totals.paid} / ${r.totals.staff}`)),
+    table(r.rows, [r.generated && admin ? ['', x => { if (x.paidAt) return '✓'; const b = h('input', { type: 'checkbox', onclick: e => e.stopPropagation() }); ticks.set(x.staffId, b); return b; }] : null,
+      ['Name', x => h('b', null, x.name)], ['Role', x => ROLES[x.role] || x.role], ['Days', x => x.daysPresent, 'num'], ['Sales credit', x => rs(x.creditPaise), 'num'], ['Salary', x => rs(x.salaryPaise), 'num'],
+      ['Incentive', x => rs(x.incentivePaise), 'num'], ['Total', x => h('b', null, rs(x.totalPaise)), 'num'], ['', x => (x.paidAt ? pill('paid', 'ok') : null)]].filter(Boolean), { onRow: x => staffDrawer(x.staffId) }),
+    admin ? panel('Payroll rules', h('div', { class: 'row' }, field('Default salary (₹)', set.salary), field('Default incentive %', set.rate), field('Monthly sales target (₹)', set.threshold), field('Credit divisor', set.divisor),
+      btn('Save rules', async e => { if (await run(e.target, () => mutate('payroll/settings', { defaultSalaryPaise: toPaise(set.salary.value, true), defaultIncentiveBps: Math.round(Number(set.rate.value) * 100), thresholdPaise: toPaise(set.threshold.value, true), creditDivisor: Number(set.divisor.value) }), 'Rules saved')) reload(); })),
+      h('p', { class: 'muted small' }, 'Incentive is paid on sales credit above the monthly target. Credit = shift sales ÷ credit divisor.')) : null);
+} });
+
+// ===================== System =====================
+route('system', { label: 'System', icon: '⚙️', group: 'System', roles: ['super_admin'], render: async () => {
+  const [health, errs] = await Promise.all([api('health'), api('client-errors').catch(() => [])]);
+  const list = errs.groups || [];
+  return h('div', null, h('div', { class: 'kpis' }, kpi('Server', health.status, health.environment, 'good'), kpi('Database', health.database), kpi('Migration', health.migration), kpi('Payments', health.razorpay, null, health.razorpay === 'live' ? 'good' : 'alert'),
+    kpi('App errors (7 days)', n0(errs.total), `${n0(errs.crashes)} crashes`, errs.crashes ? 'alert' : '')),
+    panel('Android app crashes and errors, last 7 days', table(list, [['Last seen', x => fmt(x.last_seen)], ['Kind', x => (x.kind === 'crash' ? pill('crash', 'bad') : pill('error', 'warn'))], ['Times', x => x.count, 'num'], ['People', x => x.people, 'num'],
+      ['Last user', x => x.last_user], ['Screen', x => x.screen], ['App', x => (x.versions || []).join(', ')], ['Message', x => String(x.message || '').slice(0, 160)]],
+      { onRow: x => openDrawer('Error details', h('pre', { class: 'addr small' }, `${x.message || ''}\n\n${x.stack || ''}`)), empty: 'No errors reported' })));
+} });
+
+// ===================== boot =====================
+function signOut(expired) {
+  S.token = ''; S.me = null; sessionStorage.removeItem('bbtAdminToken');
+  for (const k of Object.keys(cache)) delete cache[k];
+  $('app').hidden = true; $('login').hidden = false;
+  $('loginErr').textContent = expired ? 'Your session ended. Please sign in again.' : '';
+}
+async function start() {
+  try { S.me = await api('me'); } catch { signOut(); return; }
+  if (!['super_admin', 'auditor', 'godown_manager'].includes(S.me.role)) { signOut(); $('loginErr').textContent = 'This console is for the admin, auditors and godown keepers. Sellers use the phone app.'; return; }
+  $('login').hidden = true; $('app').hidden = false;
+  $('meName').textContent = S.me.displayName; $('meRole').textContent = ROLES[S.me.role] || S.me.role;
+  buildNav();
+  render();
+  api('shop/admin/summary').then(s => badge('orders', s.to_pack + s.needs_review)).catch(() => {});
+}
+$('loginForm').addEventListener('submit', async e => {
+  e.preventDefault();
+  const f = new FormData(e.target), b = e.target.querySelector('button');
+  b.disabled = true; $('loginErr').textContent = '';
+  try {
+    const r = await api('auth/login', { username: String(f.get('username')).trim(), password: String(f.get('password')).trim() });
+    S.token = r.token; sessionStorage.setItem('bbtAdminToken', r.token); e.target.reset();
+    await start();
+  } catch (err) { $('loginErr').textContent = err.message; }
+  finally { b.disabled = false; }
+});
+$('logout').onclick = async () => { await api('auth/logout', {}).catch(() => {}); signOut(); };
+$('menuBtn').onclick = () => $('side').classList.toggle('open');
+$('drawerClose').onclick = closeDrawer;
+$('drawer').addEventListener('click', e => { if (e.target === $('drawer')) closeDrawer(); });
+document.addEventListener('keydown', e => { if (e.key === 'Escape') closeDrawer(); });
+window.addEventListener('hashchange', () => { closeDrawer(); render(); });
+if (S.token) start(); else signOut();

@@ -96,7 +96,7 @@ import com.iskcon.bbt.ui.theme.NavyDeep
 import org.json.JSONObject
 
 /** More's sections, in chip order. Books is first and is where More opens. */
-private val moreTabList = listOf(AdminTab.Books, AdminTab.Staff, AdminTab.Payroll, AdminTab.Stalls, AdminTab.Profile)
+private val moreTabList = listOf(AdminTab.Books, AdminTab.Orders, AdminTab.Staff, AdminTab.Payroll, AdminTab.Stalls, AdminTab.Profile)
 private val moreTabs = moreTabList.toSet()
 
 private fun adminTitle(tab: AdminTab): String = when (tab) {
@@ -109,6 +109,7 @@ private fun adminTitle(tab: AdminTab): String = when (tab) {
     AdminTab.Reports -> "Reports"
     AdminTab.Profile -> "Profile"
     AdminTab.Payroll -> "Payroll"
+    AdminTab.Orders -> "Online"
 }
 
 private fun adminSubtitle(tab: AdminTab): String = when (tab) {
@@ -121,6 +122,7 @@ private fun adminSubtitle(tab: AdminTab): String = when (tab) {
     AdminTab.Reports -> "Sales, stock, cash and UPI"
     AdminTab.Profile -> "Your account"
     AdminTab.Payroll -> "Salary and incentive"
+    AdminTab.Orders -> "Orders from krishnacontest.org"
 }
 
 @OptIn(ExperimentalAnimationApi::class)
@@ -234,6 +236,7 @@ fun AdminShell(
                     AdminTab.Stalls -> AdminStallsTab(session = session, run = run, submit = submit, refreshAll = refreshAll)
                     AdminTab.Reports -> AdminReportsTab(session = session, run = run)
                     AdminTab.Payroll -> AdminPayrollTab(session = session, run = run, submit = submit)
+                    AdminTab.Orders -> AdminOnlineOrdersTab(session = session, run = run, submit = submit)
                     AdminTab.Profile -> AdminProfileTab(session = session, onRefresh = { run { refreshAll() } }, onLogout = onLogout)
                 }
                 }

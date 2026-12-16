@@ -17,7 +17,7 @@ data class CartLine(
 
 enum class LiveTab { Home, Sell, Stock, Reports }
 
-enum class AdminTab { Home, Stock, Staff, Shifts, Books, Stalls, Reports, Profile, Payroll }
+enum class AdminTab { Home, Stock, Staff, Shifts, Books, Stalls, Reports, Profile, Payroll, Orders }
 
 enum class InventorySection(val label: String) {
     Stock("Stock"), Receive("Receive"), Dispatch("Dispatch"), Challans("Challans"), Counts("Counts"), Ledger("Ledger"), Barcodes("Barcodes")
