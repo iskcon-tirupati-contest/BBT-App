@@ -12,6 +12,7 @@ import { PNG } from 'pngjs';
 import jsQR from 'jsqr';
 import { pool, uuid, qty, auth, admin, access, location, move, operation, tx, num } from './core';
 import type { Actor, PoolClient } from './core';
+import { settleShopByRazorpayOrder } from './shop';
 
 export type SaleLine = { book: string; q: number };
 
@@ -191,8 +192,8 @@ export const BOOK_BY_CODE = `SELECT * FROM (
 // ---------- Razorpay ----------
 
 const ORDER_MINUTES = 15;
-const rzpKey = () => process.env.RAZORPAY_KEY_ID || '';
-const rzpSecret = () => process.env.RAZORPAY_KEY_SECRET || '';
+export const rzpKey = () => process.env.RAZORPAY_KEY_ID || '';
+export const rzpSecret = () => process.env.RAZORPAY_KEY_SECRET || '';
 /**
  * Go-live guard: on a production server (NODE_ENV=production) test keys are switched off unless
  * RAZORPAY_ALLOW_TEST=true, so real customers are never shown a test-mode QR they cannot pay.
@@ -205,7 +206,7 @@ export const razorpayMode = (): 'live' | 'test' | 'off' => {
 };
 export const razorpayEnabled = () => razorpayMode() !== 'off';
 
-async function rzp(method: 'GET' | 'POST', path: string, body?: any): Promise<any> {
+export async function rzp(method: 'GET' | 'POST', path: string, body?: any): Promise<any> {
   if (!razorpayEnabled()) throw new ServiceUnavailableException('Razorpay is not configured');
   let res: Response;
   try {
@@ -514,6 +515,14 @@ export class CheckoutApi {
       if (!o) return { ok: true, ignored: 'unknown payment link' };
       await settleOrder(o.id, { id: String(p.id), amount: Number(p.amount) });
       return { ok: true };
+    }
+    // Online shop (website): Standard Checkout payments carry the Razorpay order id.
+    if (event === 'payment.captured' || event === 'order.paid') {
+      const p = b?.payload?.payment?.entity;
+      const rzpOrderId = p?.order_id || b?.payload?.order?.entity?.id;
+      if (!rzpOrderId || !p?.id || p.status !== 'captured') return { ok: true, ignored: 'not captured' };
+      const done = await settleShopByRazorpayOrder(String(rzpOrderId), { id: String(p.id), amount: Number(p.amount) });
+      return done ? { ok: true } : { ok: true, ignored: 'unknown order' };
     }
     return { ok: true, ignored: event ?? null };
   }

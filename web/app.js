@@ -345,8 +345,59 @@ async function pageStock(){
   ]);
 }
 
+// Online shop orders (website): pack, ship with tracking, deliver; admin can cancel (books go back), retry, mark refunded.
+let shopFilter='open';
+async function pageOnlineOrders(){
+  const root=el('div');
+  const s=await api('shop/admin/summary');
+  const tiles=el('div');tiles.className='scroll';
+  tiles.textContent=`To pack: ${s.to_pack} · To ship: ${s.to_ship} · In transit: ${s.in_transit} · Needs review: ${s.needs_review} · Refund due: ${s.refund_due} · Today: ₹${rupees(s.today_paise)} (${s.today_orders} orders) · This month: ₹${rupees(s.month_paise)} · Payments: ${s.payments}`;
+  root.append(tiles);
+  const bar=el('div');
+  for(const [k,l] of [['open','To do'],['paid','To pack'],['packed','To ship'],['shipped','Shipped'],['delivered','Delivered'],['needs_review','Needs review'],['refund_due','Refund due'],['pending_payment','Awaiting payment'],['cancelled','Cancelled'],['all','All']]){
+    const b=el('button',l);b.type='button';if(k===shopFilter)b.style.fontWeight='bold';
+    b.onclick=()=>{shopFilter=k;show('Online orders','online');};bar.append(b);
+  }
+  root.append(bar);
+  const rows=await api('shop/admin/orders?status='+encodeURIComponent(shopFilter));
+  const detail=el('div');
+  root.append(table(rows.map(r=>({...r,total:'₹'+rupees(r.total_paise),placed:new Date(r.created_at).toLocaleString('en-IN')})),[
+    {key:'order_no',label:'Order',render:(td,row)=>{const b=el('button',row.order_no);b.type='button';b.onclick=()=>openOrder(row.id,detail);td.append(b);}},
+    {key:'status',label:'Status'},{key:'customer_name',label:'Customer'},{key:'phone',label:'Mobile'},{key:'city',label:'City'},
+    {key:'items',label:'Books'},{key:'total',label:'Total'},{key:'placed',label:'Placed'},{key:'tracking_no',label:'Tracking'},
+    {key:'review_reason',label:'Note',render:(td,row)=>{td.textContent=(row.refund_due?'REFUND DUE. ':'')+(row.review_reason||'');}}
+  ]));
+  root.append(detail);
+  return root;
+}
+async function openOrder(id,box){
+  const o=await api('shop/admin/orders/'+id);
+  box.replaceChildren(el('h2',`Order ${o.order_no} · ${o.status}${o.refund_due?' · REFUND DUE':''}`));
+  const addr=[o.customer_name,o.address_line1,o.address_line2,`${o.city}, ${o.state} ${o.pincode}`,`Mobile ${o.phone}`,o.email].filter(Boolean).join('\n');
+  const pre=el('pre',addr);box.append(pre);
+  if(o.customer_note)box.append(el('p','Customer note: '+o.customer_note));
+  if(o.review_reason)box.append(el('p','Review: '+o.review_reason));
+  box.append(el('p',`Ships from ${o.location_name} · Subtotal ₹${rupees(o.subtotal_paise)} + delivery ₹${rupees(o.shipping_paise)} = ₹${rupees(o.total_paise)} · Razorpay ${o.razorpay_payment_id||'not paid'}`));
+  box.append(table(o.lines.map(l=>({title:l.title,language:l.language,qty:l.quantity,price:'₹'+rupees(l.price_paise)})),[{key:'title',label:'Title'},{key:'language',label:'Language'},{key:'qty',label:'Qty'},{key:'price',label:'Price'}]));
+  const act=async(action,extra={})=>{try{await mutate('shop/admin/orders/action',{orderId:id,action,...extra});status(`Order ${o.order_no}: ${action} done`);show('Online orders','online');}catch(e){status(e.message);}};
+  const btn=(label,f)=>{const b=el('button',label);b.type='button';b.onclick=f;box.append(b);};
+  if(o.status==='paid')btn('Mark packed',()=>act('pack'));
+  if(['paid','packed'].includes(o.status)){
+    const f=el('form');f.innerHTML='<label>Courier<input name="courier" value="India Post" required></label><label>Tracking number<input name="tracking" required></label><button>Mark shipped</button>';
+    f.onsubmit=e=>{e.preventDefault();act('ship',{courier:f.courier.value.trim(),trackingNo:f.tracking.value.trim()});};box.append(f);
+  }
+  if(o.status==='shipped')btn('Mark delivered',()=>act('deliver'));
+  if(role==='super_admin'){
+    if(o.status==='needs_review')btn('Retry (take stock now)',()=>act('retry'));
+    if(['pending_payment','paid','packed','needs_review','expired'].includes(o.status))btn('Cancel order',()=>{if(confirm(`Cancel ${o.order_no}? Books go back to stock${o.paid_at?' and a refund will be marked due':''}.`))act('cancel');});
+    if(o.refund_due)btn('Refund done in Razorpay',()=>act('refunded'));
+  }
+  box.scrollIntoView({behavior:'smooth'});
+}
+
 const pages=[
   ['Dashboard','dashboard'],
+  ['Online orders','online'],
   ['Employees','employees'],
   ['Products & prices','products'],
   ['Unpriced stall stock','unpriced'],
@@ -366,6 +417,7 @@ async function show(label,path){
     else if(path==='unpriced')node=await pageUnpricedReport();
     else if(path==='shifts')node=await pageShifts();
     else if(path==='stock')node=await pageStock();
+    else if(path==='online')node=await pageOnlineOrders();
     else node=el('p','Unknown page');
     if($('heading').textContent===label)p.append(node);
   }catch(e){status(e.message);}
