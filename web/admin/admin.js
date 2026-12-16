@@ -11,6 +11,7 @@ function h(tag, attrs, ...kids) {
     if (k === 'class') n.className = v;
     else if (k.startsWith('on') && typeof v === 'function') n.addEventListener(k.slice(2), v);
     else if (k === 'value') n.value = v;
+    else if (k === 'html') n.innerHTML = v; // only for static icon markup written in this file, never for data
     else n.setAttribute(k, v === true ? '' : v);
   }
   for (const c of kids.flat(Infinity)) if (c != null && c !== false) n.append(c.nodeType ? c : String(c));
@@ -180,6 +181,21 @@ function lineEditor({ qtyLabel = 'Qty', signed = false, hint } = {}) {
 const ROUTES = {};
 let currentRoute = 'dashboard';
 const route = (key, def) => (ROUTES[key] = def);
+// Thin line icons for the menu (static, trusted markup).
+const svgIcon = d => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">${d}</svg>`;
+const NAV_ICONS = {
+  dashboard: svgIcon('<rect x="3" y="3" width="7" height="9" rx="1.5"/><rect x="14" y="3" width="7" height="5" rx="1.5"/><rect x="14" y="12" width="7" height="9" rx="1.5"/><rect x="3" y="16" width="7" height="5" rx="1.5"/>'),
+  orders: svgIcon('<path d="M5 7h14l-1.2 11.2a2 2 0 0 1-2 1.8H8.2a2 2 0 0 1-2-1.8z"/><path d="M9 9V6a3 3 0 0 1 6 0v3"/>'),
+  sales: svgIcon('<path d="M4 19h16"/><path d="M7 15v-4M12 15V7M17 15v-6"/>'),
+  books: svgIcon('<path d="M4 5c3-1.5 6-1.5 8 .5 2-2 5-2 8-.5v14c-3-1.5-6-1.5-8 .5-2-2-5-2-8-.5z"/><path d="M12 5.5v14"/>'),
+  stock: svgIcon('<path d="M3 7l9-4 9 4v10l-9 4-9-4z"/><path d="M3 7l9 4 9-4M12 11v10"/>'),
+  godown: svgIcon('<path d="M2 7h11v9H2zM13 10h4l3 3v3h-7z"/><circle cx="6" cy="18" r="1.8"/><circle cx="16.5" cy="18" r="1.8"/>'),
+  staff: svgIcon('<circle cx="9" cy="8" r="3.2"/><path d="M3 20c.5-3.5 3-5.5 6-5.5s5.5 2 6 5.5"/><path d="M16 4.5a3 3 0 0 1 0 6M21 20c-.3-2.6-1.7-4.3-3.6-5"/>'),
+  stalls: svgIcon('<path d="M4 10l1.5-5h13L20 10"/><path d="M4 10a2.7 2.7 0 0 0 5.3 0 2.7 2.7 0 0 0 5.4 0 2.7 2.7 0 0 0 5.3 0"/><path d="M5 12v8h14v-8M10 20v-4h4v4"/>'),
+  shifts: svgIcon('<circle cx="12" cy="12" r="8.5"/><path d="M12 7.5V12l3 2"/>'),
+  payroll: svgIcon('<rect x="3" y="6" width="18" height="13" rx="2"/><path d="M3 10h18"/><path d="M7 15h3"/>'),
+  system: svgIcon('<circle cx="12" cy="12" r="3"/><path d="M12 2.5v3M12 18.5v3M2.5 12h3M18.5 12h3M5.3 5.3l2.1 2.1M16.6 16.6l2.1 2.1M5.3 18.7l2.1-2.1M16.6 7.4l2.1-2.1"/>'),
+};
 function buildNav() {
   const role = S.me.role, nav = $('nav');
   nav.replaceChildren();
@@ -187,7 +203,7 @@ function buildNav() {
   for (const [k, r] of Object.entries(ROUTES)) {
     if (r.roles && !r.roles.includes(role)) continue;
     if (r.group !== grp) { grp = r.group; nav.append(h('div', { class: 'grp' }, grp)); }
-    nav.append(h('a', { href: '#/' + k, 'data-k': k }, h('i', null, r.icon), r.label, h('em', { id: 'badge_' + k, hidden: true })));
+    nav.append(h('a', { href: '#/' + k, 'data-k': k }, NAV_ICONS[k] ? h('i', { html: NAV_ICONS[k] }) : h('i', null, r.icon), r.label, h('em', { id: 'badge_' + k, hidden: true })));
   }
 }
 function badge(k, n) { const e = $('badge_' + k); if (e) { e.textContent = n; e.hidden = !n; } }
@@ -237,6 +253,7 @@ route('dashboard', { label: 'Dashboard', icon: '🏠', group: 'Overview', roles:
       kpi('Low stock at stalls', n0(low.rows.length), 'titles at 3 or fewer', low.rows.length ? 'alert' : '', () => (location.hash = '#/stock?tab=low'))),
     h('div', { class: 'cols2' },
       panel('Stall sales, last 7 days',
+        Object.values(perDay).every(v => !v) ? h('div', { class: 'empty' }, 'No stall sales recorded in the last 7 days.') : null,
         h('div', { style: 'display:flex;gap:10px;align-items:end;height:170px;padding-top:10px' }, days.map(d => h('div', { style: 'flex:1;text-align:center' },
           h('div', { class: 'small muted' }, perDay[d] ? rs(perDay[d]) : ''),
           h('div', { title: rs(perDay[d]), style: `height:${Math.max(3, (perDay[d] / max) * 120)}px;background:linear-gradient(180deg,var(--saffron-2),var(--maroon));border-radius:6px 6px 0 0;margin-top:4px` }),
