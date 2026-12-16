@@ -196,9 +196,12 @@ export class ShopApi {
     const where: string[] = ['price_paise > 0'];
     const args: any[] = [loc];
     if (typeof q.q === 'string' && q.q.trim()) {
-      args.push('%' + q.q.trim().slice(0, 80).replace(/[%_\\]/g, (m: string) => '\\' + m) + '%');
+      // Diacritics and hyphens are ignored on both sides, so "bhagavad gita" finds "Bhagavad-gītā".
+      const folded = q.q.trim().slice(0, 80).normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().replace(/-/g, ' ');
+      args.push('%' + folded.replace(/[%_\\]/g, (m: string) => '\\' + m) + '%');
       const n = args.length;
-      where.push(`(title ILIKE $${n} OR coalesce(isbn,'') ILIKE $${n} OR sku ILIKE $${n} OR coalesce(description,'') ILIKE $${n})`);
+      const fold = (col: string) => `translate(lower(${col}), 'āáàīíìūúùṛṝḷṅñṭḍṇśṣṁṃḥēō-', 'aaaiiiuuurrlnntdnssmmheo ')`;
+      where.push(`(${fold('title')} LIKE $${n} OR coalesce(isbn,'') ILIKE $${n} OR sku ILIKE $${n} OR ${fold("coalesce(description,'')")} LIKE $${n})`);
     }
     if (typeof q.language === 'string' && q.language.trim()) { args.push(q.language.trim().slice(0, 60)); where.push(`language = $${args.length}`); }
     if (q.inStock === '1') where.push('available > 0');

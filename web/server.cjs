@@ -8,7 +8,8 @@ const http = require('node:http'), fs = require('node:fs'), path = require('node
 const PORT = Number(process.env.WEB_PORT || 3000);
 const API_HOST = process.env.API_HOST || '127.0.0.1', API_PORT = Number(process.env.API_PORT || 4000);
 const SHOP_DIR = path.join(__dirname, '..', 'shop'), ADMIN_DIR = path.join(__dirname, 'admin');
-const TYPES = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.svg': 'image/svg+xml', '.png': 'image/png', '.jpg': 'image/jpeg', '.ico': 'image/x-icon', '.webmanifest': 'application/manifest+json', '.txt': 'text/plain; charset=utf-8' };
+const TYPES = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.svg': 'image/svg+xml', '.png': 'image/png', '.jpg': 'image/jpeg', '.ico': 'image/x-icon', '.webmanifest': 'application/manifest+json', '.txt': 'text/plain; charset=utf-8', '.woff2': 'font/woff2' };
+const FONT_FILE = /^fonts\/[a-z0-9-]+\.woff2$/; // self-hosted store fonts (shop/fonts, see fetch-fonts.cjs)
 const SHOP_FILES = new Set(['index.html', 'shop.js', 'shop.css', 'logo.svg', 'robots.txt', 'manifest.webmanifest']);
 const ADMIN_FILES = new Set(['index.html', 'admin.js', 'admin.css']);
 
@@ -34,8 +35,8 @@ function proxy(req, res) {
 function serve(res, dir, name, csp) {
   res.setHeader('Content-Security-Policy', csp);
   res.setHeader('Content-Type', TYPES[path.extname(name)] || 'application/octet-stream');
-  res.setHeader('Cache-Control', name === 'index.html' ? 'no-cache' : 'public, max-age=3600');
-  fs.createReadStream(path.join(dir, name)).on('error', () => { res.writeHead(404); res.end(); }).pipe(res);
+  res.setHeader('Cache-Control', name === 'index.html' ? 'no-cache' : FONT_FILE.test(name) ? 'public, max-age=31536000, immutable' : 'public, max-age=3600');
+  fs.createReadStream(path.join(dir, name)).on('error', () => { res.removeHeader('Cache-Control'); res.writeHead(404); res.end(); }).pipe(res);
 }
 
 http.createServer((req, res) => {
@@ -51,5 +52,6 @@ http.createServer((req, res) => {
     return serve(res, ADMIN_DIR, ADMIN_FILES.has(name) ? name : 'index.html', ADMIN_CSP);
   }
   const name = url.pathname.replace(/^\/+/, '');
+  if (FONT_FILE.test(name)) return serve(res, SHOP_DIR, name, SHOP_CSP); // a missing font is a 404, never the page
   serve(res, SHOP_DIR, SHOP_FILES.has(name) ? name : 'index.html', SHOP_CSP); // storefront: unknown paths open the store
 }).listen(PORT, '127.0.0.1', () => console.log(`[web] store + admin on 127.0.0.1:${PORT}`));

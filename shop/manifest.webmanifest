@@ -3,7 +3,7 @@
   "short_name": "BBT Books",
   "start_url": "/",
   "display": "standalone",
-  "background_color": "#fbf6ec",
-  "theme_color": "#6b1d2a",
+  "background_color": "#fbf8f1",
+  "theme_color": "#0a1430",
   "icons": [{ "src": "/logo.svg", "sizes": "any", "type": "image/svg+xml" }]
 }

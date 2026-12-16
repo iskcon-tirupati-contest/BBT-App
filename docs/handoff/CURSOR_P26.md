@@ -15,6 +15,9 @@ Website (Phase 26), one server `web/server.cjs` on 127.0.0.1:3000 (pm2 `bbt-web`
 - `/` → public store (files in `shop/`), `/admin/` → new admin console (`web/admin/`), `/api/*` → 127.0.0.1:4000.
 - Old portal files deleted: `web/app.js`, `web/index.html`, `web/style.css`, `shop/server.cjs`.
 
+Store design (Phase 27): `shop/shop.css`, `shop/shop.js`, `shop/index.html` (navy + gold theme, animations),
+`shop/fonts/fetch-fonts.cjs`, `web/server.cjs` serves `/fonts/*.woff2`, `backend/src/shop.ts` search ignores diacritics.
+
 Android (Phase 26)
 - `OnlineOrders.kt`, More → "Online" chip (AdminTab.Orders). Version 2.10.0 (versionCode 32).
 
@@ -27,7 +30,9 @@ Android (Phase 26)
 2. Server: pull/rsync the repo; it must include `backend/`, `shop/` and `web/` (with `web/admin/`).
 3. `cd backend && npm ci && npm run build && npm run migrate && pm2 restart bbt-api`
    (migrate must report 017_online_shop applied).
-4. `pm2 restart bbt-web && pm2 save` (`bbt-web` must run `web/server.cjs`; it reads `../shop` next to it).
+4. Store fonts (Phase 27 premium theme): on the server run `node shop/fonts/fetch-fonts.cjs`
+   (downloads 12 small .woff2 files into `shop/fonts/`, skips ones already there; re-run after any rsync that deletes them).
+   Then `pm2 restart bbt-web && pm2 save` (`bbt-web` must run `web/server.cjs`; it reads `../shop` next to it).
    If a `bbt-shop` process exists from an earlier attempt: `pm2 delete bbt-shop && pm2 save`.
 5. nginx, `krishnacontest.org` server block: keep `proxy_pass http://127.0.0.1:3000;` and add
    `proxy_set_header X-Real-IP $remote_addr;` and `client_max_body_size 4m;` → `nginx -t && systemctl reload nginx`.
@@ -39,5 +44,7 @@ Android (Phase 26)
    - `curl -s https://krishnacontest.org/api/shop/config` → JSON with the Razorpay key id
    - `curl -sI https://krishnacontest.org/` → 200; `curl -sI https://krishnacontest.org/admin` → 301 to `/admin/`
    - https://krishnacontest.org/admin/ shows the login page
+   - `curl -sI https://krishnacontest.org/fonts/jost-latin-400-normal.woff2` → 200, `content-type: font/woff2`
+   - `curl -s 'https://krishnacontest.org/api/shop/books?q=bhagavad%20gita&pageSize=1'` → total > 0 (search ignores diacritics now)
 9. Android: `./gradlew assembleRelease` (2.10.0), install on the admin phone, open More → Online.
 10. Commit nothing extra; report results to the user.
