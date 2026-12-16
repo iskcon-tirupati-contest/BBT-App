@@ -125,11 +125,15 @@ export async function settleShopByRazorpayOrder(rzpOrderId: string, pay: { id: s
 }
 
 /** Asks Razorpay about an order still waiting for payment; captures an authorised payment; expires stale ones. */
+const lastPoll = new Map<string, number>();
 async function refresh(id: string, force = false) {
   const o = (await pool.query('SELECT * FROM shop_orders WHERE id=$1', [id])).rows[0];
-  if (!o || o.status !== 'pending_payment') return;
-  if (!force && Date.now() - new Date(o.updated_at).getTime() < 3000) return;
-  await pool.query('UPDATE shop_orders SET updated_at=now() WHERE id=$1', [id]);
+  if (!o || o.status !== 'pending_payment') { lastPoll.delete(id); return; }
+  // At most one Razorpay lookup per order every 3 s (the order page polls); the first look always runs.
+  const t = Date.now();
+  if (!force && t - (lastPoll.get(id) ?? 0) < 3000) return;
+  lastPoll.set(id, t);
+  if (lastPoll.size > 5000) for (const [k, v] of lastPoll) if (t - v > 600_000) lastPoll.delete(k);
   if (o.razorpay_order_id && razorpayEnabled()) {
     const r = await rzp('GET', `/v1/orders/${encodeURIComponent(o.razorpay_order_id)}/payments`).catch(() => null);
     const items: any[] = r?.items || [];
@@ -391,7 +395,8 @@ export class ShopApi {
       const o = (await c.query('SELECT * FROM shop_orders WHERE id=$1 FOR UPDATE', [id])).rows[0];
       if (!o) throw new NotFoundException('Unknown order');
       const need = (...st: string[]) => { if (!st.includes(o.status)) throw new ConflictException(`Order is ${o.status.replace('_', ' ')}`); };
-      const upd = (sql: string, args: any[] = []) => c.query(`UPDATE shop_orders SET ${sql}, updated_by=$2, updated_at=now()${note ? ', admin_note=$3' : ''} WHERE id=$1`, [id, a.id, ...(note ? [note] : []), ...args]);
+      // `sql` is the action's own column changes (or '' for none); updated_by/updated_at/admin_note are always set here once.
+      const upd = (sql: string, args: any[] = []) => c.query(`UPDATE shop_orders SET ${sql ? sql + ', ' : ''}updated_by=$2, updated_at=now()${note ? ', admin_note=$3' : ''} WHERE id=$1`, [id, a.id, ...(note ? [note] : []), ...args]);
       const p = note ? 4 : 3; // index of the first extra arg
       if (act === 'pack') { need('paid'); await upd("status='packed'"); }
       else if (act === 'ship') {
@@ -413,9 +418,9 @@ export class ShopApi {
         await settle(c, { ...o, status: 'pending_payment', paid_at: null }, { id: o.razorpay_payment_id, amount: num(o.paid_amount_paise) });
         const now = (await c.query('SELECT status, review_reason FROM shop_orders WHERE id=$1', [id])).rows[0];
         if (now.status !== 'paid') throw new ConflictException(now.review_reason || 'Still cannot fill this order');
-        await upd('updated_at=now()');
+        await upd('');
       } else if (act === 'refunded') { if (!o.refund_due) throw new ConflictException('No refund is due'); await upd('refund_due=false'); }
-      else { if (!note) throw new BadRequestException('Write a note'); await upd('updated_at=now()'); }
+      else { if (!note) throw new BadRequestException('Write a note'); await upd(''); }
       const r = (await c.query('SELECT id, order_no, status, refund_due, courier, tracking_no FROM shop_orders WHERE id=$1', [id])).rows[0];
       return { ...r };
     });
