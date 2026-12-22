@@ -139,6 +139,19 @@ fun LiveScreen() {
     suspend fun refreshCore(): Unit = kotlinx.coroutines.coroutineScope {
         val t = session.token
         val admin = session.isSuperAdmin
+        // BBT admin (purchasing) needs only books, places and the purchasing summary.
+        if (session.isBbtAdmin) {
+            val books = async { rows(request("/books", t)) }
+            val directory = async { rows(request("/locations/directory", t)) }
+            val summary = async { runCatching { JSONObject(request("/purchasing/summary", t)) }.getOrNull() }
+            val me = async { runCatching { JSONObject(request("/me", t)) }.getOrNull() }
+            session.books = books.await()
+            session.directory = directory.await()
+            summary.await()?.let { session.purchasing = it }
+            me.await()?.let { session.applyMe(it) }
+            return@coroutineScope
+        }
+        val purchasing = if (admin) async { runCatching { JSONObject(request("/purchasing/summary", t)) }.getOrNull() } else null
         val locations = async { rows(request("/locations", t)) }
         val stock = async { rows(request("/stock", t)) }
         val transfers = async { rows(request("/transfers", t)) }
@@ -168,6 +181,7 @@ fun LiveScreen() {
         }
         staff?.let { session.staff = it.await() }
         overview?.let { session.overview = it.await() }
+        purchasing?.await()?.let { session.purchasing = it }
         me.await()?.let { session.applyMe(it) } // /me may lag behind login response fields
         // Role became known only from /me: load the admin lists now (still in parallel).
         if (session.isSuperAdmin && session.staff.isEmpty()) {
@@ -387,6 +401,16 @@ fun LiveScreen() {
             run = ::run,
             submit = { path, body -> submit(path, body) },
             refreshAll = { refreshAll() },
+            pending = pendingActions,
+            onLogout = { logout() }
+        )
+        return
+    }
+    if (session.isBbtAdmin) {
+        PurchaseShell(
+            session = session,
+            run = ::run,
+            submit = { path, body -> submit(path, body) },
             pending = pendingActions,
             onLogout = { logout() }
         )

@@ -32,6 +32,7 @@ import androidx.compose.material.icons.automirrored.filled.MenuBook
 import androidx.compose.material.icons.filled.Assessment
 import androidx.compose.material.icons.filled.Groups
 import androidx.compose.material.icons.filled.Inventory
+import androidx.compose.material.icons.filled.LocalShipping
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.QrCode2
 import androidx.compose.material.icons.filled.CurrencyRupee
@@ -171,7 +172,9 @@ fun AdminHomeTab(
             }
 
             // Alerts
+            val toApprove = session.purchasing?.optInt("pending_approval") ?: 0
             val alerts = buildList {
+                if (toApprove > 0) add(Triple("$toApprove purchase order${if (toApprove == 1) "" else "s"} waiting for your approval", "The BBT admin can't send it to the supplier until you approve.", AdminTab.Purchases))
                 if (booksUnpriced > 0) add(Triple("$booksUnpriced books have no price", "Sellers can't sell them. Set prices.", AdminTab.Books))
                 if (openShifts == 0 && stallCount > 0) add(Triple("No shift is open", "Sellers can't sell until a shift is opened.", AdminTab.Shifts))
             }
@@ -204,7 +207,12 @@ fun AdminHomeTab(
                                 },
                                 { m -> QuickAction(Icons.Filled.Storefront, "Stalls", NavyTile, m) { onOpen(AdminTab.Stalls) } },
                                 { m -> QuickAction(Icons.Filled.CurrencyRupee, "Payroll", GoldTile, m) { onOpen(AdminTab.Payroll) } },
-                                { m -> QuickAction(Icons.Filled.Person, "Profile", GreenTile, m) { onOpen(AdminTab.Profile) } }
+                                { m ->
+                                    QuickAction(
+                                        Icons.Filled.LocalShipping, "Purchases", GreenTile, m,
+                                        badge = if (toApprove > 0) "$toApprove" else null
+                                    ) { onOpen(AdminTab.Purchases) }
+                                }
                             )
                         )
                     }

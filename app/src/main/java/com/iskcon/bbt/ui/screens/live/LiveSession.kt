@@ -17,7 +17,7 @@ data class CartLine(
 
 enum class LiveTab { Home, Sell, Stock, Reports }
 
-enum class AdminTab { Home, Stock, Staff, Shifts, Books, Stalls, Reports, Profile, Payroll, Orders }
+enum class AdminTab { Home, Stock, Staff, Shifts, Books, Stalls, Reports, Profile, Payroll, Orders, Purchases }
 
 enum class InventorySection(val label: String) {
     Stock("Stock"), Receive("Receive"), Dispatch("Dispatch"), Challans("Challans"), Counts("Counts"), Ledger("Ledger"), Barcodes("Barcodes")
@@ -125,6 +125,13 @@ class LiveSession {
 
     val isGodownKeeper: Boolean
         get() = role == "godown_manager"
+
+    /** BBT admin: buys books from suppliers (orders, receiving, payments); the super admin approves orders. */
+    val isBbtAdmin: Boolean
+        get() = role == "bbt_admin"
+
+    /** /purchasing/summary: drafts, pending_approval, to_receive, due_paise… (admin and BBT admin). */
+    var purchasing by mutableStateOf<JSONObject?>(null)
 
     /** Locations this user may act on: every active location for admin, assigned ones otherwise. */
     val workLocations: List<JSONObject>

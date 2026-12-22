@@ -76,7 +76,8 @@ private val createRoles = listOf(
     RoleOption("Staff (seller)", "seller"),
     RoleOption("Stall manager", "stall_manager"),
     RoleOption("Godown manager", "godown_manager"),
-    RoleOption("Auditor", "auditor")
+    RoleOption("Auditor", "auditor"),
+    RoleOption("BBT admin (buying)", "bbt_admin")
 )
 
 private data class RefDraft(

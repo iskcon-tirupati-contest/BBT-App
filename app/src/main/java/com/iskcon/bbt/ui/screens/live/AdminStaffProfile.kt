@@ -171,6 +171,7 @@ private fun roleColor(role: String): Color = when (role) {
     "stall_manager" -> Saffron
     "godown_manager" -> Color(0xFF6B5FD3)
     "auditor" -> Navy
+    "bbt_admin" -> Gold
     else -> Muted2
 }
 

@@ -5,7 +5,7 @@ import { BOOK_BY_CODE, barcodeCandidates, normalizeCode } from './checkout';
 
 const MAX_BARCODE_ROWS = 5000;
 const MAX_STAFF_ROWS = 200;
-const ROLES = ['godown_manager', 'stall_manager', 'seller', 'auditor'];
+const ROLES = ['godown_manager', 'stall_manager', 'seller', 'auditor', 'bbt_admin'];
 
 const cell = (v: any, max = 200): string => (typeof v === 'string' ? v.trim() : v === undefined || v === null ? '' : String(v).trim()).slice(0, max + 1);
 

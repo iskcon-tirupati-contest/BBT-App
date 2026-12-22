@@ -292,6 +292,7 @@ fun roleLabel(role: String): String = when (role) {
     "godown_manager" -> "Godown keeper"
     "super_admin" -> "Admin"
     "auditor" -> "Auditor"
+    "bbt_admin" -> "BBT admin"
     else -> role
 }
 
