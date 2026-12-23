@@ -33,6 +33,7 @@ internal object PurchasePdf {
     private fun JSONArray?.objects(): List<JSONObject> = if (this == null) emptyList() else (0 until length()).mapNotNull { optJSONObject(it) }
     private fun JSONObject.s(k: String): String = optString(k).takeIf { it.isNotBlank() && it != "null" }.orEmpty()
     private fun rupees(paise: Long): String = formatRupees(paise)
+    private fun pct(bps: Int): String = if (bps <= 0) "-" else (bps / 100.0).toString().removeSuffix(".0") + "%"
 
     /** Cuts text to fit a column width. */
     private fun fit(text: String, paint: Paint, width: Float): String {
@@ -80,6 +81,8 @@ internal object PurchasePdf {
         return y
     }
 
+    private fun right(c: Canvas, text: String, x: Float, y: Float, p: Paint) = c.drawText(text, x - p.measureText(text), y, p)
+
     /** The purchase order the supplier receives. Only approved (or later) orders are allowed. */
     fun orderPdf(context: Context, detail: JSONObject): File {
         val o = detail.getJSONObject("order")
@@ -88,12 +91,13 @@ internal object PurchasePdf {
         val label = o.s("po_label")
         val doc = PdfDocument()
         val pg = Pager(doc, "$label • BBT Tirupati")
-        val cols = floatArrayOf(M, M + 24f, M + 300f, M + 370f, M + 420f, W - M)
+        // #, item, their code, qty, rate, GST, amount
+        val cols = floatArrayOf(M, M + 22f, M + 262f, M + 326f, M + 380f, M + 436f, W - M)
         fun tableHead() {
             val c = pg.c!!
-            c.drawText("#", cols[0], pg.y, head); c.drawText("Book", cols[1], pg.y, head); c.drawText("SKU", cols[2], pg.y, head)
-            c.drawText("Qty", cols[3], pg.y, head); c.drawText("Rate", cols[4], pg.y, head)
-            c.drawText("Amount", cols[5] - head.measureText("Amount"), pg.y, head)
+            c.drawText("#", cols[0], pg.y, head); c.drawText("Book / item", cols[1], pg.y, head); c.drawText("Code", cols[2], pg.y, head)
+            c.drawText("Qty", cols[3], pg.y, head); c.drawText("Rate", cols[4], pg.y, head); c.drawText("GST", cols[5], pg.y, head)
+            right(c, "Amount", cols[6], pg.y, head)
             pg.y += 6f; c.drawLine(M, pg.y, W - M, pg.y, thin); pg.y += 14f
         }
         var c = pg.newPage()
@@ -101,94 +105,119 @@ internal object PurchasePdf {
         val top = pg.y
         val left = block(c, M, top, "Supplier", listOf(sup.s("name"), sup.s("address"), listOf(sup.s("phone"), sup.s("email")).filter { it.isNotBlank() }.joinToString(" • "),
             sup.s("gstin").takeIf { it.isNotBlank() }?.let { "GSTIN $it" }.orEmpty()), 250f)
-        val right = block(c, M + 280f, top, "Deliver to", listOf(o.s("location_name"), "Order date: " + prettyDate(o.s("created_at")),
+        val rightY = block(c, M + 280f, top, "Deliver to", listOf("ISKCON Tirupati • " + o.s("location_name"), "Order date: " + prettyDate(o.s("created_at")),
             o.s("expected_date").takeIf { it.isNotBlank() }?.let { "Please deliver by: " + prettyDate(it) }.orEmpty(),
             "Approved by " + o.s("decided_by_name") + (o.s("decided_at").takeIf { it.isNotBlank() }?.let { " on " + prettyDate(it) }.orEmpty())), 235f)
-        pg.y = maxOf(left, right) + 14f
+        pg.y = maxOf(left, rightY) + 14f
         tableHead()
-        var total = 0L
+        var goods = 0L; var tax = 0L
         lines.forEachIndexed { i, l ->
             pg.need(16f) { tableHead() }
             c = pg.c!!
-            val q = l.optInt("quantity"); val rate = l.optLong("unit_cost_paise"); val amt = q * rate; total += amt
+            val q = l.optInt("quantity"); val rate = l.optLong("unit_cost_paise"); val amt = q * rate
+            val bps = l.optInt("tax_rate_bps")
+            goods += amt; tax += Math.round(amt * bps / 10000.0)
+            val name = l.s("title") + (l.s("language").takeIf { it.isNotBlank() }?.let { " ($it)" } ?: "")
             c.drawText("${i + 1}", cols[0], pg.y, body)
-            c.drawText(fit(l.s("title") + " (" + l.s("language") + ")", body, cols[2] - cols[1] - 8f), cols[1], pg.y, body)
-            c.drawText(fit(l.s("sku"), body, 64f), cols[2], pg.y, body)
-            c.drawText("$q", cols[3], pg.y, body)
+            c.drawText(fit(name, body, cols[2] - cols[1] - 8f), cols[1], pg.y, body)
+            c.drawText(fit(l.s("supplier_code").ifBlank { l.s("hsn").takeIf { it.isNotBlank() }?.let { "HSN $it" } ?: "" }, body, 60f), cols[2], pg.y, body)
+            c.drawText("$q ${l.s("uom").takeIf { it.isNotBlank() && it != "Nos" } ?: ""}".trim(), cols[3], pg.y, body)
             c.drawText(rupees(rate), cols[4], pg.y, body)
-            val a = rupees(amt); c.drawText(a, cols[5] - body.measureText(a), pg.y, body)
+            c.drawText(pct(bps), cols[5], pg.y, body)
+            right(c, rupees(amt), cols[6], pg.y, body)
             pg.y += 15f
         }
-        pg.need(60f) {}
+        pg.need(80f) {}
         c = pg.c!!
         c.drawLine(M, pg.y, W - M, pg.y, thin); pg.y += 16f
-        val units = lines.sumOf { it.optInt("quantity") }
-        c.drawText("${lines.size} titles • $units copies", M, pg.y, head)
-        val t = "Total  " + rupees(total); c.drawText(t, W - M - head.measureText(t), pg.y, head)
-        pg.y += 26f
+        c.drawText("${lines.size} lines • ${lines.sumOf { it.optInt("quantity") }} pieces", M, pg.y, head)
+        right(c, "Goods  " + rupees(goods), W - M, pg.y, body); pg.y += 14f
+        if (tax > 0) { right(c, "GST  " + rupees(tax), W - M, pg.y, body); pg.y += 14f }
+        right(c, "Total  " + rupees(goods + tax), W - M, pg.y, head)
+        pg.y += 24f
         o.s("notes").takeIf { it.isNotBlank() }?.let { pg.need(30f) {}; pg.c!!.drawText(fit("Notes: $it", body, W - 2 * M), M, pg.y, body); pg.y += 20f }
         pg.need(70f) {}
         c = pg.c!!
-        c.drawText("Please send the bill with the books and quote $label on it.", M, pg.y, small); pg.y += 44f
+        c.drawText("Please send the bill with the goods and quote $label on it. Our GSTIN: 37AAATI0017P2ZL.", M, pg.y, small); pg.y += 44f
         c.drawLine(W - M - 170f, pg.y, W - M, pg.y, thin)
         c.drawText("Authorised signature", W - M - 170f, pg.y + 12f, small)
         pg.finish()
         return save(context, doc, "$label.pdf")
     }
 
-    /** Goods received note for one delivery: three identical pages for BBT, Security and Accounts. */
-    fun grnPdf(context: Context, detail: JSONObject, bill: JSONObject): File {
-        val o = detail.getJSONObject("order")
-        val sup = detail.optJSONObject("supplier") ?: JSONObject()
+    /** Goods received note for one bill: three identical pages for BBT, Security and Accounts. [order] is null for a bill without an order. */
+    fun grnPdf(context: Context, sup: JSONObject, order: JSONObject?, bill: JSONObject): File {
         val lines = bill.optJSONArray("lines").objects()
         val label = bill.s("grn_label")
+        val poLabel = order?.s("po_label").orEmpty()
         val doc = PdfDocument()
-        val pg = Pager(doc, "$label • ${o.s("po_label")} • BBT Tirupati")
-        val cols = floatArrayOf(M, M + 230f, M + 290f, M + 350f, M + 410f, W - M)
+        val pg = Pager(doc, "$label${if (poLabel.isNotBlank()) " • $poLabel" else ""} • BBT Tirupati")
+        val taxed = bill.s("invoice_type") == "tax_invoice"
+        // item, on bill, good, damaged, rate, GST, amount
+        val cols = floatArrayOf(M, M + 205f, M + 255f, M + 300f, M + 355f, M + 415f, W - M)
+        val typeName = when (bill.s("invoice_type")) { "bill_of_supply" -> "Bill of supply"; "invoice" -> "Invoice"; else -> "Tax invoice" }
         for (copy in listOf("BBT copy", "Security copy", "Accounts copy")) {
             fun tableHead() {
                 val c = pg.c!!
-                c.drawText("Book", cols[0], pg.y, head); c.drawText("On bill", cols[1], pg.y, head); c.drawText("Good", cols[2], pg.y, head)
-                c.drawText("Damaged", cols[3], pg.y, head); c.drawText("Rate", cols[4], pg.y, head)
-                c.drawText("Amount", cols[5] - head.measureText("Amount"), pg.y, head)
+                c.drawText("Book / item", cols[0], pg.y, head); c.drawText("On bill", cols[1], pg.y, head); c.drawText("Good", cols[2], pg.y, head)
+                c.drawText("Damaged", cols[3], pg.y, head); c.drawText("Rate", cols[4], pg.y, head); c.drawText("GST", cols[5], pg.y, head)
+                right(c, "Amount", cols[6], pg.y, head)
                 pg.y += 6f; c.drawLine(M, pg.y, W - M, pg.y, thin); pg.y += 14f
             }
             var c = pg.newPage()
             pg.y = brand(c, pg.y, "Goods received note", "$label • $copy")
             val top = pg.y
-            val left = block(c, M, top, "Supplier", listOf(sup.s("name"), sup.s("phone"),
+            val left = block(c, M, top, "Supplier", listOf(sup.s("name"), sup.s("gstin").takeIf { it.isNotBlank() }?.let { "GSTIN $it" }.orEmpty(), sup.s("phone"),
                 listOf(sup.s("bank_name"), sup.s("bank_account_number"), sup.s("bank_ifsc")).filter { it.isNotBlank() }.joinToString(" • ")), 250f)
-            val right = block(c, M + 280f, top, "Bill", listOf("Bill no. " + bill.s("bill_no") + " dated " + prettyDate(bill.s("bill_date")),
-                "Order " + o.s("po_label") + " • received at " + o.s("location_name"), "Entered by " + bill.s("created_by_name") + " on " + prettyDate(bill.s("created_at"))), 235f)
-            pg.y = maxOf(left, right) + 14f
+            val rightY = block(c, M + 280f, top, typeName, listOf(
+                "No. " + bill.s("bill_no") + " dated " + prettyDate(bill.s("bill_date")),
+                (if (poLabel.isNotBlank()) "Order $poLabel" else "No order (direct bill)") + (bill.s("location_name").takeIf { it.isNotBlank() }?.let { " • $it" } ?: ""),
+                listOf(bill.s("transporter"), bill.s("lr_no").takeIf { it.isNotBlank() }?.let { "LR $it" } ?: "", bill.s("lr_date").takeIf { it.isNotBlank() }?.let { "sent " + prettyDate(it) } ?: "",
+                    when (bill.s("freight_terms")) { "paid" -> "freight paid"; "to_pay" -> "freight to pay"; else -> "" }).filter { it.isNotBlank() }.joinToString(" • "),
+                "Checked in " + prettyDate(bill.s("received_on")) + " by " + bill.s("created_by_name"),
+                bill.s("due_date").takeIf { it.isNotBlank() }?.let { "Pay by " + prettyDate(it) }.orEmpty()), 235f)
+            pg.y = maxOf(left, rightY) + 14f
             tableHead()
-            var computed = 0L
             lines.forEach { l ->
                 pg.need(16f) { tableHead() }
                 c = pg.c!!
                 val billed = l.optInt("billedQty"); val good = l.optInt("receivedQty"); val bad = l.optInt("damagedQty")
-                val rate = l.optLong("unitCostPaise"); val amt = billed * rate; computed += amt
+                val rate = l.optLong("unitCostPaise"); val amt = billed * rate
                 val off = billed != good || bad > 0
-                c.drawText(fit(l.s("title"), body, cols[1] - cols[0] - 8f), cols[0], pg.y, body)
+                val name = l.s("title") + (l.s("language").takeIf { it.isNotBlank() }?.let { " ($it)" } ?: "") + (l.s("supplierCode").takeIf { it.isNotBlank() }?.let { " [$it]" } ?: "")
+                c.drawText(fit(name, body, cols[1] - cols[0] - 8f), cols[0], pg.y, body)
                 c.drawText("$billed", cols[1], pg.y, body)
                 c.drawText("$good", cols[2], pg.y, if (off) red else body)
                 c.drawText(if (bad > 0) "$bad" else "-", cols[3], pg.y, if (bad > 0) red else body)
                 c.drawText(rupees(rate), cols[4], pg.y, body)
-                val a = rupees(amt); c.drawText(a, cols[5] - body.measureText(a), pg.y, body)
+                c.drawText(if (taxed) pct(l.optInt("taxRateBps")) else "-", cols[5], pg.y, body)
+                right(c, rupees(amt), cols[6], pg.y, body)
                 pg.y += 13f
                 l.s("note").takeIf { it.isNotBlank() }?.let { c.drawText(fit("   $it", small, W - 2 * M), cols[0], pg.y, small); pg.y += 12f }
                 pg.y += 2f
             }
-            pg.need(120f) {}
+            pg.need(170f) {}
             c = pg.c!!
             c.drawLine(M, pg.y, W - M, pg.y, thin); pg.y += 16f
+            val books = lines.filter { it.s("bookId").isNotBlank() }.sumOf { it.optInt("receivedQty") }
+            c.drawText(if (bill.optBoolean("add_to_stock", true)) "Good copies added to stock: $books" else "Old bill: not added to stock", M, pg.y, head)
+            val rows = buildList {
+                add("Goods" to bill.optLong("goods_paise"))
+                if (bill.optLong("igst_paise") > 0) add("IGST" to bill.optLong("igst_paise"))
+                if (bill.optLong("cgst_paise") > 0) add("CGST" to bill.optLong("cgst_paise"))
+                if (bill.optLong("sgst_paise") > 0) add("SGST" to bill.optLong("sgst_paise"))
+                if (bill.optLong("freight_paise") > 0) add("Freight" to bill.optLong("freight_paise"))
+                if (bill.optLong("other_paise") > 0) add("Other" to bill.optLong("other_paise"))
+                if (bill.optLong("round_off_paise") != 0L) add("Round off" to bill.optLong("round_off_paise"))
+            }
+            rows.forEach { (k, v) -> right(c, "$k  " + rupees(v), W - M, pg.y, body); pg.y += 13f }
+            val counted = rows.sumOf { it.second }
             val amount = bill.optLong("amount_paise")
-            c.drawText("Good copies added to stock: ${lines.sumOf { it.optInt("receivedQty") }}", M, pg.y, head)
-            val t = "Bill amount  " + rupees(amount); c.drawText(t, W - M - head.measureText(t), pg.y, head)
-            pg.y += 14f
-            if (amount != computed) { c.drawText("Counted value " + rupees(computed) + " differs from the bill amount", M, pg.y, red); pg.y += 14f }
+            right(c, "Bill amount  " + rupees(amount), W - M, pg.y, head); pg.y += 14f
+            if (amount != counted) { c.drawText("Counted value " + rupees(counted) + " differs from the bill amount", M, pg.y, red); pg.y += 14f }
+            bill.optJSONArray("extra").objects().forEach { x -> c.drawText(fit(x.s("label") + ": " + x.s("value"), small, W - 2 * M), M, pg.y, small); pg.y += 11f }
             bill.s("notes").takeIf { it.isNotBlank() }?.let { c.drawText(fit("Notes: $it", body, W - 2 * M), M, pg.y, body); pg.y += 14f }
-            pg.y += 44f
+            pg.y += 40f
             val w = (W - 2 * M - 40f) / 3f
             listOf("Received by (BBT)", "Checked by (Security)", "Accounts").forEachIndexed { i, s ->
                 val x = M + i * (w + 20f)

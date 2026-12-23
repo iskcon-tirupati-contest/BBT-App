@@ -62,6 +62,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -106,6 +107,7 @@ private sealed class BuyPage {
     data class Order(val id: String) : BuyPage()
     data class EditOrder(val detail: JSONObject?, val supplierId: String?) : BuyPage()
     data class Receive(val detail: JSONObject) : BuyPage()
+    data class DirectBill(val supplierId: String) : BuyPage()
     data class Supplier(val id: String) : BuyPage()
 }
 
@@ -215,7 +217,9 @@ fun PurchasingWorkspace(
             is BuyPage.EditOrder -> OrderEditor(session, page.detail, page.supplierId, suppliers, run, submit,
                 onBack = { pop() },
                 onSaved = { poId -> pop(); if (stack.lastOrNull() !is BuyPage.Order) push(BuyPage.Order(poId)); changed() })
-            is BuyPage.Receive -> ReceivePage(session, page.detail, run, submit,
+            is BuyPage.Receive -> BillForm(session, page.detail, null, run, submit,
+                onBack = { pop() }, onDone = { pop(); changed() })
+            is BuyPage.DirectBill -> BillForm(session, null, page.supplierId, run, submit,
                 onBack = { pop() }, onDone = { pop(); changed() })
             is BuyPage.Supplier -> SupplierPage(session, page.id, buyer, run, submit, reloadKey,
                 onBack = { pop() },
@@ -223,6 +227,7 @@ fun PurchasingWorkspace(
                 onOrder = { push(BuyPage.Order(it)) },
                 onNewOrder = { push(BuyPage.EditOrder(null, page.id)) },
                 onPay = { bid -> run { openPay(page.id, bid) } },
+                onRecordBill = { push(BuyPage.DirectBill(page.id)) },
                 onChanged = { changed() })
         }
     }
@@ -263,7 +268,7 @@ private fun BuyOverview(
         item {
             RoyalHero(
                 "Money owed to suppliers", formatRupees(due), Modifier.staggerIn(0),
-                sub = "Bills ${formatRupees(s?.optLong("billed_paise") ?: 0)} • paid ${formatRupees(s?.optLong("paid_paise") ?: 0)}",
+                sub = "Bills ${formatRupees(s?.optLong("billed_paise") ?: 0)} • paid ${formatRupees(s?.optLong("paid_paise") ?: 0)}" + ((s?.optLong("overdue_paise") ?: 0L).takeIf { it > 0 }?.let { " • ${formatRupees(it)} overdue" } ?: ""),
                 figures = listOf(
                     "Waiting approval" to "${s?.optInt("pending_approval") ?: 0}",
                     "To receive" to "${s?.optInt("to_receive") ?: 0}",
@@ -476,7 +481,7 @@ private fun OrderPage(
                             }
                             Row(Modifier.padding(top = 6.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                 IconPill(Icons.Filled.Share, "3 copies (PDF)") {
-                                    runCatching { PurchasePdf.share(context, PurchasePdf.grnPdf(context, d, b), b.txt("grn_label") + " " + o.txt("supplier_name")) }
+                                    runCatching { PurchasePdf.share(context, PurchasePdf.grnPdf(context, d.optJSONObject("supplier") ?: JSONObject(), o, b), b.txt("grn_label") + " " + o.txt("supplier_name")) }
                                         .onFailure { session.message = "Could not make the PDF: ${it.message}" }
                                 }
                                 if (buyer && b.optLong("due_paise") > 0) IconPill(Icons.Filled.Payments, "Pay", Success) { onPay(o.optString("supplier_id"), b.optString("id")) }
@@ -561,7 +566,7 @@ private fun OrderLineRow(l: JSONObject) {
             BookTile(l.txt("title"), l.txt("language"), 34.dp)
             Column(Modifier.weight(1f).padding(start = 10.dp)) {
                 Text(l.txt("title"), color = Navy, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                Text("${l.txt("language")} • ${l.txt("sku")} • ${formatRupees(l.optLong("unit_cost_paise"))} each", color = Muted2, style = MaterialTheme.typography.labelSmall, maxLines = 1)
+                Text(lineSub(l) + " • ${formatRupees(l.optLong("unit_cost_paise"))} each" + (l.optInt("tax_rate_bps").takeIf { it > 0 }?.let { " + ${bpsText(it)}% GST" } ?: ""), color = Muted2, style = MaterialTheme.typography.labelSmall, maxLines = 1)
             }
             Column(horizontalAlignment = Alignment.End) {
                 Text(if (q == 0) "Not ordered" else "$q ordered", color = if (q == 0) Saffron else Navy, fontWeight = FontWeight.Bold, style = MaterialTheme.typography.labelLarge)
@@ -615,12 +620,40 @@ private fun OrderTimeline(o: JSONObject, bills: List<JSONObject>) {
 
 // ---------------------------------------------------------------- Order editor
 
-private class EditLine(val bookId: String, val title: String, val language: String, val sku: String, qty: Int, cost: String) {
+/** One order line being typed: a catalogue book (bookId) or another item typed by name (pamphlets, bags…). */
+private class EditLine(val bookId: String?, val title: String, val sub: String, qty: Int, cost: String, val uom: String = "Nos", val hsn: String = "", tax: String = "") {
     var qty by mutableStateOf(qty)
     var cost by mutableStateOf(cost)
+    var tax by mutableStateOf(tax) // GST %
+    val key: String get() = bookId?.let { "b:$it" } ?: ("i:" + title.lowercase())
 }
 
 private fun rupeesText(paise: Long): String = if (paise <= 0) "" else (paise / 100.0).toString().removeSuffix(".0")
+/** "18" or "2.5" (GST %) → basis points; blank → 0; null when it is not a sensible percent. */
+private fun percentToBps(s: String): Int? {
+    if (s.isBlank()) return 0
+    val v = s.trim().toDoubleOrNull() ?: return null
+    return if (v < 0 || v > 100) null else Math.round(v * 100).toInt()
+}
+private fun bpsText(bps: Int): String = if (bps <= 0) "" else (bps / 100.0).toString().removeSuffix(".0")
+/** Rupees that may be negative (round off): "-0.50" → -50 paise. */
+private fun signedPaise(s: String): Long? {
+    val t = s.trim()
+    if (t.isEmpty() || t == "-") return 0
+    val neg = t.startsWith("-")
+    val p = rupeesToPaise(t.removePrefix("-"))?.toLong() ?: return null
+    return if (neg) -p else p
+}
+private fun decimalOnly(v: String) = v.filter { it.isDigit() || it == '.' }
+/** The identity part of a line sent to the server. */
+private fun lineJson(bookId: String?, title: String, uom: String, hsn: String): JSONObject = JSONObject().apply {
+    if (bookId != null) put("bookId", bookId) else put("itemName", title)
+    put("uom", uom.ifBlank { "Nos" })
+    if (hsn.isNotBlank()) put("hsn", hsn)
+}
+private fun lineSub(l: JSONObject): String =
+    if (l.txt("book_id").isNotBlank() || l.txt("bookId").isNotBlank()) listOf(l.txt("language"), l.txt("sku")).filter { it.isNotBlank() }.joinToString(" • ")
+    else listOf("Other item", l.txt("uom"), l.txt("hsn").takeIf { it.isNotBlank() }?.let { "HSN $it" } ?: "").filter { it.isNotBlank() }.joinToString(" • ")
 
 @Composable
 private fun OrderEditor(
@@ -637,12 +670,14 @@ private fun OrderEditor(
     val lines = remember {
         mutableStateListOf<EditLine>().apply {
             existing?.optJSONArray("lines").objs().filter { it.optInt("quantity") > 0 }.forEach {
-                add(EditLine(it.optString("book_id"), it.txt("title"), it.txt("language"), it.txt("sku"), it.optInt("quantity"), rupeesText(it.optLong("unit_cost_paise"))))
+                add(EditLine(it.txt("book_id").ifBlank { null }, it.txt("title"), lineSub(it), it.optInt("quantity"), rupeesText(it.optLong("unit_cost_paise")),
+                    it.txt("uom").ifBlank { "Nos" }, it.txt("hsn"), bpsText(it.optInt("tax_rate_bps"))))
             }
         }
     }
     var supplierBooks by remember { mutableStateOf(emptyList<JSONObject>()) }
     var picking by remember { mutableStateOf(false) }
+    var addingItem by remember { mutableStateOf(false) }
     var pickSupplier by remember { mutableStateOf(false) }
     LaunchedEffect(supplierId) {
         if (supplierId.isNotBlank()) run { supplierBooks = JSONObject(request("/suppliers/$supplierId", session.token)).optJSONArray("books").objs() }
@@ -650,14 +685,15 @@ private fun OrderEditor(
     fun addBook(b: JSONObject, cost: Long) {
         val id = b.optString("book_id").ifBlank { b.optString("id") }
         val have = lines.firstOrNull { it.bookId == id }
-        if (have != null) have.qty += 1 else lines.add(EditLine(id, b.txt("title"), b.txt("language"), b.txt("sku"), 1, rupeesText(cost)))
+        if (have != null) have.qty += 1 else lines.add(EditLine(id, b.txt("title"), "${b.txt("language")} • ${b.txt("sku")}", 1, rupeesText(cost)))
     }
-    val total = lines.sumOf { (rupeesToPaise(it.cost) ?: 0).toLong() * it.qty }
+    val total = lines.sumOf { l -> (rupeesToPaise(l.cost) ?: 0).toLong() * l.qty * (10000 + (percentToBps(l.tax) ?: 0)) / 10000 }
     val supplier = suppliers.firstOrNull { it.optString("id") == supplierId }
-    val valid = supplierId.isNotBlank() && locationId.isNotBlank() && lines.isNotEmpty() && lines.all { it.qty > 0 && rupeesToPaise(it.cost) != null || it.cost.isBlank() }
+    val valid = supplierId.isNotBlank() && locationId.isNotBlank() && lines.isNotEmpty() &&
+        lines.all { it.qty > 0 && (it.cost.isBlank() || rupeesToPaise(it.cost) != null) && percentToBps(it.tax) != null }
     fun body(): JSONObject {
         val arr = JSONArray()
-        lines.forEach { arr.put(JSONObject().put("bookId", it.bookId).put("quantity", it.qty).put("unitCostPaise", rupeesToPaise(it.cost) ?: 0)) }
+        lines.forEach { arr.put(lineJson(it.bookId, it.title, it.uom, it.hsn).put("quantity", it.qty).put("unitCostPaise", rupeesToPaise(it.cost) ?: 0).put("taxRateBps", percentToBps(it.tax) ?: 0)) }
         return JSONObject().put("requestId", newRequestId()).put("supplierId", supplierId).put("locationId", locationId)
             .put("expectedDate", expected.ifBlank { JSONObject.NULL }).put("notes", notes.trim().ifBlank { JSONObject.NULL }).put("lines", arr)
             .apply { if (o != null) put("id", o.optString("id")) }
@@ -672,7 +708,10 @@ private fun OrderEditor(
                         Row(Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
                             Column(Modifier.weight(1f)) {
                                 Text(supplier?.txt("name") ?: "Tap to pick a supplier", color = if (supplier != null) Navy else Muted2, fontWeight = FontWeight.SemiBold)
-                                supplier?.let { Text("${it.optInt("book_count")} books on their list", color = Muted2, style = MaterialTheme.typography.labelSmall) }
+                                supplier?.let {
+                                    val days = it.optInt("plan_lead_days", -1)
+                                    Text("${it.optInt("book_count")} books on their list" + if (days >= 0) " • usually $days days to arrive" else "", color = Muted2, style = MaterialTheme.typography.labelSmall)
+                                }
                             }
                             Text("Change", color = Saffron, style = MaterialTheme.typography.labelLarge)
                         }
@@ -688,27 +727,31 @@ private fun OrderEditor(
                 }
             }
             item {
-                RoyalPanel("2. Which books, how many?", icon = Icons.Filled.Inventory2, action = {
-                    if (supplierId.isNotBlank()) GoldPill("Add", Icons.Filled.Add) { picking = true }
-                }) {
-                    if (lines.isEmpty()) Text(if (supplierId.isBlank()) "Pick the supplier first." else "Tap Add to choose books.", color = Muted2)
+                RoyalPanel("2. What, and how many?", icon = Icons.Filled.Inventory2) {
+                    if (lines.isEmpty()) Text(if (supplierId.isBlank()) "Pick the supplier first." else "Add books, or other items like pamphlets or bags.", color = Muted2)
                     lines.forEach { l ->
                         Column(Modifier.fillMaxWidth().padding(vertical = 6.dp)) {
                             Row(verticalAlignment = Alignment.CenterVertically) {
                                 Column(Modifier.weight(1f)) {
                                     Text(l.title, color = Navy, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                    Text("${l.language} • ${l.sku}", color = Muted2, style = MaterialTheme.typography.labelSmall)
+                                    Text(l.sub, color = if (l.bookId == null) Saffron else Muted2, style = MaterialTheme.typography.labelSmall)
                                 }
                                 Box(Modifier.size(32.dp).clip(CircleShape).bouncyClick { lines.remove(l) }, contentAlignment = Alignment.Center) {
                                     Icon(Icons.Filled.Delete, contentDescription = "Remove", tint = Muted2, modifier = Modifier.size(18.dp))
                                 }
                             }
                             Row(verticalAlignment = Alignment.CenterVertically) {
-                                CountStepper("Copies", l.qty, min = 1) { l.qty = it }
+                                CountStepper(if (l.uom == "Nos") "Copies" else l.uom, l.qty, min = 1) { l.qty = it }
                                 Spacer(Modifier.width(10.dp))
-                                RoyalField(l.cost, { v -> l.cost = v.filter { it.isDigit() || it == '.' } }, "₹ each", Modifier.weight(1f), keyboard = KeyboardType.Decimal)
+                                RoyalField(l.cost, { v -> l.cost = decimalOnly(v) }, "₹ each", Modifier.weight(1f), keyboard = KeyboardType.Decimal)
+                                Spacer(Modifier.width(8.dp))
+                                RoyalField(l.tax, { v -> l.tax = decimalOnly(v) }, "GST %", Modifier.width(78.dp), keyboard = KeyboardType.Decimal)
                             }
                         }
+                    }
+                    if (supplierId.isNotBlank()) Row(Modifier.padding(top = 6.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        GoldPill("Book", Icons.Filled.Add) { picking = true }
+                        IconPill(Icons.Filled.Add, "Other item") { addingItem = true }
                     }
                 }
             }
@@ -719,9 +762,9 @@ private fun OrderEditor(
             }
             item {
                 RoyalCard {
-                    KeyValue("Titles", "${lines.size}")
-                    KeyValue("Copies", "${lines.sumOf { it.qty }}")
-                    KeyValue("Order total", formatRupees(total), bold = true)
+                    KeyValue("Lines", "${lines.size}")
+                    KeyValue("Quantity", "${lines.sumOf { it.qty }}")
+                    KeyValue("Order total (with GST)", formatRupees(total), bold = true)
                 }
             }
         }
@@ -748,6 +791,10 @@ private fun OrderEditor(
         pickSupplier = false
     }
     if (picking) BookPicker(session, supplierBooks, onDismiss = { picking = false }) { b, cost -> addBook(b, cost) }
+    if (addingItem) ItemDialog(onDismiss = { addingItem = false }) { name, uom, hsn, tax, cost ->
+        if (lines.none { it.bookId == null && it.title.equals(name, ignoreCase = true) }) lines.add(EditLine(null, name, "Other item • $uom", 1, cost, uom, hsn, tax))
+        addingItem = false
+    }
 }
 
 /** − n + with a big number; tap the number to type it. */
@@ -773,20 +820,49 @@ private fun CountStepper(label: String, value: Int, min: Int = 0, onChange: (Int
     }
 }
 
+/** Something that is not a book: name, unit, HSN code, GST % and price. */
+@Composable
+private fun ItemDialog(onDismiss: () -> Unit, onAdd: (name: String, uom: String, hsn: String, tax: String, cost: String) -> Unit) {
+    var name by remember { mutableStateOf("") }
+    var uom by remember { mutableStateOf("Nos") }
+    var hsn by remember { mutableStateOf("") }
+    var tax by remember { mutableStateOf("") }
+    var cost by remember { mutableStateOf("") }
+    RoyalDialog("Other item", name.ifBlank { "Pamphlets, bags, hooks…" }, onDismiss = onDismiss, confirm = "Add",
+        confirmEnabled = name.isNotBlank() && percentToBps(tax) != null && (cost.isBlank() || rupeesToPaise(cost) != null),
+        onConfirm = { onAdd(name.trim(), uom.trim().ifBlank { "Nos" }, hsn.trim(), tax, cost) }) {
+        RoyalField(name, { name = it }, "What is it? (as on the bill)")
+        Text("Counted in", color = Muted2, style = MaterialTheme.typography.labelSmall)
+        Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            listOf("Nos", "Dz", "Kg", "Box", "Bundle", "Ream").forEach { u -> RoyalToggle(u, uom == u) { uom = u } }
+        }
+        RoyalField(hsn, { v -> hsn = v.filter { it.isDigit() }.take(8) }, "HSN code (optional)", keyboard = KeyboardType.Number)
+        Text("GST", color = Muted2, style = MaterialTheme.typography.labelSmall)
+        Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            listOf("" to "None", "5" to "5%", "12" to "12%", "18" to "18%", "28" to "28%").forEach { (v, label) -> RoyalToggle(label, tax == v) { tax = v } }
+        }
+        RoyalField(cost, { v -> cost = decimalOnly(v) }, "₹ each (before GST)", keyboard = KeyboardType.Decimal)
+    }
+}
+
 /** Books from the supplier's list first, then the whole catalogue; tap to add. */
 @Composable
 private fun BookPicker(session: LiveSession, supplierBooks: List<JSONObject>, onDismiss: () -> Unit, onPick: (JSONObject, Long) -> Unit) {
     var q by remember { mutableStateOf("") }
     var added by remember { mutableIntStateOf(0) }
     val theirs = supplierBooks.map { it.optString("book_id") }.toSet()
-    fun match(b: JSONObject) = q.isBlank() || listOf("title", "sku", "language").any { b.txt(it).contains(q.trim(), ignoreCase = true) }
+    fun match(b: JSONObject) = q.isBlank() || listOf("title", "sku", "language", "supplier_code").any { b.txt(it).contains(q.trim(), ignoreCase = true) }
     val fromList = supplierBooks.filter { match(it) }.take(60)
     val others = if (q.length >= 2) session.books.filter { it.optString("id") !in theirs && match(it) }.take(40) else emptyList()
     RoyalDialog("Add books", if (added > 0) "$added added" else "Tap a book to add it", onDismiss = onDismiss, dismiss = "Done") {
-        RoyalSearchPill(q, "Search title or SKU", { q = it })
+        RoyalSearchPill(q, "Search title, SKU or their code", { q = it })
         if (fromList.isNotEmpty()) Text("From this supplier's list", color = Muted2, style = MaterialTheme.typography.labelSmall)
         Column(Modifier.heightIn(max = 360.dp).verticalScroll(rememberScrollState())) {
-            fromList.forEach { b -> PickRow(b.txt("title"), "${b.txt("language")} • ${b.txt("sku")} • ${formatRupees(b.optLong("cost_paise"))}") { onPick(b, b.optLong("cost_paise")); added++ } }
+            fromList.forEach { b ->
+                PickRow(b.txt("title"), listOf(b.txt("language"), b.txt("sku"), b.txt("supplier_code"), formatRupees(b.optLong("cost_paise"))).filter { it.isNotBlank() }.joinToString(" • ")) {
+                    onPick(b, b.optLong("cost_paise")); added++
+                }
+            }
             if (others.isNotEmpty()) Text("Other books", color = Muted2, style = MaterialTheme.typography.labelSmall, modifier = Modifier.padding(top = 8.dp))
             others.forEach { b -> PickRow(b.txt("title"), "${b.txt("language")} • ${b.txt("sku")}") { onPick(b, 0); added++ } }
             if (fromList.isEmpty() && others.isEmpty()) Text(if (q.length < 2) "Type 2 letters to search all books" else "No book found", color = Muted2, modifier = Modifier.padding(8.dp))
@@ -817,117 +893,246 @@ private fun PickerDialog(kicker: String, title: String, items: List<JSONObject>,
     }
 }
 
-// ---------------------------------------------------------------- Receiving goods
+// ---------------------------------------------------------------- Receiving goods / typing a bill
 
-private class RecvLine(val bookId: String, val title: String, val language: String, val ordered: Int, val already: Int, val cost: Long, billed: Int) {
+private class RecvLine(
+    val bookId: String?, val title: String, val sub: String, val ordered: Int, val already: Int,
+    cost: String, billed: Int, tax: String, val uom: String = "Nos", val hsn: String = "", val code: String = ""
+) {
     var billed by mutableStateOf(billed)
     var good by mutableStateOf(billed)
     var damaged by mutableStateOf(0)
     var note by mutableStateOf("")
-    val remaining: Int get() = (ordered - already).coerceAtLeast(0)
+    var cost by mutableStateOf(cost)
+    var tax by mutableStateOf(tax)
+    val key: String get() = bookId?.let { "b:$it" } ?: ("i:" + title.lowercase())
 }
 
+private val BILL_TYPES = listOf("tax_invoice" to "Tax invoice", "bill_of_supply" to "Bill of supply", "invoice" to "Plain invoice")
+private class ExtraRow(label: String = "", value: String = "") { var label by mutableStateOf(label); var value by mutableStateOf(value) }
+
+/**
+ * Goods arrived with the supplier's bill. With an order ([orderDetail]) the lines come from the order;
+ * without one (old bill, small buy) everything is typed and adding books to stock is a choice.
+ */
 @Composable
-private fun ReceivePage(
-    session: LiveSession, detail: JSONObject, run: (suspend () -> Unit) -> Unit, submit: suspend (String, JSONObject) -> JSONObject,
+private fun BillForm(
+    session: LiveSession, orderDetail: JSONObject?, directSupplierId: String?,
+    run: (suspend () -> Unit) -> Unit, submit: suspend (String, JSONObject) -> JSONObject,
     onBack: () -> Unit, onDone: () -> Unit
 ) {
     val context = LocalContext.current
-    val o = detail.getJSONObject("order")
+    val o = orderDetail?.optJSONObject("order")
+    var supplier by remember { mutableStateOf(orderDetail?.optJSONObject("supplier")) }
+    LaunchedEffect(directSupplierId) {
+        if (directSupplierId != null) run { supplier = JSONObject(request("/suppliers/$directSupplierId", session.token)).getJSONObject("supplier") }
+    }
+    val godowns = session.directory.filter { it.optString("kind") == "godown" }
+    var invoiceType by remember { mutableStateOf(if (supplier?.txt("gstin").isNullOrBlank()) "bill_of_supply" else "tax_invoice") }
     var billNo by remember { mutableStateOf("") }
     var billDate by remember { mutableStateOf(todayIst().toString()) }
+    var receivedOn by remember { mutableStateOf(todayIst().toString()) }
+    var dueDate by remember { mutableStateOf("") }
+    var supplierRef by remember { mutableStateOf("") }
+    var transporter by remember { mutableStateOf("") }
+    var lrNo by remember { mutableStateOf("") }
+    var lrDate by remember { mutableStateOf("") }
+    var freightTerms by remember { mutableStateOf("") }
+    var eway by remember { mutableStateOf("") }
+    var irn by remember { mutableStateOf("") }
+    var freight by remember { mutableStateOf("") }
+    var other by remember { mutableStateOf("") }
+    var roundOff by remember { mutableStateOf("") }
     var amount by remember { mutableStateOf("") }
     var amountTouched by remember { mutableStateOf(false) }
     var notes by remember { mutableStateOf("") }
+    var moreOpen by remember { mutableStateOf(false) }
+    var addToStock by remember { mutableStateOf(false) }
+    var locationId by remember { mutableStateOf(godowns.singleOrNull()?.optString("id") ?: "") }
     var picking by remember { mutableStateOf(false) }
+    var addingItem by remember { mutableStateOf(false) }
     var done by remember { mutableStateOf<JSONObject?>(null) }
+    val extras = remember { mutableStateListOf<ExtraRow>() }
     val lines = remember {
         mutableStateListOf<RecvLine>().apply {
-            detail.optJSONArray("lines").objs().filter { it.optInt("quantity") > it.optInt("received_qty") }.forEach {
+            orderDetail?.optJSONArray("lines").objs().filter { it.optInt("quantity") > it.optInt("received_qty") }.forEach {
                 val rem = it.optInt("quantity") - it.optInt("received_qty")
-                add(RecvLine(it.optString("book_id"), it.txt("title"), it.txt("language"), it.optInt("quantity"), it.optInt("received_qty"), it.optLong("unit_cost_paise"), rem))
+                add(RecvLine(it.txt("book_id").ifBlank { null }, it.txt("title"), lineSub(it), it.optInt("quantity"), it.optInt("received_qty"),
+                    rupeesText(it.optLong("unit_cost_paise")), rem, bpsText(it.optInt("tax_rate_bps")), it.txt("uom").ifBlank { "Nos" }, it.txt("hsn"), it.txt("supplier_code")))
             }
         }
     }
-    val computed = lines.sumOf { it.billed.toLong() * it.cost }
+    val taxed = invoiceType == "tax_invoice"
+    val interState = supplier?.txt("state_code").let { it.isNullOrBlank() || it != "37" }
+    val goods = lines.sumOf { it.billed.toLong() * (rupeesToPaise(it.cost) ?: 0) }
+    val tax = if (!taxed) 0L else lines.sumOf { Math.round(it.billed.toLong() * (rupeesToPaise(it.cost) ?: 0) * (percentToBps(it.tax) ?: 0) / 10000.0) }
+    val freightP = rupeesToPaise(freight)?.toLong() ?: 0L
+    val otherP = rupeesToPaise(other)?.toLong() ?: 0L
+    val roundP = signedPaise(roundOff) ?: 0L
+    val computed = goods + tax + freightP + otherP + roundP
     LaunchedEffect(computed) { if (!amountTouched) amount = rupeesText(computed) }
+    val terms = supplier?.optInt("payment_terms_days") ?: 0
+    val autoDue = runCatching { java.time.LocalDate.parse(billDate).plusDays(terms.toLong()).toString() }.getOrDefault("")
     val billed = lines.sumOf { it.billed }; val good = lines.sumOf { it.good }; val damaged = lines.sumOf { it.damaged }
     val short = lines.sumOf { (it.billed - it.good - it.damaged).coerceAtLeast(0) }
-    val valid = billNo.isNotBlank() && billDate.length == 10 && lines.any { it.billed + it.good + it.damaged > 0 } && rupeesToPaise(amount) != null
+    val needsGodown = orderDetail == null && addToStock && lines.any { it.bookId != null && it.good > 0 }
+    val valid = billNo.isNotBlank() && billDate.length == 10 && lines.any { it.billed + it.good + it.damaged > 0 } && rupeesToPaise(amount) != null &&
+        lines.all { (it.cost.isBlank() || rupeesToPaise(it.cost) != null) && percentToBps(it.tax) != null } &&
+        signedPaise(roundOff)?.let { it in -10000..10000 } == true && (!needsGodown || locationId.isNotBlank()) && supplier != null
+    val title = if (o != null) "Receive " + o.txt("po_label") else "Record a bill" + (supplier?.txt("name")?.let { " • $it" } ?: "")
 
     if (done != null) {
         val r = done!!
         Column(Modifier.fillMaxSize().padding(24.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
             SuccessBurst()
-            Text("${r.optInt("unitsAdded")} good copies added to ${o.txt("location_name")}", color = Navy, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, textAlign = TextAlign.Center)
-            Text(r.optString("grnLabel") + " • bill " + billNo, color = Muted2)
-            if (r.optInt("mismatches") > 0) Text("${r.optInt("mismatches")} titles did not match the bill: it's written on the note.", color = Saffron, textAlign = TextAlign.Center, modifier = Modifier.padding(top = 6.dp))
+            val units = r.optInt("unitsAdded")
+            Text(if (units > 0) "$units good copies added to stock" else "Bill saved", color = Navy, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, textAlign = TextAlign.Center)
+            Text(r.optString("grnLabel") + " • bill " + billNo + " • " + formatRupees(r.optLong("amountPaise")), color = Muted2)
+            Text("Pay by " + prettyDate(r.optString("dueDate")), color = Muted2, style = MaterialTheme.typography.bodySmall)
+            if (r.optInt("mismatches") > 0) Text("${r.optInt("mismatches")} lines did not match the bill: it's written on the note.", color = Saffron, textAlign = TextAlign.Center, modifier = Modifier.padding(top = 6.dp))
             Spacer(Modifier.height(18.dp))
             GoldPill("Share 3 copies (PDF)", Icons.Filled.Share) {
                 run {
-                    val fresh = JSONObject(request("/purchase-orders/${o.optString("id")}", session.token))
-                    val bill = fresh.optJSONArray("bills").objs().firstOrNull { it.optString("id") == r.optString("billId") } ?: return@run
-                    PurchasePdf.share(context, PurchasePdf.grnPdf(context, fresh, bill), bill.txt("grn_label") + " " + o.txt("supplier_name"))
+                    val fresh = JSONObject(request("/purchase-bills/${r.optString("billId")}", session.token))
+                    PurchasePdf.share(context, PurchasePdf.grnPdf(context, fresh.getJSONObject("supplier"), fresh.optJSONObject("order"), fresh.getJSONObject("bill")),
+                        r.optString("grnLabel") + " " + (supplier?.txt("name") ?: ""))
                 }
             }
-            TextButton(onClick = onDone) { Text("Back to the order", color = Navy) }
+            TextButton(onClick = onDone) { Text(if (o != null) "Back to the order" else "Back to the supplier", color = Navy) }
         }
         BackHandler { onDone() }
         return
     }
 
     Column(Modifier.fillMaxSize()) {
-        MoreBackRow("Receive " + o.txt("po_label"), onBack, Modifier.background(Color.White).padding(horizontal = 12.dp, vertical = 8.dp))
+        MoreBackRow(title, onBack, Modifier.background(Color.White).padding(horizontal = 12.dp, vertical = 8.dp))
         LazyColumn(Modifier.weight(1f), contentPadding = PaddingValues(14.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             item {
                 RoyalPanel("1. The supplier's bill", icon = Icons.AutoMirrored.Filled.ReceiptLong) {
-                    Text("Copy these from the paper bill that came with the books.", color = Muted2, style = MaterialTheme.typography.bodySmall)
+                    Text("Copy these from the paper bill.", color = Muted2, style = MaterialTheme.typography.bodySmall)
                     Spacer(Modifier.height(8.dp))
-                    RoyalField(billNo, { billNo = it }, "Bill number")
+                    RoyalSegmented(BILL_TYPES.map { it.second }, BILL_TYPES.indexOfFirst { it.first == invoiceType }.coerceAtLeast(0), { invoiceType = BILL_TYPES[it].first })
+                    Text(if (taxed) "Has GST (IGST, or CGST + SGST)." else "No GST on this bill.", color = Muted2, style = MaterialTheme.typography.labelSmall, modifier = Modifier.padding(top = 4.dp))
                     Spacer(Modifier.height(8.dp))
-                    RoyalDateField("Bill date", billDate, { billDate = it }, Modifier.fillMaxWidth(), maxDate = todayIst())
+                    RoyalField(billNo, { billNo = it }, "Bill / invoice number")
                     Spacer(Modifier.height(8.dp))
-                    RoyalField(amount, { v -> amount = v.filter { it.isDigit() || it == '.' }; amountTouched = true }, "Bill total ₹", keyboard = KeyboardType.Decimal)
-                    val typed = rupeesToPaise(amount)?.toLong()
-                    if (typed != null && typed != computed) Text("Counted value is ${formatRupees(computed)}. Check the bill.", color = Saffron, style = MaterialTheme.typography.labelSmall)
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        RoyalDateField("Bill date", billDate, { billDate = it }, Modifier.weight(1f), maxDate = todayIst())
+                        RoyalDateField("Checked in on", receivedOn, { receivedOn = it }, Modifier.weight(1f), maxDate = todayIst())
+                    }
+                    Spacer(Modifier.height(8.dp))
+                    RoyalDateField(if (dueDate.isBlank()) "Pay by: ${prettyDate(autoDue)} (${if (terms == 0) "on receipt" else "$terms days"}). Tap to change" else "Pay by",
+                        dueDate, { dueDate = it }, Modifier.fillMaxWidth(), clearable = true)
+                    Spacer(Modifier.height(8.dp))
+                    RoyalField(supplierRef, { supplierRef = it }, "Their order / delivery note no. (optional)")
                 }
             }
             item {
-                RoyalPanel("2. Count the books", icon = Icons.Filled.Inventory2, action = { IconPill(Icons.Filled.Add, "Not ordered") { picking = true } }) {
-                    Text("On bill = what the bill says. Good = copies you counted in good condition. Damaged = torn / wet copies (not added to stock).", color = Muted2, style = MaterialTheme.typography.bodySmall)
-                    lines.forEach { l -> RecvLineRow(l) }
-                    if (lines.isEmpty()) Text("Everything on this order has arrived. Use Not ordered for extra books.", color = Muted2)
+                RoyalPanel("2. Count what arrived", icon = Icons.Filled.Inventory2, action = {
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        IconPill(Icons.Filled.Add, "Book") { picking = true }
+                        IconPill(Icons.Filled.Add, "Item") { addingItem = true }
+                    }
+                }) {
+                    Text("On bill = what the bill says. Good = counted in good condition. Damaged = torn or wet (not added to stock).", color = Muted2, style = MaterialTheme.typography.bodySmall)
+                    lines.forEach { l -> RecvLineRow(l, taxed, onRemove = if (l.ordered == 0) ({ lines.remove(l); Unit }) else null) }
+                    if (lines.isEmpty()) Text(if (o != null) "Everything on this order has arrived. Add any extra books or items." else "Add the books or items on the bill.", color = Muted2)
+                    if (orderDetail == null) {
+                        Spacer(Modifier.height(6.dp))
+                        RoyalSwitchRow("Add these books to godown stock", "Leave off for old bills: those books are already counted", addToStock) { addToStock = it }
+                        if (addToStock) Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            godowns.forEach { g -> RoyalToggle(g.txt("name"), locationId == g.optString("id")) { locationId = g.optString("id") } }
+                        }
+                    }
                 }
             }
             item {
-                RoyalPanel("3. Check", icon = Icons.Filled.CheckCircle) {
-                    KeyValue("On the bill", "$billed copies")
-                    KeyValue("Good, going into stock", "$good copies", Success, bold = true)
-                    if (damaged > 0) KeyValue("Damaged", "$damaged copies", Danger)
-                    if (short > 0) KeyValue("Missing (on bill, not in the box)", "$short copies", Danger)
-                    if (good > billed) KeyValue("More than the bill", "${good - billed} copies", Saffron)
+                RoyalPanel("3. Transport and other details", icon = Icons.Filled.LocalShipping, action = {
+                    TextButton(onClick = { moreOpen = !moreOpen }) { Text(if (moreOpen) "Hide" else "Show", color = Saffron) }
+                }) {
+                    if (!moreOpen) Text("Lorry receipt, freight, e-way bill and anything special on this bill (optional).", color = Muted2, style = MaterialTheme.typography.bodySmall)
+                    AnimatedVisibility(moreOpen, enter = expandVertically() + fadeIn(), exit = shrinkVertically() + fadeOut()) {
+                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            RoyalField(transporter, { transporter = it }, "Sent by (VRL, ARC…)")
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                RoyalField(lrNo, { lrNo = it }, "LR / docket no.", Modifier.weight(1f))
+                                RoyalDateField("Sent on (LR date)", lrDate, { lrDate = it }, Modifier.weight(1f), clearable = true, maxDate = todayIst())
+                            }
+                            Text("Freight", color = Muted2, style = MaterialTheme.typography.labelSmall)
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                RoyalToggle("Paid by them", freightTerms == "paid") { freightTerms = if (freightTerms == "paid") "" else "paid" }
+                                RoyalToggle("We pay (to pay)", freightTerms == "to_pay") { freightTerms = if (freightTerms == "to_pay") "" else "to_pay" }
+                            }
+                            RoyalField(eway, { eway = it }, "e-Way bill no. (optional)")
+                            RoyalField(irn, { irn = it }, "IRN (e-invoice, optional)")
+                            Text("Anything else on the bill", color = Navy, fontWeight = FontWeight.SemiBold)
+                            extras.forEach { x ->
+                                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    RoyalField(x.label, { x.label = it }, "Name", Modifier.weight(1f))
+                                    RoyalField(x.value, { x.value = it }, "Value", Modifier.weight(1.4f))
+                                    Box(Modifier.size(32.dp).clip(CircleShape).bouncyClick { extras.remove(x) }, contentAlignment = Alignment.Center) {
+                                        Icon(Icons.Filled.Delete, contentDescription = "Remove", tint = Muted2, modifier = Modifier.size(18.dp))
+                                    }
+                                }
+                            }
+                            IconPill(Icons.Filled.Add, "Add a detail") { extras.add(ExtraRow()) }
+                        }
+                    }
+                }
+            }
+            item {
+                RoyalPanel("4. Check the total", icon = Icons.Filled.CheckCircle) {
+                    KeyValue("On the bill", "$billed")
+                    KeyValue("Good, going into stock", if (orderDetail == null && !addToStock) "not added (old bill)" else "${lines.filter { it.bookId != null }.sumOf { it.good }} copies", Success, bold = true)
+                    if (damaged > 0) KeyValue("Damaged", "$damaged", Danger)
+                    if (short > 0) KeyValue("Missing (on bill, not in the box)", "$short", Danger)
+                    if (good > billed) KeyValue("More than the bill", "${good - billed}", Saffron)
                     Spacer(Modifier.height(6.dp))
-                    RoyalField(notes, { notes = it }, "Note for this delivery (optional)", singleLine = false)
+                    KeyValue("Goods", formatRupees(goods))
+                    if (taxed) {
+                        if (interState) KeyValue("IGST", formatRupees(tax))
+                        else { KeyValue("CGST", formatRupees(tax / 2)); KeyValue("SGST", formatRupees(tax - tax / 2)) }
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        RoyalField(freight, { freight = decimalOnly(it) }, "Freight ₹", Modifier.weight(1f), keyboard = KeyboardType.Decimal)
+                        RoyalField(other, { other = decimalOnly(it) }, "Other ₹", Modifier.weight(1f), keyboard = KeyboardType.Decimal)
+                        RoyalField(roundOff, { v -> roundOff = v.filterIndexed { i, ch -> ch.isDigit() || ch == '.' || (ch == '-' && i == 0) } }, "Round off", Modifier.weight(1f), keyboard = KeyboardType.Text)
+                    }
+                    KeyValue("Counted total", formatRupees(computed), bold = true)
+                    RoyalField(amount, { v -> amount = decimalOnly(v); amountTouched = true }, "Bill total ₹ (as on the bill)", keyboard = KeyboardType.Decimal)
+                    val typed = rupeesToPaise(amount)?.toLong()
+                    if (typed != null && typed != computed) Text("Bill says ${formatRupees(typed)}, counted ${formatRupees(computed)}. Check rates and GST.", color = Saffron, style = MaterialTheme.typography.labelSmall)
+                    RoyalField(notes, { notes = it }, "Note (optional, e.g. GST corrected to 5%)", singleLine = false)
                 }
             }
         }
         Surface(color = Color.White, shadowElevation = 10.dp, shape = RoundedCornerShape(topStart = 22.dp, topEnd = 22.dp)) {
             Row(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
-                    Text("$good into stock", color = Navy, fontWeight = FontWeight.Bold)
-                    Text("Bill " + (rupeesToPaise(amount)?.let { formatRupees(it) } ?: "?"), color = Muted2, style = MaterialTheme.typography.labelSmall)
+                    Text("Bill " + (rupeesToPaise(amount)?.let { formatRupees(it) } ?: "?"), color = Navy, fontWeight = FontWeight.Bold)
+                    Text("$good counted", color = Muted2, style = MaterialTheme.typography.labelSmall)
                 }
-                GoldPill("Save delivery", Icons.Filled.CheckCircle, enabled = valid && !session.busy) {
+                GoldPill("Save bill", Icons.Filled.CheckCircle, enabled = valid && !session.busy) {
                     val arr = JSONArray()
                     lines.filter { it.billed + it.good + it.damaged > 0 }.forEach { l ->
-                        arr.put(JSONObject().put("bookId", l.bookId).put("billedQty", l.billed).put("receivedQty", l.good).put("damagedQty", l.damaged)
-                            .put("unitCostPaise", l.cost).put("note", l.note.trim().ifBlank { JSONObject.NULL }))
+                        arr.put(lineJson(l.bookId, l.title, l.uom, l.hsn).put("billedQty", l.billed).put("receivedQty", l.good).put("damagedQty", l.damaged)
+                            .put("unitCostPaise", rupeesToPaise(l.cost) ?: 0).put("taxRateBps", percentToBps(l.tax) ?: 0)
+                            .put("supplierCode", l.code.ifBlank { JSONObject.NULL }).put("note", l.note.trim().ifBlank { JSONObject.NULL }))
                     }
+                    val ex = JSONArray()
+                    extras.filter { it.label.isNotBlank() && it.value.isNotBlank() }.forEach { ex.put(JSONObject().put("label", it.label.trim()).put("value", it.value.trim())) }
+                    fun opt(s: String): Any = s.trim().ifBlank { JSONObject.NULL }
+                    val body = JSONObject().put("requestId", newRequestId())
+                        .put("billNo", billNo.trim()).put("billDate", billDate).put("receivedOn", receivedOn).put("dueDate", opt(dueDate))
+                        .put("invoiceType", invoiceType).put("supplierRef", opt(supplierRef)).put("transporter", opt(transporter)).put("lrNo", opt(lrNo))
+                        .put("lrDate", opt(lrDate)).put("freightTerms", opt(freightTerms)).put("ewayBillNo", opt(eway)).put("irn", opt(irn))
+                        .put("freightPaise", freightP).put("otherPaise", otherP).put("roundOffPaise", roundP)
+                        .put("amountPaise", rupeesToPaise(amount) ?: 0).put("notes", opt(notes)).put("extra", ex).put("lines", arr)
                     run {
-                        done = submit("/purchase-orders/receive", JSONObject().put("requestId", newRequestId()).put("poId", o.optString("id"))
-                            .put("billNo", billNo.trim()).put("billDate", billDate).put("amountPaise", rupeesToPaise(amount) ?: 0)
-                            .put("notes", notes.trim().ifBlank { JSONObject.NULL }).put("lines", arr))
-                        session.message = "Delivery saved"
+                        done = if (o != null) submit("/purchase-orders/receive", body.put("poId", o.optString("id")))
+                        else submit("/purchase-bills/direct", body.put("supplierId", supplier!!.optString("id")).put("addToStock", addToStock)
+                            .put("locationId", if (addToStock) locationId else JSONObject.NULL))
+                        session.message = "Bill saved"
                     }
                 }
             }
@@ -935,25 +1140,43 @@ private fun ReceivePage(
     }
     if (picking) BookPicker(session, emptyList(), onDismiss = { picking = false }) { b, _ ->
         val id = b.optString("id")
-        if (lines.none { it.bookId == id }) lines.add(RecvLine(id, b.txt("title"), b.txt("language"), 0, 0, 0, 1))
+        if (lines.none { it.bookId == id }) lines.add(RecvLine(id, b.txt("title"), "${b.txt("language")} • ${b.txt("sku")}", 0, 0, "", 1, ""))
+    }
+    if (addingItem) ItemDialog(onDismiss = { addingItem = false }) { name, uom, hsn, t, cost ->
+        if (lines.none { it.bookId == null && it.title.equals(name, ignoreCase = true) }) lines.add(RecvLine(null, name, "Other item • $uom", 0, 0, cost, 1, t, uom, hsn))
+        addingItem = false
     }
 }
 
 @Composable
-private fun RecvLineRow(l: RecvLine) {
+private fun RecvLineRow(l: RecvLine, taxed: Boolean, onRemove: (() -> Unit)?) {
     val off = l.billed != l.good || l.damaged > 0
     Surface(
         Modifier.fillMaxWidth().padding(vertical = 5.dp), shape = RoundedCornerShape(16.dp),
         color = if (off) Saffron.copy(alpha = 0.06f) else Color.White, border = BorderStroke(0.8.dp, if (off) Saffron.copy(alpha = 0.5f) else GoldSoft)
     ) {
         Column(Modifier.padding(10.dp)) {
-            Text(l.title, color = Navy, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            Text(if (l.ordered == 0) "${l.language} • not on the order" else "${l.language} • ordered ${l.ordered}" + if (l.already > 0) ", ${l.already} came before" else "",
-                color = if (l.ordered == 0) Saffron else Muted2, style = MaterialTheme.typography.labelSmall)
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text(l.title, color = Navy, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text(
+                        listOf(l.sub, if (l.ordered == 0) "not on the order" else "ordered ${l.ordered}" + if (l.already > 0) ", ${l.already} came before" else "")
+                            .filter { it.isNotBlank() }.joinToString(" • "),
+                        color = if (l.ordered == 0) Saffron else Muted2, style = MaterialTheme.typography.labelSmall
+                    )
+                }
+                if (onRemove != null) Box(Modifier.size(32.dp).clip(CircleShape).bouncyClick(onClick = onRemove), contentAlignment = Alignment.Center) {
+                    Icon(Icons.Filled.Delete, contentDescription = "Remove", tint = Muted2, modifier = Modifier.size(18.dp))
+                }
+            }
             Row(Modifier.fillMaxWidth().padding(top = 6.dp), horizontalArrangement = Arrangement.SpaceBetween) {
                 CountStepper("On bill", l.billed) { v -> if (l.good == l.billed - l.damaged) l.good = (v - l.damaged).coerceAtLeast(0); l.billed = v }
                 CountStepper("Good", l.good) { l.good = it }
                 CountStepper("Damaged", l.damaged) { v -> if (l.good + l.damaged == l.billed) l.good = (l.billed - v).coerceAtLeast(0); l.damaged = v }
+            }
+            Row(Modifier.padding(top = 4.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                RoyalField(l.cost, { v -> l.cost = decimalOnly(v) }, "₹ each", Modifier.weight(1f), keyboard = KeyboardType.Decimal)
+                if (taxed) RoyalField(l.tax, { v -> l.tax = decimalOnly(v) }, "GST %", Modifier.width(84.dp), keyboard = KeyboardType.Decimal)
             }
             AnimatedVisibility(off, enter = expandVertically() + fadeIn(), exit = shrinkVertically() + fadeOut()) {
                 Column {
@@ -972,6 +1195,7 @@ private fun RecvLineRow(l: RecvLine) {
         }
     }
 }
+
 
 // ---------------------------------------------------------------- Suppliers
 
@@ -1014,13 +1238,14 @@ private fun SuppliersList(suppliers: List<JSONObject>, buyer: Boolean, onOpen: (
 @Composable
 private fun SupplierPage(
     session: LiveSession, id: String, buyer: Boolean, run: (suspend () -> Unit) -> Unit, submit: suspend (String, JSONObject) -> JSONObject, reloadKey: Int,
-    onBack: () -> Unit, onEdit: (JSONObject) -> Unit, onOrder: (String) -> Unit, onNewOrder: () -> Unit, onPay: (String?) -> Unit, onChanged: () -> Unit
+    onBack: () -> Unit, onEdit: (JSONObject) -> Unit, onOrder: (String) -> Unit, onNewOrder: () -> Unit, onPay: (String?) -> Unit, onRecordBill: () -> Unit, onChanged: () -> Unit
 ) {
     var detail by remember { mutableStateOf<JSONObject?>(null) }
     var local by remember { mutableIntStateOf(0) }
     var adding by remember { mutableStateOf(false) }
     var voiding by remember { mutableStateOf<JSONObject?>(null) }
     var tab by rememberSaveable { mutableIntStateOf(0) }
+    val context = LocalContext.current
     LaunchedEffect(id, reloadKey, local) { run { detail = JSONObject(request("/suppliers/$id", session.token)) } }
     val d = detail
     Column(Modifier.fillMaxSize()) {
@@ -1036,20 +1261,58 @@ private fun SupplierPage(
                     sub = if (s.optBoolean("active", true)) null else "Switched off: no new orders",
                     figures = listOf("Billed" to formatRupees(s.optLong("billed_paise")), "Paid" to formatRupees(s.optLong("paid_paise")), "On order" to formatRupees(s.optLong("open_order_paise"))))
             }
+            if (s.optLong("overdue_paise") > 0) item {
+                Surface(Modifier.fillMaxWidth(), shape = RoundedCornerShape(14.dp), color = Danger.copy(alpha = 0.08f), border = BorderStroke(0.8.dp, Danger.copy(alpha = 0.4f))) {
+                    Text("${formatRupees(s.optLong("overdue_paise"))} is past its pay-by date", color = Danger, fontWeight = FontWeight.Bold, modifier = Modifier.padding(12.dp))
+                }
+            }
             if (buyer) item {
-                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    GoldPill("New order", Icons.Filled.Add, Modifier.weight(1f), enabled = s.optBoolean("active", true), onClick = onNewOrder)
-                    GoldPill("Record payment", Icons.Filled.Payments, Modifier.weight(1f)) { onPay(null) }
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        GoldPill("New order", Icons.Filled.Add, Modifier.weight(1f), enabled = s.optBoolean("active", true), onClick = onNewOrder)
+                        GoldPill("Record payment", Icons.Filled.Payments, Modifier.weight(1f)) { onPay(null) }
+                    }
+                    IconPill(Icons.AutoMirrored.Filled.ReceiptLong, "Record a bill without an order", enabled = s.optBoolean("active", true), onClick = onRecordBill)
                 }
             }
             item { RoyalSegmented(listOf("Details", "Books ${d.optJSONArray("books")?.length() ?: 0}", "Bills", "Payments"), tab, { tab = it }) }
             when (tab) {
-                0 -> item {
-                    RoyalPanel("Contact and bank", icon = Icons.Filled.AccountBalance) {
-                        listOf("Contact" to s.txt("contact_person"), "Phone" to s.txt("phone"), "Email" to s.txt("email"), "GSTIN" to s.txt("gstin"), "Address" to s.txt("address"),
-                            "Account name" to s.txt("bank_account_name"), "Account no." to s.txt("bank_account_number"), "IFSC" to s.txt("bank_ifsc"), "Bank" to s.txt("bank_name"),
-                            "UPI" to s.txt("upi_id"), "Notes" to s.txt("notes")).filter { it.second.isNotBlank() }.forEach { (k, v) -> KeyValue(k, v) }
-                        if (s.txt("bank_account_number").isBlank() && s.txt("upi_id").isBlank()) Text("No bank details yet: tap Edit to add them.", color = Saffron, style = MaterialTheme.typography.bodySmall)
+                0 -> {
+                    item {
+                        RoyalPanel("Buying from them", icon = Icons.Filled.LocalShipping) {
+                            val plan = s.optInt("plan_lead_days", -1)
+                            val learned = s.optInt("learned_lead_days", -1)
+                            KeyValue("Usually arrives in", if (plan >= 0) "$plan days" else "not known yet", bold = true)
+                            Text(
+                                when {
+                                    learned >= 0 -> "Learned from ${s.optInt("deliveries")} deliveries (approval → checked in)."
+                                    s.optInt("lead_time_days", -1) >= 0 -> "Your estimate. The app learns the real number from deliveries."
+                                    plan >= 0 -> "From the dates on their bills (sent → checked in)."
+                                    else -> "Type an estimate in Edit; the app learns from deliveries."
+                                }, color = Muted2, style = MaterialTheme.typography.labelSmall
+                            )
+                            s.optInt("transit_days", -1).takeIf { it >= 0 }?.let { KeyValue("On the road (sent → checked in)", "$it days") }
+                            KeyValue("Pay within", s.optInt("payment_terms_days").let { if (it == 0) "On receipt" else "$it days" })
+                            KeyValue("Supplies", when (s.txt("supplies")) { "other" -> "Other goods"; "both" -> "Books and other goods"; else -> "Books" })
+                        }
+                    }
+                    item {
+                        RoyalPanel("Contact and GST", icon = Icons.Filled.Storefront) {
+                            listOf("Group" to s.txt("group_name"), "Contact" to s.txt("contact_person"), "Phone" to s.txt("phone"), "Email" to s.txt("email"),
+                                "Website" to s.txt("website"), "Address" to s.txt("address"), "GSTIN" to s.txt("gstin"),
+                                "State" to listOf(s.txt("state_name"), s.txt("state_code")).filter { it.isNotBlank() }.joinToString(" • "),
+                                "PAN" to s.txt("pan"), "MSME" to s.txt("msme_no"), "LUT" to s.txt("lut_no")).filter { it.second.isNotBlank() }.forEach { (k, v) -> KeyValue(k, v) }
+                            s.optJSONArray("extra").objs().forEach { x -> KeyValue(x.txt("label"), x.txt("value")) }
+                            s.txt("notes").takeIf { it.isNotBlank() }?.let { Text(it, color = Muted2, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(top = 6.dp)) }
+                        }
+                    }
+                    item {
+                        RoyalPanel("Bank (for paying them)", icon = Icons.Filled.AccountBalance) {
+                            listOf("Account name" to s.txt("bank_account_name"), "Account no." to s.txt("bank_account_number"), "IFSC" to s.txt("bank_ifsc"),
+                                "Bank" to s.txt("bank_name"), "Branch" to s.txt("bank_branch"), "UPI" to s.txt("upi_id")).filter { it.second.isNotBlank() }.forEach { (k, v) -> KeyValue(k, v) }
+                            if (s.txt("bank_account_number").isBlank() && s.txt("upi_id").isBlank()) Text("No bank details yet: tap Edit to add them.", color = Saffron, style = MaterialTheme.typography.bodySmall)
+                            else Text("Before the first payment, check these against the paper bill.", color = Muted2, style = MaterialTheme.typography.labelSmall)
+                        }
                     }
                 }
                 1 -> {
@@ -1082,16 +1345,26 @@ private fun SupplierPage(
                             Row(verticalAlignment = Alignment.CenterVertically) {
                                 Column(Modifier.weight(1f)) {
                                     Text("Bill ${b.txt("bill_no")} • ${b.txt("grn_label")}", color = Navy, fontWeight = FontWeight.SemiBold)
-                                    Text(prettyDate(b.txt("bill_date")) + " • " + b.txt("po_label"), color = Muted2, style = MaterialTheme.typography.labelSmall)
+                                    Text(listOf(prettyDate(b.txt("bill_date")), b.txt("po_label").ifBlank { "no order" },
+                                        b.txt("due_date").takeIf { it.isNotBlank() && b.optLong("due_paise") > 0 }?.let { "pay by " + prettyDate(it) } ?: "")
+                                        .filter { it.isNotBlank() }.joinToString(" • "), color = Muted2, style = MaterialTheme.typography.labelSmall)
                                 }
                                 Column(horizontalAlignment = Alignment.End) {
                                     Text(formatRupees(b.optLong("amount_paise")), color = Navy, fontWeight = FontWeight.Bold)
                                     val due = b.optLong("due_paise")
-                                    Text(if (due <= 0) "Paid" else "${formatRupees(due)} due", color = if (due <= 0) Success else Saffron, style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold)
+                                    Text(when { due <= 0 -> "Paid"; b.optBoolean("overdue") -> "${formatRupees(due)} overdue"; else -> "${formatRupees(due)} due" },
+                                        color = when { due <= 0 -> Success; b.optBoolean("overdue") -> Danger; else -> Saffron }, style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold)
                                 }
                             }
-                            Row(Modifier.padding(top = 6.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                IconPill(Icons.AutoMirrored.Filled.ReceiptLong, "Open order") { onOrder(b.optString("po_id")) }
+                            Row(Modifier.padding(top = 6.dp).horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                IconPill(Icons.Filled.Share, "3 copies") {
+                                    run {
+                                        val r = JSONObject(request("/purchase-bills/${b.optString("id")}", session.token))
+                                        PurchasePdf.share(context, PurchasePdf.grnPdf(context, r.getJSONObject("supplier"), r.optJSONObject("order"), r.getJSONObject("bill")),
+                                            b.txt("grn_label") + " " + s.txt("name"))
+                                    }
+                                }
+                                if (b.txt("po_id").isNotBlank()) IconPill(Icons.AutoMirrored.Filled.ReceiptLong, "Open order") { onOrder(b.optString("po_id")) }
                                 if (buyer && b.optLong("due_paise") > 0) IconPill(Icons.Filled.Payments, "Pay", Success) { onPay(b.optString("id")) }
                             }
                         }
@@ -1153,30 +1426,79 @@ private fun PaymentRow(p: JSONObject, showSupplier: Boolean, canVoid: Boolean, o
 
 @Composable
 private fun SupplierDialog(s: JSONObject, onDismiss: () -> Unit, onSave: (JSONObject) -> Unit) {
-    val fields = listOf(
-        "name" to "Supplier name", "contact_person" to "Contact person", "phone" to "Phone", "email" to "Email", "gstin" to "GSTIN (optional)",
-        "address" to "Address", "bank_account_name" to "Account holder name", "bank_account_number" to "Account number",
-        "bank_ifsc" to "IFSC (like HDFC0001234)", "bank_name" to "Bank name", "upi_id" to "UPI ID (optional)", "notes" to "Notes"
+    // One field: database column, request key, label, keyboard.
+    data class F(val col: String, val key: String, val label: String, val kb: KeyboardType = KeyboardType.Text, val multi: Boolean = false)
+    val sections = listOf(
+        "Who they are" to listOf(
+            F("name", "name", "Supplier name"), F("group_name", "groupName", "Group (e.g. Bhaktivedanta Book Trust)"),
+            F("contact_person", "contactPerson", "Contact person"), F("phone", "phone", "Phone", KeyboardType.Phone),
+            F("email", "email", "Email", KeyboardType.Email), F("website", "website", "Website (optional)"), F("address", "address", "Address", multi = true)
+        ),
+        "GST and registrations" to listOf(
+            F("gstin", "gstin", "GSTIN (15 characters, optional)"), F("pan", "pan", "PAN (filled from the GSTIN)"),
+            F("msme_no", "msmeNo", "MSME / Udyam no. (optional)"), F("lut_no", "lutNo", "LUT no. (optional)")
+        ),
+        "Bank (for paying them)" to listOf(
+            F("bank_account_name", "bankAccountName", "Account holder name"), F("bank_account_number", "bankAccountNumber", "Account number", KeyboardType.Number),
+            F("bank_ifsc", "bankIfsc", "IFSC (like HDFC0001234)"), F("bank_name", "bankName", "Bank name"), F("bank_branch", "bankBranch", "Branch"),
+            F("upi_id", "upiId", "UPI ID (optional)")
+        ),
     )
-    val keys = mapOf("contact_person" to "contactPerson", "bank_account_name" to "bankAccountName", "bank_account_number" to "bankAccountNumber",
-        "bank_ifsc" to "bankIfsc", "bank_name" to "bankName", "upi_id" to "upiId")
-    val values = remember { mutableStateListOf(*fields.map { s.txt(it.first) }.toTypedArray()) }
+    val all = sections.flatMap { it.second }
+    val values = remember { mutableStateMapOf<String, String>().apply { all.forEach { put(it.col, s.txt(it.col)) } } }
+    var notes by remember { mutableStateOf(s.txt("notes")) }
+    var supplies by remember { mutableStateOf(s.txt("supplies").ifBlank { "books" }) }
+    var terms by remember { mutableStateOf(if (s.has("payment_terms_days")) s.optInt("payment_terms_days").toString() else "") }
+    var lead by remember { mutableStateOf(s.optInt("lead_time_days", -1).takeIf { it >= 0 }?.toString() ?: "") }
     var active by remember { mutableStateOf(s.optBoolean("active", true)) }
-    val ifsc = values[fields.indexOfFirst { it.first == "bank_ifsc" }].trim()
+    val extras = remember { mutableStateListOf<ExtraRow>().apply { s.optJSONArray("extra").objs().forEach { add(ExtraRow(it.txt("label"), it.txt("value"))) } } }
+    val ifsc = values["bank_ifsc"].orEmpty().trim()
     val ifscOk = ifsc.isEmpty() || Regex("^[A-Za-z]{4}0[A-Za-z0-9]{6}$").matches(ifsc)
-    RoyalDialog(if (s.has("id")) "Edit supplier" else "New supplier", values[0].ifBlank { "Who sends us books?" }, onDismiss = onDismiss,
-        confirm = "Save", confirmEnabled = values[0].isNotBlank() && ifscOk, onConfirm = {
-            val body = JSONObject().put("name", values[0].trim()).put("active", active)
-            fields.drop(1).forEachIndexed { i, (k, _) -> body.put(keys[k] ?: k, values[i + 1].trim().let { if (k == "bank_ifsc") it.uppercase() else it }) }
+    val gstin = values["gstin"].orEmpty().trim().uppercase()
+    val gstOk = gstin.isEmpty() || Regex("^\\d{2}[A-Z]{5}\\d{4}[A-Z][1-9A-Z]Z[0-9A-Z]$").matches(gstin)
+    val daysOk = listOf(terms, lead).all { it.isBlank() || (it.toIntOrNull() ?: -1) in 0..365 }
+    val name = values["name"].orEmpty()
+    RoyalDialog(if (s.has("id")) "Edit supplier" else "New supplier", name.ifBlank { "Who sends us goods?" }, onDismiss = onDismiss,
+        confirm = "Save", confirmEnabled = name.isNotBlank() && ifscOk && gstOk && daysOk, onConfirm = {
+            val body = JSONObject().put("active", active).put("supplies", supplies).put("notes", notes.trim())
+            all.forEach { f -> body.put(f.key, values[f.col].orEmpty().trim().let { if (f.col in setOf("bank_ifsc", "gstin", "pan")) it.uppercase() else it }) }
+            body.put("paymentTermsDays", terms.toIntOrNull() ?: 0).put("leadTimeDays", lead.toIntOrNull() ?: JSONObject.NULL)
+            val ex = JSONArray()
+            extras.filter { it.label.isNotBlank() && it.value.isNotBlank() }.forEach { ex.put(JSONObject().put("label", it.label.trim()).put("value", it.value.trim())) }
+            body.put("extra", ex)
             if (s.has("id")) body.put("id", s.optString("id"))
             onSave(body)
         }) {
-        fields.forEachIndexed { i, (k, label) ->
-            if (k == "bank_account_name") Text("Bank details (for paying them)", color = Navy, fontFamily = FontFamily.Serif, fontWeight = FontWeight.Bold, modifier = Modifier.padding(top = 6.dp))
-            RoyalField(values[i], { values[i] = it }, label, keyboard = when (k) { "phone" -> KeyboardType.Phone; "email" -> KeyboardType.Email; "bank_account_number" -> KeyboardType.Number; else -> KeyboardType.Text },
-                singleLine = k != "address" && k != "notes")
-            if (k == "bank_ifsc" && !ifscOk) Text("IFSC has 11 letters: 4 letters, 0, then 6 letters or numbers", color = Danger, style = MaterialTheme.typography.labelSmall)
+        sections.forEach { (heading, fields) ->
+            Text(heading, color = Navy, fontFamily = FontFamily.Serif, fontWeight = FontWeight.Bold, modifier = Modifier.padding(top = 6.dp))
+            fields.forEach { f ->
+                RoyalField(values[f.col].orEmpty(), { values[f.col] = it }, f.label, keyboard = f.kb, singleLine = !f.multi)
+                if (f.col == "gstin" && !gstOk) Text("GSTIN has 15 characters, like 37AAATI0017P2ZL", color = Danger, style = MaterialTheme.typography.labelSmall)
+                if (f.col == "gstin" && gstOk && gstin.length == 15) Text("State code ${gstin.take(2)}: " + if (gstin.take(2) == "37") "same state, CGST + SGST" else "other state, IGST", color = Muted2, style = MaterialTheme.typography.labelSmall)
+                if (f.col == "bank_ifsc" && !ifscOk) Text("IFSC has 11 letters: 4 letters, 0, then 6 letters or numbers", color = Danger, style = MaterialTheme.typography.labelSmall)
+            }
         }
+        Text("Buying from them", color = Navy, fontFamily = FontFamily.Serif, fontWeight = FontWeight.Bold, modifier = Modifier.padding(top = 6.dp))
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            listOf("books" to "Books", "other" to "Other goods", "both" to "Both").forEach { (k, label) -> RoyalToggle(label, supplies == k) { supplies = k } }
+        }
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            RoyalField(terms, { v -> terms = v.filter { it.isDigit() }.take(3) }, "Pay within (days)", Modifier.weight(1f), keyboard = KeyboardType.Number)
+            RoyalField(lead, { v -> lead = v.filter { it.isDigit() }.take(3) }, "Usually arrives in (days)", Modifier.weight(1f), keyboard = KeyboardType.Number)
+        }
+        Text("0 days = pay on receipt. Arrival days are your estimate until the app learns them from deliveries.", color = Muted2, style = MaterialTheme.typography.labelSmall)
+        Text("Special details on their bills", color = Navy, fontFamily = FontFamily.Serif, fontWeight = FontWeight.Bold, modifier = Modifier.padding(top = 6.dp))
+        extras.forEach { x ->
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                RoyalField(x.label, { x.label = it }, "Name (e.g. VAT TIN)", Modifier.weight(1f))
+                RoyalField(x.value, { x.value = it }, "Value", Modifier.weight(1.3f))
+                Box(Modifier.size(32.dp).clip(CircleShape).bouncyClick { extras.remove(x) }, contentAlignment = Alignment.Center) {
+                    Icon(Icons.Filled.Delete, contentDescription = "Remove", tint = Muted2, modifier = Modifier.size(18.dp))
+                }
+            }
+        }
+        IconPill(Icons.Filled.Add, "Add a detail") { extras.add(ExtraRow()) }
+        RoyalField(notes, { notes = it }, "Notes", singleLine = false)
         if (s.has("id")) RoyalSwitchRow("Active", "Switched-off suppliers can't get new orders", active) { active = it }
     }
 }

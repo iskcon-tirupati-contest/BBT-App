@@ -132,6 +132,87 @@ test('RazorpayX: payouts naming the supplier are recorded automatically, others 
   assert.equal(s.paid_paise, 107000);
 });
 
+test('supplier GST details: GSTIN fills state and PAN; bad GSTIN refused; extra columns kept', async () => {
+  const r = await ok(post('/suppliers/save', {
+    requestId: rid(), name: 'Bag Works', gstin: '33agtpr2242q1zp', supplies: 'other', paymentTermsDays: 15, leadTimeDays: 19,
+    msmeNo: 'UDYAM-TN-00-0000000', extra: [{ label: 'VAT TIN', value: '123' }, { label: '', value: 'dropped' }],
+  }, S.ba));
+  S.bags = r.supplierId;
+  const s = (await ok(get(`/suppliers/${S.bags}`, S.ba))).supplier;
+  assert.equal(s.gstin, '33AGTPR2242Q1ZP');
+  assert.equal(s.state_code, '33');
+  assert.equal(s.state_name, 'Tamil Nadu');
+  assert.equal(s.pan, 'AGTPR2242Q');
+  assert.equal(s.plan_lead_days, 19);
+  assert.deepEqual(s.extra, [{ label: 'VAT TIN', value: '123' }]);
+  await status(post('/suppliers/save', { requestId: rid(), name: 'Bad GST', gstin: '33AGTPR2242Q1Z' }, S.ba), 400);
+  // Same state as ours (Andhra Pradesh, 37) → CGST + SGST later.
+  S.local = (await ok(post('/suppliers/save', { requestId: rid(), name: 'Local Printer', gstin: '37AAATI0017P2ZL', supplies: 'both' }, S.ba))).supplierId;
+});
+
+test('items that are not books: ordered, received with GST and freight, never touch book stock', async () => {
+  const lines = [{ itemName: 'Oxford jute bag', uom: 'Nos', hsn: '42021250', taxRateBps: 500, quantity: 100, unitCostPaise: 9000 }];
+  const po = (await ok(post('/purchase-orders/save', { requestId: rid(), supplierId: S.bags, locationId: S.godown, lines }, S.ba))).poId;
+  await status(post('/purchase-orders/save', { requestId: rid(), supplierId: S.bags, locationId: S.godown, lines: [...lines, { ...lines[0], itemName: 'OXFORD JUTE BAG' }] }, S.ba), 400);
+  await ok(post('/purchase-orders/submit', { requestId: rid(), poId: po }, S.ba));
+  await ok(post('/purchase-orders/decide', { requestId: rid(), poId: po, approve: true }, S.admin));
+  const order = await ok(get(`/purchase-orders/${po}`, S.ba));
+  assert.equal(order.order.total_paise, 945000);
+  const before = await qtyAt(S.godown, S.b1);
+  const r = await ok(post('/purchase-orders/receive', {
+    requestId: rid(), poId: po, billNo: '145/2026-27', billDate: istDay(-19), receivedOn: istDay(), invoiceType: 'tax_invoice',
+    transporter: 'VRL', lrNo: 'LR1', lrDate: istDay(-18), freightTerms: 'paid', freightPaise: 33000, roundOffPaise: -50,
+    extra: [{ label: 'e-Way bill', value: '581803167207' }],
+    lines: [{ itemName: 'oxford jute bag', billedQty: 100, receivedQty: 100, taxRateBps: 500 }],
+  }, S.ba));
+  assert.equal(r.status, 'received');
+  assert.equal(r.goodsPaise, 900000);
+  assert.equal(r.taxPaise, 45000);
+  assert.equal(r.amountPaise, 900000 + 45000 + 33000 - 50);
+  assert.equal(r.unitsAdded, 0);
+  assert.equal(r.dueDate, istDay(-19 + 15));
+  assert.equal(await qtyAt(S.godown, S.b1), before);
+  const bill = (await ok(get(`/purchase-bills/${r.billId}`, S.ba))).bill;
+  assert.equal(bill.igst_paise, 45000); // Tamil Nadu → IGST
+  assert.equal(bill.lines[0].title, 'oxford jute bag');
+  assert.equal(bill.transporter, 'VRL');
+  const s = (await ok(get(`/suppliers/${S.bags}`, S.ba))).supplier;
+  assert.equal(s.transit_days, 18);   // dispatch → checked in
+  assert.equal(s.learned_lead_days, 0); // approved today, checked in today
+  await assertLedgerInvariant();
+});
+
+test('bills without an order: old bill (no stock) and a small buy into stock; CGST + SGST for our state', async () => {
+  const before = await qtyAt(S.godown, S.b2);
+  const old = await ok(post('/purchase-bills/direct', {
+    requestId: rid(), supplierId: S.local, billNo: 'OLD-1', billDate: istDay(-60), invoiceType: 'tax_invoice', addToStock: false,
+    lines: [{ itemName: 'Pamphlet 10x7', uom: 'Nos', taxRateBps: 1800, billedQty: 1000, receivedQty: 1000, unitCostPaise: 212 }],
+  }, S.ba));
+  assert.equal(old.amountPaise, 212000 + 38160);
+  const ob = (await ok(get(`/purchase-bills/${old.billId}`, S.ba))).bill;
+  assert.equal(ob.kind, 'direct');
+  assert.equal(ob.po_label, null);
+  assert.equal(ob.cgst_paise, 19080);
+  assert.equal(ob.sgst_paise, 19080);
+  assert.equal(ob.overdue, true); // terms 0 days, 60 days ago, unpaid
+  await status(post('/purchase-bills/direct', { requestId: rid(), supplierId: S.local, billNo: 'X-2', billDate: istDay(), addToStock: true,
+    lines: [{ bookId: S.b2, billedQty: 1, receivedQty: 1 }] }, S.ba), 400); // stock needs a godown
+  const buy = await ok(post('/purchase-bills/direct', {
+    requestId: rid(), supplierId: S.local, locationId: S.godown, billNo: 'BOS-7', billDate: istDay(), invoiceType: 'bill_of_supply', addToStock: true,
+    lines: [{ bookId: S.b2, billedQty: 4, receivedQty: 4, unitCostPaise: 30000, taxRateBps: 1800, supplierCode: 'ENG215' }],
+  }, S.ba));
+  assert.equal(buy.taxPaise, 0); // bill of supply: no GST even if a rate is typed
+  assert.equal(buy.unitsAdded, 4);
+  assert.equal(await qtyAt(S.godown, S.b2), before + 4);
+  const d = await ok(get(`/suppliers/${S.local}`, S.ba));
+  assert.equal(d.books.find(b => b.book_id === S.b2).supplier_code, 'ENG215');
+  assert.ok(d.supplier.overdue_paise >= 250160);
+  assert.ok((await ok(get('/purchasing/summary', S.ba))).overdue_bills >= 1);
+  await status(post('/purchase-bills/direct', { requestId: rid(), supplierId: S.local, billNo: 'F', billDate: istDay(), receivedOn: istDay(2),
+    lines: [{ itemName: 'x', billedQty: 1, receivedQty: 1 }] }, S.ba), 400); // checked in tomorrow?
+  await assertLedgerInvariant();
+});
+
 test('cancel and close rules', async () => {
   const lines = [{ bookId: S.b1, quantity: 4, unitCostPaise: 15000 }];
   const a = (await ok(post('/purchase-orders/save', { requestId: rid(), supplierId: S.sup, locationId: S.godown, lines }, S.ba))).poId;
