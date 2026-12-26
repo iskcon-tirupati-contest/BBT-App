@@ -9,7 +9,7 @@ and list them. Do not change how a feature works.
 
 ## "release" (after each change)
 1. **Check.** Run all backend tests on the temporary test database (`backend/test/run-local.sh`), then
-   `./gradlew assembleDailyRelease`. Both must pass before anything goes live.
+   `./gradlew assembleProdRelease`. Both must pass before anything goes live.
 2. **Commit** every change under `backend/src backend/migrations backend/test web app docs/handoff`.
    Always leave alone: `CLAUDE.md`, `.kotlin/`, `backend/uploads/`, `docs/meeting/`, `docs/blessing/`, `data/`.
 3. **Push** `main` to `iskcon-tirupati-contest/BBT-App`. No force push. First check the unpushed commits for keys,
@@ -18,15 +18,21 @@ and list them. Do not change how a feature works.
    Back up the production database, deploy the backend and web admin from the pushed commit, then
    `npm ci && npm run build && npm run migrate && pm2 restart bbt-api`.
    `/health` must be ok and show the newest file in `backend/migrations/`.
-5. **Phone.** Always after the server: `adb install -r app/build/outputs/apk/daily/release/app-daily-release.apk`
-   ("BBT Daily", `com.iskcon.bbt.daily`, live server). Open it and confirm it starts.
-   Never uninstall or clear any BBT app: it may hold sales that are not synced.
+5. **Phone.** Always after the server: `adb install -r app/build/outputs/apk/prod/release/app-prod-release.apk`
+   (`com.iskcon.bbt`, the only BBT app). Open it and confirm it starts and shows the new version.
+   If it is refused with a signature mismatch, the phone still has the Play Store copy: stop and tell the user to
+   uninstall it by hand. Never uninstall or clear the app yourself: it may hold sales that are not synced.
 6. **Report:** tests, commit id, server deployed or skipped, migration, health, app on phone, any problem.
 
 ## "end of day" (once, for the Play Store)
 1. Do the full "release" above if anything is not live yet.
 2. Raise `versionCode` by 1 in `app/build.gradle.kts` (and `versionName` if the user gives one). Commit and push.
 3. `./gradlew bundleProdRelease`. Check the signature and give the user the `.aab` path. The user uploads it.
+
+## One app only
+There is one app, `com.iskcon.bbt`. The user's own phone runs the directly installed build (upload-key signature), so the
+Play Store cannot update it; every other phone gets the app from the Play Store. The short-lived "BBT Daily" app
+(`com.iskcon.bbt.daily`) is gone and must not be built again.
 
 ## For whoever writes the code
 The Play Store app is updated only at the end of the day, so sellers can be one version behind the server.

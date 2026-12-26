@@ -34,15 +34,6 @@ android {
             buildConfigField("String", "API_BASE", "\"https://api.krishnacontest.org\"")
             buildConfigField("String", "ENV", "\"prod\"")
         }
-        // "BBT Daily": live server, own app id, so it installs directly by adb beside the Play Store copy.
-        create("daily") {
-            dimension = "env"
-            applicationIdSuffix = ".daily"
-            versionNameSuffix = "-daily"
-            resValue("string", "app_name", "BBT Daily")
-            buildConfigField("String", "API_BASE", "\"https://api.krishnacontest.org\"")
-            buildConfigField("String", "ENV", "\"daily\"")
-        }
         create("staging") {
             dimension = "env"
             applicationIdSuffix = ".staging"
