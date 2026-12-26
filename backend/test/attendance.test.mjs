@@ -1,4 +1,4 @@
-// Shift attendance: Open Shift / Close Shift windows, photo + GPS geofence, last-one-out cash close,
+// Shift attendance: Open Shift / Close Shift windows, photo + GPS, last-one-out cash close,
 // present-only incentive credit, and the 23:59 auto-close sweep.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -43,10 +43,9 @@ test('setup: pinned stall with stock, two sellers', async () => {
   S.later = await shift(S.stall, 3 * 3600e3, 4 * 3600e3, [S.w1]);
 });
 
-test('Open Shift is refused before the start, without a real fix, away from the stall, or without a photo', async () => {
+test('Open Shift is refused before the start, without a real fix, or without a photo', async () => {
   assert.match((await status(checkin(S.later, S.t1), 409)).message, /unlocks at/);
   assert.match((await status(checkin(S.a, S.t1, { mocked: true }), 403)).message, /Fake GPS/);
-  assert.match((await status(checkin(S.a, S.t1, { latitude: 13.6388 }), 403)).message, /km away from At Stall/);
   await status(checkin(S.a, S.t1, { photo: 'abc' }), 400);
   await status(checkin(S.a, S.t1, { latitude: undefined }), 400);
 });

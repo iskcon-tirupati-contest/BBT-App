@@ -9,7 +9,8 @@
 //   The first member to open also opens the stall shift (selling starts); the last member to close counts the
 //   cash and closes the stall shift. If the previous shift at the stall is still open, the next one opens when
 //   it closes.
-//   GPS          must be a real fix (mock locations refused) and inside the stall's radius when the stall is pinned.
+//   GPS          must be a real fix (mock locations refused). Distance to the stall pin is still recorded.
+//                Stall radius refusal is temporarily off, so Open/Close Shift works away from the stall.
 import { Body, Controller, Get, Post, Headers, Param, Query, Res, BadRequestException, ConflictException, ForbiddenException, NotFoundException } from '@nestjs/common';
 import { randomUUID } from 'node:crypto';
 import { mkdirSync, writeFileSync, readFileSync, existsSync } from 'node:fs';
@@ -144,16 +145,10 @@ function metres(lat1: number, lng1: number, lat2: number, lng2: number) {
   return 2 * R * Math.asin(Math.sqrt(a));
 }
 
-/** Distance to the stall pin (null if not pinned); refuses fixes clearly outside the radius. */
+/** Distance to the stall pin (null if not pinned). Radius refusal is temporarily off. */
 function checkFence(stall: any, fix: Fix): number | null {
   if (stall.latitude === null || stall.longitude === null) return null;
-  const d = metres(fix.lat, fix.lng, stall.latitude, stall.longitude);
-  const slack = Math.min(fix.accuracy ?? 50, 100);
-  if (d > stall.geofence_m + slack) {
-    const far = d >= 1000 ? `${(d / 1000).toFixed(1)} km` : `${Math.round(d)} m`;
-    throw new ForbiddenException(`You are ${far} away from ${stall.name}. Be at the stall to open or close your shift.`);
-  }
-  return Math.round(d);
+  return Math.round(metres(fix.lat, fix.lng, stall.latitude, stall.longitude));
 }
 
 const fmtTime = (iso: string) => new Date(iso).toLocaleTimeString('en-IN', { timeZone: 'Asia/Kolkata', hour: 'numeric', minute: '2-digit' });
