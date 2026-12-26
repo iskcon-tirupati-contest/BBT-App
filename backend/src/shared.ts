@@ -29,12 +29,15 @@ export async function assertCanSeeSale(a: Actor, sale: { seller_id: string; loca
   if (!ok) throw new ForbiddenException();
 }
 
-/** Units of each book still returnable on a sale (sold minus already returned). */
-export async function returnable(c: PoolClient | typeof pool, saleId: string): Promise<Map<string, { sold: number; returned: number; price: number; title: string }>> {
-  const rows = (await c.query(`SELECT l.book_id, l.quantity, l.price_paise, l.title_snapshot,
+/**
+ * Units of each book still returnable on a sale (sold minus already returned). price is the book's normal (minimum) price:
+ * the extra paid at the maximum price went to free offers or donation and is not refunded. charged is what was billed.
+ */
+export async function returnable(c: PoolClient | typeof pool, saleId: string): Promise<Map<string, { sold: number; returned: number; price: number; charged: number; title: string }>> {
+  const rows = (await c.query(`SELECT l.book_id, l.quantity, l.price_paise, COALESCE(l.base_price_paise, l.price_paise) AS base_paise, l.title_snapshot,
       COALESCE((SELECT SUM(rl.quantity) FROM sale_return_lines rl JOIN sale_returns r ON r.id=rl.return_id WHERE r.sale_id=l.sale_id AND rl.book_id=l.book_id),0)::int AS returned
     FROM sale_lines l WHERE l.sale_id=$1 ORDER BY l.book_id`, [saleId])).rows;
-  return new Map(rows.map((r: any) => [r.book_id, { sold: r.quantity, returned: r.returned, price: r.price_paise, title: r.title_snapshot }]));
+  return new Map(rows.map((r: any) => [r.book_id, { sold: r.quantity, returned: r.returned, price: r.base_paise, charged: r.price_paise, title: r.title_snapshot }]));
 }
 
 export async function saleDetailFor(a: Actor, id: string) {
@@ -44,9 +47,10 @@ export async function saleDetailFor(a: Actor, id: string) {
   if (!s) throw new NotFoundException('Unknown sale');
   await assertCanSeeSale(a, s);
   const left = await returnable(pool, id);
-  const lines = (await pool.query(`SELECT book_id AS "bookId",quantity,price_paise AS "pricePaise",title_snapshot AS title,
+  const lines = (await pool.query(`SELECT book_id AS "bookId",quantity,price_paise AS "pricePaise",COALESCE(base_price_paise,price_paise) AS "basePricePaise",title_snapshot AS title,
       (quantity::bigint*price_paise) AS "lineTotalPaise" FROM sale_lines WHERE sale_id=$1 ORDER BY title_snapshot`, [id])).rows
     .map((l: any) => ({ ...l, lineTotalPaise: num(l.lineTotalPaise), returnedQty: left.get(l.bookId)?.returned ?? 0 }));
+  const offers = (await pool.query(`SELECT book_id AS "bookId",quantity,price_paise AS "pricePaise",title_snapshot AS title FROM sale_offer_lines WHERE sale_id=$1 ORDER BY title_snapshot`, [id])).rows;
   const pays = (await pool.query('SELECT method,amount_paise,qr_code_id,razorpay_payment_id FROM sale_payments WHERE sale_id=$1 ORDER BY method', [id])).rows
     .map((p: any) => ({ method: p.method, amountPaise: num(p.amount_paise), qrCodeId: p.qr_code_id, razorpayPaymentId: p.razorpay_payment_id }));
   const returns = (await pool.query(`SELECT r.id, r.refund_method AS "refundMethod", r.refund_paise AS "refundPaise", r.reason, r.created_at AS "createdAt", w.username AS "by",
@@ -58,7 +62,9 @@ export async function saleDetailFor(a: Actor, id: string) {
     seller: s.display_name || s.username, paymentMethod: s.payment_method, shiftId: s.shift_id, createdAt: s.created_at,
     clientCreatedAt: s.client_created_at, voidedAt: s.voided_at, voidReason: s.void_reason, grossPaise: num(s.gross_paise), discountPaise: num(s.discount_paise),
     discountReason: s.discount_reason ?? null, totalPaise: num(s.gross_paise) - num(s.discount_paise),
-    returnedPaise: returns.reduce((t: number, r: any) => t + r.refundPaise, 0), lines, payments: pays, payment: pays[0] ?? null, returns,
+    returnedPaise: returns.reduce((t: number, r: any) => t + r.refundPaise, 0), lines, offers,
+    offerPoolPaise: num(s.offer_pool_paise), offerValuePaise: num(s.offer_value_paise), donationPaise: num(s.donation_paise),
+    customerName: s.customer_name ?? null, customerPhone: s.customer_phone ?? null, payments: pays, payment: pays[0] ?? null, returns,
   };
 }
 

@@ -214,6 +214,10 @@ private fun SaleActions(
         "List ${formatRupees(detail.optLong("grossPaise"))} − discount ${formatRupees(detail.optLong("discountPaise"))}" +
             detail.optString("discountReason").takeIf { it.isNotBlank() && it != "null" }?.let { " ($it)" }.orEmpty()
     )
+    val free = detail.optJSONArray("offers")
+    if (free != null && free.length() > 0) Muted("Free: " + (0 until free.length()).joinToString(", ") { i -> free.getJSONObject(i).let { "${it.optString("title")} × ${it.optInt("quantity")}" } })
+    if (detail.optLong("donationPaise") > 0) Muted("Includes donation ${formatRupees(detail.optLong("donationPaise"))}")
+    detail.optString("customerName").takeIf { it.isNotBlank() && it != "null" }?.let { Muted("Customer: $it") }
     val pays = detail.optJSONArray("payments")
     if (pays != null && pays.length() > 1) Muted((0 until pays.length()).joinToString(" + ") { i ->
         pays.getJSONObject(i).let { "${it.optString("method").uppercase()} ${formatRupees(it.optLong("amountPaise"))}" }

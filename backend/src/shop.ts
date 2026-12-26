@@ -193,7 +193,7 @@ export class ShopApi {
   @Get('books')
   async books(@Query() q: any) {
     const loc = await shopLocation();
-    const where: string[] = ['price_paise > 0'];
+    const where: string[] = ['price_paise > 0', '(NOT offer_item OR available > 0)']; // posters and other offer items only when really stocked online
     const args: any[] = [loc];
     if (typeof q.q === 'string' && q.q.trim()) {
       // Diacritics and hyphens are ignored on both sides, so "bhagavad gita" finds "Bhagavad-gītā".
@@ -211,7 +211,7 @@ export class ShopApi {
     } as Record<string, string>)[q.sort] || 'shop_featured DESC, sold DESC, title';
     const size = Math.min(Math.max(Number.parseInt(q.pageSize, 10) || 24, 1), 60);
     const page = Math.max(Number.parseInt(q.page, 10) || 1, 1);
-    const base = `WITH c AS (SELECT b.id, b.title, b.language, b.edition, b.isbn, b.sku, b.cover_id, b.description, b.shop_featured,
+    const base = `WITH c AS (SELECT b.id, b.title, b.language, b.edition, b.isbn, b.sku, b.cover_id, b.description, b.shop_featured, b.offer_item,
         ${PRICE('b')} AS price_paise,
         coalesce((SELECT s.quantity FROM stock s WHERE s.location_id=$1 AND s.book_id=b.id),0) AS available,
         coalesce((SELECT sum(l.quantity) FROM shop_order_lines l JOIN shop_orders o ON o.id=l.order_id WHERE l.book_id=b.id AND o.stock_taken),0)

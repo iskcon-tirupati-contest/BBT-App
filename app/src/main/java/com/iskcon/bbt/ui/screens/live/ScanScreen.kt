@@ -99,7 +99,7 @@ data class ScanResult(val good: Boolean, val text: String, val row: JSONObject?,
  * handed to [onCode] (the Sell tab adds it to the cart) and the result card shows what was added.
  */
 @Composable
-fun ScanScreen(result: ScanResult?, cartBooks: Int, cartTotal: String, onCode: (String) -> Unit, onClose: () -> Unit) {
+fun ScanScreen(result: ScanResult?, cartBooks: Int, cartTotal: String, offerLeft: String? = null, onCode: (String) -> Unit, onClose: () -> Unit) {
     val context = LocalContext.current
     var granted by remember { mutableStateOf(ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED) }
     var asked by remember { mutableStateOf(false) }
@@ -122,7 +122,7 @@ fun ScanScreen(result: ScanResult?, cartBooks: Int, cartTotal: String, onCode: (
             verticalAlignment = Alignment.CenterVertically
         ) {
             IconButton(onClick = onClose) { Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back", tint = Color.White) }
-            Text("Scan Book", color = Color.White, style = MaterialTheme.typography.titleLarge, fontFamily = FontFamily.Serif, modifier = Modifier.weight(1f))
+            Text(if (offerLeft != null) "Scan offer item" else "Scan Book", color = Color.White, style = MaterialTheme.typography.titleLarge, fontFamily = FontFamily.Serif, modifier = Modifier.weight(1f))
             IconButton(enabled = camera?.cameraInfo?.hasFlashUnit() == true, onClick = {
                 torch = !torch
                 camera?.cameraControl?.enableTorch(torch)
@@ -135,13 +135,13 @@ fun ScanScreen(result: ScanResult?, cartBooks: Int, cartTotal: String, onCode: (
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             AnimatedVisibility(visible = result != null, enter = slideInVertically { it / 2 } + fadeIn(), exit = fadeOut()) {
-                result?.let { r -> ScanResultCard(r) }
+                result?.let { r -> ScanResultCard(r, if (offerLeft != null) "Free item added" else "Book added") }
             }
             if (result == null) Surface(color = Color.Black.copy(alpha = 0.55f), shape = RoundedCornerShape(50)) {
                 Text("Point the camera at the book's barcode", color = Color.White, modifier = Modifier.padding(horizontal = 18.dp, vertical = 10.dp))
             }
             SaffronButton(
-                text = if (cartBooks > 0) "Review cart • $cartBooks ${if (cartBooks == 1) "book" else "books"} • $cartTotal" else "Done",
+                text = if (offerLeft != null) "Done • $offerLeft left in offers" else if (cartBooks > 0) "Review cart • $cartBooks ${if (cartBooks == 1) "book" else "books"} • $cartTotal" else "Done",
                 enabled = true, onClick = onClose, icon = Icons.Filled.CheckCircle
             )
         }
@@ -149,12 +149,12 @@ fun ScanScreen(result: ScanResult?, cartBooks: Int, cartTotal: String, onCode: (
 }
 
 @Composable
-private fun ScanResultCard(r: ScanResult) {
+private fun ScanResultCard(r: ScanResult, added: String) {
     Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(10.dp)) {
         Surface(color = Color.Black.copy(alpha = 0.6f), shape = RoundedCornerShape(50)) {
             Row(Modifier.padding(horizontal = 16.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
                 Icon(if (r.good) Icons.Filled.CheckCircle else Icons.Filled.Error, contentDescription = null, tint = if (r.good) Success else Danger)
-                Text(if (r.good) "  Book added" else "  " + r.text, color = Color.White, fontWeight = FontWeight.SemiBold)
+                Text(if (r.good) "  $added" else "  " + r.text, color = Color.White, fontWeight = FontWeight.SemiBold)
             }
         }
         val row = r.row ?: return@Column

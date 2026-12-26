@@ -14,17 +14,40 @@ import { pool, uuid, qty, auth, admin, access, location, move, operation, tx, nu
 import type { Actor, PoolClient } from './core';
 import { settleShopByRazorpayOrder } from './shop';
 
-export type SaleLine = { book: string; q: number };
+/** max = the customer pays the title's maximum price; the extra goes to free offers and donation. */
+export type SaleLine = { book: string; q: number; max?: boolean };
+export type OfferLine = { book: string; q: number };
 
 /** Validates [{bookId, quantity}] (max 100), sorted by book so row locks are taken in a stable order. */
 export function parseSaleLines(v: any): SaleLine[] {
   if (!Array.isArray(v) || !v.length || v.length > 100) throw new BadRequestException('lines must have 1-100 entries');
-  const lines = v.map((x: any) => ({ book: uuid(x?.bookId), q: qty(x?.quantity) })).sort((x, y) => x.book.localeCompare(y.book));
+  const lines = v.map((x: any) => {
+    if (x?.priceChoice !== undefined && !['min', 'max'].includes(x.priceChoice)) throw new BadRequestException('priceChoice must be min or max');
+    return { book: uuid(x?.bookId), q: qty(x?.quantity), ...(x?.priceChoice === 'max' ? { max: true } : {}) } as SaleLine;
+  }).sort((x, y) => x.book.localeCompare(y.book));
   if (new Set(lines.map(l => l.book)).size !== lines.length) throw new BadRequestException('Duplicate book');
   return lines;
 }
 
-const PRICE_AT = `SELECT b.title, COALESCE((SELECT p.price_paise FROM product_prices p JOIN price_lists pl ON pl.id=p.price_list_id
+/** Free offer items [{bookId, quantity}] (max 50, may be empty). */
+export function parseOffers(v: any): OfferLine[] {
+  if (v === undefined || v === null) return [];
+  if (!Array.isArray(v) || v.length > 50) throw new BadRequestException('offers must have 0-50 entries');
+  const lines = v.map((x: any) => ({ book: uuid(x?.bookId), q: qty(x?.quantity) })).sort((x, y) => x.book.localeCompare(y.book));
+  if (new Set(lines.map(l => l.book)).size !== lines.length) throw new BadRequestException('Duplicate offer item');
+  return lines;
+}
+
+/** Optional customerName and customerPhone (Indian mobile, stored as 10 digits). */
+export function parseCustomer(b: any): { name: string | null; phone: string | null } {
+  const name = typeof b?.customerName === 'string' ? b.customerName.trim().slice(0, 100) : '';
+  const digits = b?.customerPhone === undefined || b?.customerPhone === null ? '' : String(b.customerPhone).replace(/\D/g, '');
+  const phone = digits.length === 12 && digits.startsWith('91') ? digits.slice(2) : digits;
+  if (phone && !/^[6-9]\d{9}$/.test(phone)) throw new BadRequestException('Mobile number must be 10 digits');
+  return { name: name || null, phone: phone || null };
+}
+
+const PRICE_AT = `SELECT b.title, b.max_price_paise, COALESCE((SELECT p.price_paise FROM product_prices p JOIN price_lists pl ON pl.id=p.price_list_id
   WHERE p.book_id=b.id AND pl.name='STANDARD' AND pl.active AND p.effective_from<=$2 ORDER BY p.effective_from DESC LIMIT 1), b.price_paise) AS price_paise
   FROM books b WHERE b.id=$1 AND b.active`;
 
@@ -37,11 +60,51 @@ function istToday(): string {
  * Selling price for a book. Uses IST "today", not shift.business_date — overnight open shifts
  * would otherwise keep yesterday's price until the shift is closed (cart showed new, EMI charged old).
  */
-async function priced(c: PoolClient, book: string, _asOfDate?: any): Promise<{ title: string; price: number }> {
+async function priced(c: PoolClient, book: string, _asOfDate?: any): Promise<{ title: string; price: number; max: number | null }> {
   const r = (await c.query(PRICE_AT, [book, istToday()])).rows[0];
   if (!r) throw new BadRequestException('Invalid book');
   if (!Number.isSafeInteger(r.price_paise) || r.price_paise <= 0) throw new BadRequestException('Selling price not configured for ' + r.title);
-  return { title: r.title, price: r.price_paise };
+  return { title: r.title, price: r.price_paise, max: r.max_price_paise > r.price_paise ? r.max_price_paise : null };
+}
+
+type Quote = {
+  items: { book: string; q: number; title: string; base: number; price: number }[];
+  offers: { book: string; q: number; title: string; price: number }[];
+  gross: number; pool: number; offerValue: number;
+};
+
+/**
+ * Prices a cart. pool is the extra paid by choosing maximum prices; offers (free items, at their normal price) must fit
+ * inside it. checkPool is off only when settling a Razorpay payment, where it was already checked before the QR.
+ */
+async function quoteCart(c: PoolClient, lines: SaleLine[], offers: OfferLine[], asOf: any, checkPool = true): Promise<Quote> {
+  const r: Quote = { items: [], offers: [], gross: 0, pool: 0, offerValue: 0 };
+  for (const x of lines) {
+    const b = await priced(c, x.book, asOf);
+    if (x.max && b.max === null) throw new ConflictException(`Maximum price of ${b.title} was changed; refresh and try again`);
+    const price = x.max ? b.max! : b.price;
+    r.items.push({ book: x.book, q: x.q, title: b.title, base: b.price, price });
+    r.gross += x.q * price;
+    r.pool += x.q * (price - b.price);
+  }
+  for (const x of offers) {
+    const b = await priced(c, x.book, asOf);
+    r.offers.push({ book: x.book, q: x.q, title: b.title, price: b.price });
+    r.offerValue += x.q * b.price;
+  }
+  if (!Number.isSafeInteger(r.gross) || r.gross <= 0 || r.gross > 2147483647) throw new BadRequestException('Invalid sale total');
+  if (checkPool && r.offerValue > r.pool) throw new BadRequestException(`Offers are worth ₹${(r.offerValue / 100).toFixed(2)} but only ₹${(r.pool / 100).toFixed(2)} is available`);
+  return r;
+}
+
+/** Stall stock must cover what is sold and given free (the same title can be both). Used before showing a Razorpay QR. */
+async function assertInStock(c: PoolClient, locationId: string, quote: Quote) {
+  const need = new Map<string, { q: number; title: string }>();
+  for (const x of [...quote.items, ...quote.offers]) need.set(x.book, { q: (need.get(x.book)?.q ?? 0) + x.q, title: x.title });
+  for (const [book, n] of need) {
+    const have = (await c.query('SELECT quantity FROM stock WHERE location_id=$1 AND book_id=$2', [locationId, book])).rows[0]?.quantity ?? 0;
+    if (have < n.q) throw new ConflictException(`Only ${have} in stock: ${n.title}`);
+  }
 }
 
 /** Locks the open shift and checks the seller is a member. */
@@ -128,22 +191,29 @@ export async function insertSale(c: PoolClient, a: Actor, p: {
   qrCodeId?: string | null; razorpayPaymentId?: string | null; expectedTotal?: number; cashPaise?: number; clientCreatedAt?: Date | null;
   /** Whole-sale discount; discountMaxPct is the seller's limit (Razorpay settle passes 100: checked at QR start). */
   discountPaise?: number; discountReason?: string | null; discountMaxPct?: number;
+  /** Free items paid from the maximum-price extra, and the customer's optional name and mobile. */
+  offers?: OfferLine[]; offersChecked?: boolean; customer?: { name: string | null; phone: string | null };
 }): Promise<number> {
   const shift = await openShiftFor(c, a.id, p.locationId, p.shiftId);
   if (p.qrCodeId && !(await c.query("SELECT 1 FROM payment_qr_codes WHERE id=$1 AND location_id=$2 AND purpose='books' AND active_from<=now() AND (active_until IS NULL OR active_until>now())", [p.qrCodeId, p.locationId])).rowCount)
     throw new BadRequestException('Invalid stall QR');
   const discount = p.discountPaise ?? 0;
-  await c.query('INSERT INTO sales(id,location_id,seller_id,payment_method,shift_id,client_created_at,discount_paise,discount_reason) VALUES($1,$2,$3,$4,$5,$6,$7,$8)',
-    [p.id, p.locationId, a.id, p.method, p.shiftId, p.clientCreatedAt ?? null, discount, discount > 0 ? p.discountReason ?? null : null]);
-  let gross = 0;
-  for (const x of p.lines) {
-    const book = await priced(c, x.book, shift.business_date);
+  const quote = await quoteCart(c, p.lines, p.offers ?? [], shift.business_date, !p.offersChecked);
+  const total = applyDiscount(quote.gross, discount, p.discountMaxPct ?? 0);
+  // Extra money the customer really left with us: what is over after free items and any discount.
+  const donation = Math.max(0, quote.pool - quote.offerValue - discount);
+  await c.query(`INSERT INTO sales(id,location_id,seller_id,payment_method,shift_id,client_created_at,discount_paise,discount_reason,
+      offer_pool_paise,offer_value_paise,donation_paise,customer_name,customer_phone) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13)`,
+    [p.id, p.locationId, a.id, p.method, p.shiftId, p.clientCreatedAt ?? null, discount, discount > 0 ? p.discountReason ?? null : null,
+      quote.pool, quote.offerValue, donation, p.customer?.name ?? null, p.customer?.phone ?? null]);
+  for (const x of quote.items) {
     await move(c, a, p.locationId, x.book, -x.q, 'sale', p.id);
-    await c.query('INSERT INTO sale_lines VALUES($1,$2,$3,$4,$5)', [p.id, x.book, x.q, book.price, book.title]);
-    gross += x.q * book.price;
+    await c.query('INSERT INTO sale_lines(sale_id,book_id,quantity,price_paise,title_snapshot,base_price_paise) VALUES($1,$2,$3,$4,$5,$6)', [p.id, x.book, x.q, x.price, x.title, x.base]);
   }
-  if (!Number.isSafeInteger(gross) || gross <= 0) throw new BadRequestException('Invalid sale total');
-  const total = applyDiscount(gross, discount, p.discountMaxPct ?? 0);
+  for (const x of quote.offers) {
+    await move(c, a, p.locationId, x.book, -x.q, 'sale', p.id);
+    await c.query('INSERT INTO sale_offer_lines(sale_id,book_id,quantity,price_paise,title_snapshot) VALUES($1,$2,$3,$4,$5)', [p.id, x.book, x.q, x.price, x.title]);
+  }
   if (p.expectedTotal !== undefined && total !== p.expectedTotal) throw new ConflictException(`Price changed: paid ${p.expectedTotal}, cart now ${total} paise`);
   const pay = 'INSERT INTO sale_payments(sale_id,method,amount_paise,qr_code_id,razorpay_payment_id) VALUES($1,$2,$3,$4,$5)';
   if (p.method === 'mixed') {
@@ -237,13 +307,14 @@ export async function settleOrder(orderId: string, pay: Payment) {
     if (pay.amount !== num(o.amount_paise)) { await review(`Paid ${pay.amount} paise, expected ${o.amount_paise}`); return o; }
     await c.query('SAVEPOINT sale');
     try {
-      const lines: SaleLine[] = o.lines.map((l: any) => ({ book: l.book, q: l.q }));
+      const lines: SaleLine[] = o.lines.map((l: any) => ({ book: l.book, q: l.q, max: !!l.max }));
       const cash = num(o.cash_paise);
       const method: PayMethod = cash > 0 ? 'mixed' : o.channel === 'emi_link' ? 'emi' : 'upi';
       await insertSale(c, { id: o.seller_id, role: 'seller' }, {
         id: o.id, locationId: o.location_id, shiftId: o.shift_id, method, lines,
         razorpayPaymentId: pay.id, expectedTotal: pay.amount + cash, cashPaise: cash,
         discountPaise: num(o.discount_paise), discountReason: o.discount_reason, discountMaxPct: 100,
+        offers: o.offers ?? [], offersChecked: true, customer: { name: o.customer_name, phone: o.customer_phone },
       });
       await c.query('RELEASE SAVEPOINT sale');
       await c.query("UPDATE razorpay_orders SET status='paid', sale_id=id, razorpay_payment_id=$2, paid_amount_paise=$3, updated_at=now() WHERE id=$1", [orderId, pay.id, pay.amount]);
@@ -367,25 +438,20 @@ export class CheckoutApi {
     // Mixed: the customer pays cashPaise in cash; the QR is for the rest. Cash is recorded only when the QR is paid.
     const cash = b.cashPaise === undefined || b.cashPaise === null ? 0 : b.cashPaise;
     if (!Number.isSafeInteger(cash) || cash < 0) throw new BadRequestException('Invalid cashPaise');
-    const disc = parseDiscount(b);
+    const disc = parseDiscount(b), offers = parseOffers(b.offers), customer = parseCustomer(b);
     if (!razorpayEnabled()) throw new ServiceUnavailableException('Razorpay is not configured');
     return operation(a, b, 'razorpayStart', async (c, id) => {
       await access(c, a, l, ['seller', 'stall_manager']);
       const shift = await openShiftFor(c, a.id, l, sid);
-      let total = 0;
-      for (const x of lines) {
-        const book = await priced(c, x.book, shift.business_date);
-        const have = (await c.query('SELECT quantity FROM stock WHERE location_id=$1 AND book_id=$2', [l, x.book])).rows[0]?.quantity ?? 0;
-        if (have < x.q) throw new ConflictException(`Only ${have} in stock: ${book.title}`);
-        total += x.q * book.price;
-      }
-      total = applyDiscount(total, disc.discountPaise, discountMaxPct(a.role));
+      const quote = await quoteCart(c, lines, offers, shift.business_date);
+      await assertInStock(c, l, quote);
+      const total = applyDiscount(quote.gross, disc.discountPaise, discountMaxPct(a.role));
       if (cash >= total) throw new BadRequestException('Cash part must be less than the total; use cash payment instead');
       const upi = total - cash;
       const stall = (await c.query('SELECT name FROM locations WHERE id=$1', [l])).rows[0].name;
       const expires = new Date(Date.now() + ORDER_MINUTES * 60000);
-      await c.query('INSERT INTO razorpay_orders(id,location_id,shift_id,seller_id,lines,amount_paise,expires_at,cash_paise,discount_paise,discount_reason,channel) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)',
-        [id, l, sid, a.id, JSON.stringify(lines), upi, expires, cash, disc.discountPaise, disc.discountReason, 'upi_qr']);
+      await c.query('INSERT INTO razorpay_orders(id,location_id,shift_id,seller_id,lines,amount_paise,expires_at,cash_paise,discount_paise,discount_reason,channel,offers,customer_name,customer_phone) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14)',
+        [id, l, sid, a.id, JSON.stringify(lines), upi, expires, cash, disc.discountPaise, disc.discountReason, 'upi_qr', JSON.stringify(offers), customer.name, customer.phone]);
       const qr = await rzp('POST', '/v1/payments/qr_codes', {
         type: 'upi_qr', name: `BBT ${stall}`.slice(0, 40), usage: 'single_use', fixed_amount: true, payment_amount: upi,
         description: `Books order ${id}`, close_by: Math.floor(expires.getTime() / 1000), notes: { order_id: id },
@@ -408,30 +474,24 @@ export class CheckoutApi {
   async emiStart(@Headers('authorization') h: string, @Body() b: any) {
     const a = await auth(h);
     const l = uuid(b.locationId), sid = uuid(b.shiftId), lines = parseSaleLines(b.lines);
-    const disc = parseDiscount(b);
+    const disc = parseDiscount(b), offers = parseOffers(b.offers), customer = parseCustomer(b);
     if (!razorpayEnabled()) throw new ServiceUnavailableException('Razorpay is not configured');
     return operation(a, b, 'razorpayEmiStart', async (c, id) => {
       await access(c, a, l, ['seller', 'stall_manager']);
       const shift = await openShiftFor(c, a.id, l, sid);
-      let total = 0;
-      for (const x of lines) {
-        const book = await priced(c, x.book, shift.business_date);
-        const have = (await c.query('SELECT quantity FROM stock WHERE location_id=$1 AND book_id=$2', [l, x.book])).rows[0]?.quantity ?? 0;
-        if (have < x.q) throw new ConflictException(`Only ${have} in stock: ${book.title}`);
-        total += x.q * book.price;
-      }
-      total = applyDiscount(total, disc.discountPaise, discountMaxPct(a.role));
+      const quote = await quoteCart(c, lines, offers, shift.business_date);
+      await assertInStock(c, l, quote);
+      const total = applyDiscount(quote.gross, disc.discountPaise, discountMaxPct(a.role));
       const min = emiMinPaise();
       if (total < min) throw new BadRequestException(`EMI needs at least ₹${(min / 100).toFixed(0)} (this cart is ₹${(total / 100).toFixed(2)})`);
       const stall = (await c.query('SELECT name FROM locations WHERE id=$1', [l])).rows[0].name;
       // Payment Links on this Razorpay account require customer.name and expire_by ≥ 15 minutes.
-      const customerName = (typeof b.customerName === 'string' ? b.customerName.trim() : '').slice(0, 50) || 'Walk-in customer';
-      const customerContact = (typeof b.customerPhone === 'string' ? b.customerPhone.replace(/\D/g, '') : '').slice(-10);
+      const customerName = customer.name?.slice(0, 50) || 'Walk-in customer';
       const expires = new Date(Date.now() + Math.max(ORDER_MINUTES, 16) * 60000);
-      await c.query('INSERT INTO razorpay_orders(id,location_id,shift_id,seller_id,lines,amount_paise,expires_at,cash_paise,discount_paise,discount_reason,channel) VALUES($1,$2,$3,$4,$5,$6,$7,0,$8,$9,$10)',
-        [id, l, sid, a.id, JSON.stringify(lines), total, expires, disc.discountPaise, disc.discountReason, 'emi_link']);
-      const customer: Record<string, string> = { name: customerName };
-      if (customerContact.length === 10) customer.contact = `+91${customerContact}`;
+      await c.query('INSERT INTO razorpay_orders(id,location_id,shift_id,seller_id,lines,amount_paise,expires_at,cash_paise,discount_paise,discount_reason,channel,offers,customer_name,customer_phone) VALUES($1,$2,$3,$4,$5,$6,$7,0,$8,$9,$10,$11,$12,$13)',
+        [id, l, sid, a.id, JSON.stringify(lines), total, expires, disc.discountPaise, disc.discountReason, 'emi_link', JSON.stringify(offers), customer.name, customer.phone]);
+      const payer: Record<string, string> = { name: customerName };
+      if (customer.phone) payer.contact = `+91${customer.phone}`;
       const link = await rzp('POST', '/v1/payment_links', {
         amount: total,
         currency: 'INR',
@@ -439,7 +499,7 @@ export class CheckoutApi {
         expire_by: Math.floor(expires.getTime() / 1000),
         reference_id: id.replace(/-/g, '').slice(0, 40),
         description: `Books EMI · ${stall}`.slice(0, 2048),
-        customer,
+        customer: payer,
         notify: { sms: false, email: false },
         reminder_enable: false,
         notes: { order_id: id, channel: 'emi' },

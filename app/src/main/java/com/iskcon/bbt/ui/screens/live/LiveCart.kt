@@ -30,6 +30,7 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.CallSplit
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.CardGiftcard
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.CreditCard
 import androidx.compose.material.icons.filled.DeleteOutline
@@ -77,6 +78,7 @@ import com.iskcon.bbt.ui.theme.Saffron
 import com.iskcon.bbt.ui.theme.SaffronDeep
 import com.iskcon.bbt.ui.theme.SaffronSoft
 import com.iskcon.bbt.ui.theme.Success
+import org.json.JSONObject
 
 /** How the customer pays for the cart. */
 internal enum class PayMode { None, Cash, Upi, Mixed, Emi }
@@ -88,14 +90,14 @@ private val discountReasons = listOf("Bulk purchase", "Devotee", "Damaged copy",
  * a discount card and the bill. The pay panel sits under it ([CheckoutPanel]).
  */
 @Composable
-internal fun CartReview(session: LiveSession, onAddMore: () -> Unit, onScanMore: () -> Unit) {
+internal fun CartReview(session: LiveSession, onAddMore: () -> Unit, onScanMore: () -> Unit, onScanOffer: () -> Unit) {
     var confirmClear by remember { mutableStateOf(false) }
     val books = session.cart.sumOf { it.quantity }
 
     Row(verticalAlignment = Alignment.CenterVertically) {
         IconButton(onClick = onAddMore) { Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back to books", tint = Navy) }
         Column(Modifier.weight(1f)) {
-            Text("Your cart", style = MaterialTheme.typography.titleLarge, color = Navy)
+            Text("Checkout", style = MaterialTheme.typography.titleLarge, color = Navy)
             Muted("$books ${if (books == 1) "book" else "books"} • ${session.cart.size} ${if (session.cart.size == 1) "title" else "titles"}")
         }
         TextButton(onClick = { confirmClear = true }) { Text("Clear", color = Danger) }
@@ -122,13 +124,19 @@ internal fun CartReview(session: LiveSession, onAddMore: () -> Unit, onScanMore:
             },
             onMore = {
                 val i = session.cart.indexOfFirst { it.bookId == line.bookId }
-                if (i >= 0) { val l = session.cart[i]; if (l.quantity < l.stockQty) session.cart[i] = l.copy(quantity = l.quantity + 1) }
+                if (i >= 0) { val l = session.cart[i]; if (l.quantity + session.offerQty(l.bookId) < l.stockQty) session.cart[i] = l.copy(quantity = l.quantity + 1) }
             },
-            onRemove = { session.cart.removeAll { it.bookId == line.bookId } }
+            onRemove = { session.cart.removeAll { it.bookId == line.bookId } },
+            onPrice = { max ->
+                val i = session.cart.indexOfFirst { it.bookId == line.bookId }
+                if (i >= 0) session.cart[i] = session.cart[i].copy(useMax = max)
+            }
         )
     }
 
     DiscountCard(session)
+    if (session.cart.any { it.hasRange }) OffersCard(session, onScanOffer)
+    CustomerCard(session)
     BillSummary(session)
     Spacer(Modifier.height(4.dp))
 
@@ -142,7 +150,7 @@ internal fun CartReview(session: LiveSession, onAddMore: () -> Unit, onScanMore:
 }
 
 @Composable
-private fun CartLineCard(line: CartLine, modifier: Modifier, onLess: () -> Unit, onMore: () -> Unit, onRemove: () -> Unit) {
+private fun CartLineCard(line: CartLine, modifier: Modifier, onLess: () -> Unit, onMore: () -> Unit, onRemove: () -> Unit, onPrice: (Boolean) -> Unit) {
     Card(
         modifier.fillMaxWidth().animateContentSize(),
         shape = RoundedCornerShape(18.dp),
@@ -177,6 +185,14 @@ private fun CartLineCard(line: CartLine, modifier: Modifier, onLess: () -> Unit,
                 }
                 if (line.quantity >= line.stockQty) Text("Max stock", style = MaterialTheme.typography.labelSmall, color = Danger)
             }
+        }
+        if (line.hasRange) Row(
+            Modifier.padding(start = 12.dp, end = 12.dp, bottom = 12.dp).horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically
+        ) {
+            RoyalChip("Min ${formatRupees(line.minPaise)}", !line.useMax) { onPrice(false) }
+            RoyalChip("Max ${formatRupees(line.maxPaise)}", line.useMax) { onPrice(true) }
+            if (line.useMax) Text("+${formatRupees(line.extraPaise)} offers", color = Success, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold)
         }
     }
 }
@@ -260,6 +276,103 @@ private fun DiscountCard(session: LiveSession) {
     }
 }
 
+/**
+ * Free items paid from the extra at maximum prices: default offers (poster, magazine) first, then anything scanned or
+ * picked from the stall's stock that still fits. What is not used becomes a donation.
+ */
+@Composable
+private fun OffersCard(session: LiveSession, onScan: () -> Unit) {
+    val pool = session.offerPoolPaise
+    val left = session.offerLeftPaise
+    var browse by remember { mutableStateOf(false) }
+    val stall = session.stallStock
+    // Default offers appear even with no stock here, so the seller sees why they can't be given.
+    val stallIds = stall.map { it.optString("book_id") }.toSet()
+    val defaults = stall.filter { it.optBoolean("offer_item") } +
+        session.books.filter { it.optBoolean("offer_item") && it.optString("id") !in stallIds }
+            .map { JSONObject(it.toString()).put("book_id", it.optString("id")).put("quantity", 0) }
+    val defaultIds = defaults.map { it.optString("book_id") }.toSet()
+    val picked = stall.filter { r -> r.optString("book_id") !in defaultIds && session.offerQty(r.optString("book_id")) > 0 }
+    Card(
+        Modifier.fillMaxWidth().animateContentSize(), shape = RoundedCornerShape(18.dp),
+        colors = CardDefaults.cardColors(containerColor = if (pool > 0) Color(0xFFFFFAEE) else Color.White),
+        border = BorderStroke(if (pool > 0) 1.dp else 0.6.dp, if (pool > 0) Gold else GoldSoft)
+    ) {
+        Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Box(Modifier.size(36.dp).clip(CircleShape).background(Brush.linearGradient(listOf(Gold, SaffronDeep))), contentAlignment = Alignment.Center) {
+                    Icon(Icons.Filled.CardGiftcard, contentDescription = null, tint = Color.White, modifier = Modifier.size(18.dp))
+                }
+                Column(Modifier.weight(1f).padding(start = 12.dp)) {
+                    Text("Available offers", color = Navy, fontWeight = FontWeight.Bold)
+                    Muted(if (pool > 0) "${formatRupees(left)} left of ${formatRupees(pool)}" else "Choose the Max price on a book to unlock free items")
+                }
+            }
+            if (pool > 0) {
+                (defaults.sortedBy { effectivePricePaise(it) } + picked).forEach { row -> OfferRow(session, row) }
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    OutlinedButton(onClick = onScan, enabled = left > 0, modifier = Modifier.weight(1f), border = BorderStroke(1.dp, GoldSoft)) {
+                        Icon(Icons.Filled.QrCodeScanner, contentDescription = null, tint = SaffronDeep, modifier = Modifier.size(18.dp))
+                        Text(" Scan item", color = Navy)
+                    }
+                    OutlinedButton(onClick = { browse = !browse }, modifier = Modifier.weight(1f), border = BorderStroke(1.dp, GoldSoft)) {
+                        Text(if (browse) "Hide list" else "Pick item", color = Navy)
+                    }
+                }
+                if (browse) {
+                    val fits = stall.filter { r ->
+                        val id = r.optString("book_id")
+                        id !in defaultIds && session.offerQty(id) == 0 && effectivePricePaise(r) in 1..left && r.optInt("quantity") > session.cartQty(id)
+                    }.sortedByDescending { effectivePricePaise(it) }.take(20)
+                    if (fits.isEmpty()) Muted("Nothing else at this stall costs ${formatRupees(left)} or less")
+                    fits.forEach { row -> OfferRow(session, row) }
+                }
+                if (session.donationPaise > 0) Text("${formatRupees(session.donationPaise)} not used will be recorded as a donation", color = Success, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium)
+            }
+        }
+    }
+}
+
+@Composable
+private fun OfferRow(session: LiveSession, row: JSONObject) {
+    val id = row.optString("book_id")
+    val price = effectivePricePaise(row)
+    val stock = row.optInt("quantity")
+    val n = session.offerQty(id)
+    val room = session.cartQty(id) + n < stock
+    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        Column(Modifier.weight(1f)) {
+            Text(row.optString("title"), color = Navy, fontWeight = FontWeight.Medium, maxLines = 2)
+            if (stock <= 0) Text("${formatRupees(price)} • no stock at this stall", color = Danger, style = MaterialTheme.typography.bodySmall)
+            else Muted("${formatRupees(price)} • ${row.optString("language")}")
+        }
+        StepButton(Icons.Filled.Remove, "Less ${row.optString("title")}", filled = false, enabled = n > 0) { session.lessOffer(id) }
+        Text("$n", style = MaterialTheme.typography.titleMedium, color = Navy, textAlign = TextAlign.Center, modifier = Modifier.width(26.dp))
+        StepButton(Icons.Filled.Add, "Add ${row.optString("title")}", filled = true, enabled = room && price in 1..session.offerLeftPaise) { session.addOffer(row) }
+    }
+}
+
+/** Optional customer name and mobile; the mobile lets the seller send the receipt on WhatsApp after the sale. */
+@Composable
+private fun CustomerCard(session: LiveSession) {
+    Card(
+        Modifier.fillMaxWidth(), shape = RoundedCornerShape(18.dp),
+        colors = CardDefaults.cardColors(containerColor = Color.White), border = BorderStroke(0.6.dp, GoldSoft)
+    ) {
+        Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text("Customer (optional)", style = MaterialTheme.typography.titleMedium, color = Navy, fontWeight = FontWeight.Bold)
+            OutlinedTextField(session.customerName, { session.customerName = it.take(100) }, label = { Text("Name") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+            OutlinedTextField(
+                session.customerPhone, { v -> session.customerPhone = v.filter { it.isDigit() }.let { d -> if (d.length == 12 && d.startsWith("91")) d.drop(2) else d.take(10) } },
+                label = { Text("Mobile number") }, prefix = { Text("+91 ") }, singleLine = true, isError = !session.customerPhoneOk,
+                supportingText = { if (!session.customerPhoneOk) Text("Enter all 10 digits, or leave it empty", color = Danger) },
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone), modifier = Modifier.fillMaxWidth()
+            )
+        }
+    }
+}
+
+/** Everything on the bill: each title, free offers, discount, donation and the grand total. */
 @Composable
 private fun BillSummary(session: LiveSession) {
     val gross = session.cartGrossPaise
@@ -269,12 +382,16 @@ private fun BillSummary(session: LiveSession) {
         colors = CardDefaults.cardColors(containerColor = Color.White), border = BorderStroke(0.6.dp, GoldSoft)
     ) {
         Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            Text("Bill details", style = MaterialTheme.typography.titleMedium, color = Navy, fontWeight = FontWeight.Bold)
+            Text("Summary", style = MaterialTheme.typography.titleMedium, color = Navy, fontWeight = FontWeight.Bold)
+            session.cart.forEach { BillRow("${it.title} (${it.language}) × ${it.quantity}", formatRupees(it.pricePaise.toLong() * it.quantity)) }
+            session.offers.forEach { BillRow("Offer: ${it.title} × ${it.quantity}", "FREE", Success) }
+            HorizontalDivider(color = GoldSoft)
             BillRow("Books total (${session.cart.sumOf { it.quantity }})", formatRupees(gross))
             if (discount > 0) BillRow("Discount", "−" + formatRupees(discount), Success)
+            if (session.donationPaise > 0) BillRow("Donation (included in the total)", formatRupees(session.donationPaise))
             HorizontalDivider(color = GoldSoft)
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Text("To pay", style = MaterialTheme.typography.titleMedium, color = Navy, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+                Text("Grand total", style = MaterialTheme.typography.titleMedium, color = Navy, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
                 if (discount > 0) Text(formatRupees(gross) + "  ", color = MaterialTheme.colorScheme.onSurfaceVariant, textDecoration = TextDecoration.LineThrough)
                 AnimatedRupees(session.cartEstimatePaise, MaterialTheme.typography.titleLarge, Navy, fontWeight = FontWeight.Bold)
             }
@@ -288,7 +405,7 @@ private fun BillSummary(session: LiveSession) {
 @Composable
 private fun BillRow(label: String, value: String, color: Color = Navy) {
     Row {
-        Text(label, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.weight(1f))
+        Text(label, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.weight(1f).padding(end = 12.dp))
         Text(value, color = color, fontWeight = FontWeight.Medium)
     }
 }

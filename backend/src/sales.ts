@@ -49,7 +49,8 @@ export class SalesApi {
       if ((await c.query('SELECT 1 FROM sale_returns WHERE sale_id=$1', [saleId])).rowCount)
         throw new ConflictException('Some books from this sale were already returned; return the rest instead of voiding');
       const lines = (await c.query('SELECT book_id, quantity FROM sale_lines WHERE sale_id=$1 ORDER BY book_id', [saleId])).rows;
-      for (const l of lines) await move(c, a, sale.location_id, l.book_id, l.quantity, 'sale_void', saleId);
+      const free = (await c.query('SELECT book_id, quantity FROM sale_offer_lines WHERE sale_id=$1 ORDER BY book_id', [saleId])).rows;
+      for (const l of [...lines, ...free]) await move(c, a, sale.location_id, l.book_id, l.quantity, 'sale_void', saleId);
       await c.query('UPDATE sales SET voided_at=now(), voided_by=$2, void_reason=$3 WHERE id=$1', [saleId, a.id, reason]);
       const total = (await c.query('SELECT COALESCE(SUM(amount_paise),0) AS t FROM sale_payments WHERE sale_id=$1', [saleId])).rows[0];
       return { id, saleId, refundPaise: num(total.t), method: sale.payment_method, restoredUnits: lines.reduce((s: number, l: any) => s + l.quantity, 0) };
@@ -83,9 +84,10 @@ export class SalesApi {
         COALESCE(SUM(r.refund_paise),0) AS refund_paise, COALESCE(SUM((SELECT SUM(quantity) FROM sale_return_lines WHERE return_id=r.id)),0)::int AS books_returned
       FROM sale_returns r WHERE ${IST_DAY('r.created_at')} BETWEEN $1::date AND $2::date AND ($3::uuid IS NULL OR r.location_id=$3)
       GROUP BY 1, r.location_id`, args)).rows;
-    // Discounts given (live sales only), by day and stall.
+    // Discounts, donations and free offer items (live sales only), by day and stall.
     const discounts = (await pool.query(`SELECT ${IST_DAY('s.created_at')}::text AS day, s.location_id,
-        COALESCE(SUM(s.discount_paise),0)::bigint AS discount_paise, count(*) FILTER (WHERE s.discount_paise > 0)::int AS discounted
+        COALESCE(SUM(s.discount_paise),0)::bigint AS discount_paise, count(*) FILTER (WHERE s.discount_paise > 0)::int AS discounted,
+        COALESCE(SUM(s.donation_paise),0)::bigint AS donation_paise, COALESCE(SUM(s.offer_value_paise),0)::bigint AS offer_value_paise
       FROM live_sales s WHERE ${where} GROUP BY 1, s.location_id`, args)).rows;
     const refundKey = (d: string, l: string) => `${d}|${l}`;
     const discountBy = new Map<string, any>(discounts.map((r: any) => [refundKey(r.day, r.location_id), r]));
@@ -98,6 +100,8 @@ export class SalesApi {
       const dd = discountBy.get(refundKey(r.day, r.location_id));
       r.discount_paise = dd ? num(dd.discount_paise) : 0;
       r.discounted = dd ? dd.discounted : 0;
+      r.donation_paise = dd ? num(dd.donation_paise) : 0;
+      r.offer_value_paise = dd ? num(dd.offer_value_paise) : 0;
     }
     const totals = byDay.reduce((t: any, r: any) => ({
       txns: t.txns + r.txns, voided: t.voided + r.voided, books: t.books + r.books,
@@ -107,6 +111,8 @@ export class SalesApi {
     totals.books_returned = refunds.reduce((t: number, r: any) => t + r.books_returned, 0);
     totals.net_paise = totals.total_paise - totals.refund_paise;
     totals.discount_paise = discounts.reduce((t: number, r: any) => t + num(r.discount_paise), 0);
+    totals.donation_paise = discounts.reduce((t: number, r: any) => t + num(r.donation_paise), 0);
+    totals.offer_value_paise = discounts.reduce((t: number, r: any) => t + num(r.offer_value_paise), 0);
     totals.discounted = discounts.reduce((t: number, r: any) => t + r.discounted, 0);
     return { from, to, locationId: loc, totals, byDay, byTitle };
   }

@@ -231,7 +231,9 @@ private fun SalesSummary(r: JSONObject) {
         sub = "${t.optInt("books")} books • ${t.optInt("txns")} sales" + (if (t.optInt("voided") > 0) " • ${t.optInt("voided")} voided" else ""),
         figures = listOf("Cash" to formatRupees(t.optLong("cash_paise")), "UPI" to formatRupees(t.optLong("upi_paise")), "Net" to formatRupees(t.optLong("net_paise", t.optLong("total_paise"))))
     )
-    if (t.optLong("discount_paise") > 0 || t.optLong("refund_paise") > 0) RoyalCard {
+    if (listOf("discount_paise", "refund_paise", "donation_paise", "offer_value_paise").any { t.optLong(it) > 0 }) RoyalCard {
+        if (t.optLong("donation_paise") > 0) KeyValue("Donations (extra from maximum price)", formatRupees(t.optLong("donation_paise")))
+        if (t.optLong("offer_value_paise") > 0) KeyValue("Free offer items given", formatRupees(t.optLong("offer_value_paise")))
         if (t.optLong("discount_paise") > 0) KeyValue("Discounts on ${t.optInt("discounted")} sales", formatRupees(t.optLong("discount_paise")))
         if (t.optLong("refund_paise") > 0) KeyValue("Returns (${t.optInt("books_returned")} books)", "−" + formatRupees(t.optLong("refund_paise")), Danger)
     }

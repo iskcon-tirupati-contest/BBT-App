@@ -326,7 +326,7 @@ route('sales', { label: 'Sales', icon: '💰', group: 'Overview', roles: ['super
         const t = r.totals;
         out.replaceChildren(
           h('div', { class: 'kpis' }, kpi('Sales', rs(t.total_paise), `${t.txns} bills`, 'good'), kpi('Cash', rs(t.cash_paise)), kpi('UPI / EMI', rs(t.upi_paise)), kpi('Books', n0(t.books)),
-            kpi('Refunds', rs(t.refund_paise), `${t.books_returned} books back`), kpi('Discounts', rs(t.discount_paise), `${t.discounted} bills`), kpi('Net', rs(t.net_paise)), kpi('Voided', t.voided, null, t.voided ? 'alert' : '')),
+            kpi('Refunds', rs(t.refund_paise), `${t.books_returned} books back`), kpi('Discounts', rs(t.discount_paise), `${t.discounted} bills`), kpi('Donations', rs(t.donation_paise || 0), `free items ${rs(t.offer_value_paise || 0)}`), kpi('Net', rs(t.net_paise)), kpi('Voided', t.voided, null, t.voided ? 'alert' : '')),
           h('div', { class: 'cols2' },
             panel('By day and stall', table(r.byDay, [['Day', x => fmtDay(x.day)], ['Stall', x => x.location_name], ['Bills', x => x.txns, 'num'], ['Books', x => x.books, 'num'], ['Cash', x => rs(x.cash_paise), 'num'], ['UPI', x => rs(x.upi_paise), 'num'], ['Net', x => rs(x.net_paise), 'num']])),
             panel('Top titles', table(r.byTitle, [['Title', x => x.title], ['Language', x => x.language], ['Books', x => x.books, 'num'], ['Amount', x => rs(x.total_paise), 'num']]))));
@@ -376,6 +376,9 @@ function saleDrawer(id) {
     return h('div', null,
       h('dl', { class: 'kv' }, h('dt', null, 'Stall'), h('dd', null, s.locationName), h('dt', null, 'Seller'), h('dd', null, s.seller), h('dt', null, 'When'), h('dd', null, fmt(s.createdAt)),
         h('dt', null, 'Payment'), h('dd', null, s.payments.map(p => `${p.method} ${rs(p.amountPaise)}`).join(' + ')), h('dt', null, 'Total'), h('dd', null, rs(s.totalPaise), s.discountPaise ? ` (discount ${rs(s.discountPaise)}${s.discountReason ? ': ' + s.discountReason : ''})` : ''),
+        s.offers?.length ? [h('dt', null, 'Free items'), h('dd', null, s.offers.map(o => `${o.title} × ${o.quantity}`).join(', '))] : null,
+        s.donationPaise ? [h('dt', null, 'Donation'), h('dd', null, `${rs(s.donationPaise)} (included in the total)`)] : null,
+        s.customerName || s.customerPhone ? [h('dt', null, 'Customer'), h('dd', null, [s.customerName, s.customerPhone].filter(Boolean).join(' · '))] : null,
         s.voidedAt ? [h('dt', null, 'Voided'), h('dd', { style: 'color:var(--bad)' }, `${fmt(s.voidedAt)} · ${s.voidReason}`)] : null,
         s.returnedPaise ? [h('dt', null, 'Returned'), h('dd', null, rs(s.returnedPaise))] : null),
       panel('Books', table(s.lines, [['Title', l => l.title], ['Qty', l => l.quantity, 'num'], ['Price', l => rs(l.pricePaise), 'num'], ['Total', l => rs(l.lineTotalPaise), 'num'], ['Returned', l => l.returnedQty || '', 'num']])),
@@ -437,6 +440,7 @@ function bookDrawer(id) {
     const after = () => { forget('books'); bookDrawer(id); reload(); };
     const f = { title: inp({ value: b.title }), language: inp({ value: b.language }), sku: inp({ value: b.sku }), isbn: inp({ value: b.isbn || '' }) };
     const price = inp({ inputmode: 'decimal', placeholder: '₹' }), from = inp({ type: 'date', value: istDay() });
+    const maxPrice = inp({ inputmode: 'decimal', placeholder: 'empty = one price', value: b.max_price_paise ? String(b.max_price_paise / 100) : '' }), offerItem = h('input', { type: 'checkbox', checked: !!b.offer_item });
     const code = inp({ placeholder: 'Scan or type a barcode' });
     const file = h('input', { type: 'file', accept: 'image/*', hidden: true });
     file.addEventListener('change', async () => {
@@ -456,9 +460,12 @@ function bookDrawer(id) {
       admin ? panel('Details', h('div', { class: 'cols2' }, field('Title', f.title), field('Language', f.language), field('SKU', f.sku), field('ISBN', f.isbn)),
         h('div', { class: 'actions' }, btn('Save details', async e => { if (await run(e.target, () => mutate('books/update', { bookId: id, title: f.title.value.trim(), language: f.language.value.trim(), sku: f.sku.value.trim(), isbn: f.isbn.value.trim() || null }), 'Saved')) after(); }),
           btn(b.active ? 'Switch off this book' : 'Switch on', async e => { if (b.active && !confirm('Switch off this book? It disappears from selling and the store.')) return; if (await run(e.target, () => mutate('books/update', { bookId: id, active: !b.active }), 'Updated')) after(); }, b.active ? 'danger' : 'ghost'))) : null,
-      panel('Price', admin ? h('div', { class: 'row' }, field('New price (₹)', price), field('From date', from), btn('Set price', async e => {
+      panel('Price', admin ? h('div', { class: 'row' }, field('New minimum price (₹)', price), field('From date', from), btn('Set price', async e => {
         if (await run(e.target, () => mutate('books/price', { bookId: id, pricePaise: toPaise(price.value), effectiveFrom: from.value }), 'Price saved')) after();
       }, 'primary')) : null,
+        admin ? h('div', { class: 'row', style: 'margin-top:10px' }, field('Maximum price (₹)', maxPrice), h('label', { class: 'chk' }, offerItem, 'Show in Available offers'), btn('Save maximum and offer', async e => {
+          if (await run(e.target, () => mutate('books/offer-setup', { bookId: id, maxPricePaise: maxPrice.value.trim() ? toPaise(maxPrice.value) : null, offerItem: offerItem.checked }), 'Saved')) after();
+        })) : null,
         h('div', { style: 'margin-top:10px' }, table(d.prices, [['From', p => fmtDay(p.effective_from)], ['Price', p => rs(p.price_paise), 'num'], ['', p => (p.upcoming ? pill('upcoming', 'info') : null)]], { empty: 'No price history' }))),
       panel('Barcodes', table(d.barcodes, [['Code', c => h('code', null, c.code)], ['Added by', c => c.added_by || (c.removable ? '—' : 'ISBN')], ['When', c => (c.created_at ? fmtDay(c.created_at) : '')],
         ['', c => (admin && c.removable ? btn('Remove', async e => { if (await run(e.target, () => mutate('barcodes/unlink', { code: c.code }), 'Barcode removed')) after(); }, 'danger sm') : null)]], { empty: 'No barcode yet' }),

@@ -22,10 +22,10 @@ export const TEST_SKU = '^TST-[0-9]+$';     // TST-001…
 
 /** Everything that is history, not setup. Nothing in the setup tables references these. */
 const HISTORY = [
-  'sale_return_lines', 'sale_returns', 'sale_payments', 'sale_lines', 'razorpay_orders', 'sales',
+  'sale_return_lines', 'sale_returns', 'sale_payments', 'sale_offer_lines', 'sale_lines', 'razorpay_orders', 'sales',
   'incentive_allocations', 'shift_closings', 'shift_attendance', 'shift_member_rates', 'shift_members', 'shifts',
   'daily_closings', 'payslips', 'payroll_runs',
-  'inventory_movements', 'transfer_lines', 'transfers', 'goods_receipt_lines', 'goods_receipts',
+  'stock_tickets', 'restocks', 'inventory_movements', 'transfer_lines', 'transfers', 'goods_receipt_lines', 'goods_receipts',
   'stock_adjustment_lines', 'stock_adjustments', 'stock_count_lines', 'stock_counts',
   'operation_requests', 'client_errors',
   // Purchasing history (suppliers and their book lists are setup and stay).

@@ -143,6 +143,22 @@ fun AdminShell(
     LaunchedEffect(session.message) {
         if (session.message.isNotEmpty()) { delay(5000); session.message = "" }
     }
+    // Tell the admin within a minute, on any screen, when a stall closes or a seller raises a ticket.
+    LaunchedEffect(session.token) {
+        fun keys(o: JSONObject?) = o?.optJSONArray("pending").toObjectList().map { it.optString("id") + it.optLong("revision") } +
+            o?.optJSONArray("tickets").toObjectList().filter { it.optString("status") == "open" }.map { it.optString("id") }
+        while (session.token.isNotEmpty()) {
+            delay(60_000)
+            // Not while a request runs or a pack is being edited.
+            if (session.busy || session.adminFullScreen) continue
+            val fresh = runCatching { JSONObject(request("/restocks", session.token)) }.getOrNull() ?: continue
+            val had = session.restock?.let { keys(it).toSet() }
+            session.restock = fresh
+            if (had == null || keys(fresh).all { it in had }) continue
+            val stall = fresh.optJSONArray("pending").toObjectList().firstOrNull { it.optString("id") + it.optLong("revision") !in had }
+            session.message = if (stall != null) "${stall.optString("locationName")} closed: books to pack are in Allocate, Restock" else "New ticket from a stall: see Allocate, Restock"
+        }
+    }
     // Back never leaves the app from an inner screen: it returns to Home. On Home, press back twice to exit.
     // (Screens with their own detail views register a later BackHandler, which wins while they are open.)
     BackHandler(enabled = session.adminTab != AdminTab.Home && !session.adminFullScreen) { session.adminTab = AdminTab.Home }
@@ -171,6 +187,7 @@ fun AdminShell(
                         session.adminTab == AdminTab.Reports -> 3
                         else -> 4
                     },
+                    waiting = session.restockList("pending").size + session.openTickets.size,
                     onSelect = { i ->
                         session.adminTab = when (i) {
                             0 -> AdminTab.Home
@@ -370,7 +387,7 @@ private const val CENTER = 2
  * (ringed in the page colour, so it looks cut into the bar); a gold dash slides under the other items.
  */
 @Composable
-private fun AdminNavBar(selectedIndex: Int, onSelect: (Int) -> Unit) {
+private fun AdminNavBar(selectedIndex: Int, waiting: Int, onSelect: (Int) -> Unit) {
     val lift = 26.dp
     Box(Modifier.fillMaxWidth()) {
         Surface(
@@ -409,12 +426,12 @@ private fun AdminNavBar(selectedIndex: Int, onSelect: (Int) -> Unit) {
                 }
             }
         }
-        CenterAllocate(selectedIndex == CENTER, Modifier.align(Alignment.TopCenter)) { onSelect(CENTER) }
+        CenterAllocate(selectedIndex == CENTER, waiting, Modifier.align(Alignment.TopCenter)) { onSelect(CENTER) }
     }
 }
 
 @Composable
-private fun CenterAllocate(selected: Boolean, modifier: Modifier, onClick: () -> Unit) {
+private fun CenterAllocate(selected: Boolean, waiting: Int, modifier: Modifier, onClick: () -> Unit) {
     val glow by rememberInfiniteTransition(label = "glow").animateFloat(
         0.25f, 0.6f, infiniteRepeatable(tween(1600), RepeatMode.Reverse), label = "glowA"
     )
@@ -434,5 +451,9 @@ private fun CenterAllocate(selected: Boolean, modifier: Modifier, onClick: () ->
                 Text("Allocate", color = NavyDeep, style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold, maxLines = 1)
             }
         }
+        if (waiting > 0) Box(
+            Modifier.align(Alignment.TopEnd).padding(4.dp).size(22.dp).clip(CircleShape).background(com.iskcon.bbt.ui.theme.Danger),
+            contentAlignment = Alignment.Center
+        ) { Text("$waiting", color = Color.White, style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold) }
     }
 }

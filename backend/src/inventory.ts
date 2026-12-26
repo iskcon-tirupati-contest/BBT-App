@@ -74,10 +74,12 @@ export class InventoryApi {
   @Get('transfers') async transfers(@Headers('authorization') h: string, @Query() q: any) {
     const a = await auth(h);
     const openOnly = q.open === 'true';
-    return (await pool.query(`SELECT t.*, l.book_id, l.dispatched, l.received, l.restored, b.title, b.sku, b.language,
-        src.name AS source_name, dst.name AS destination_name
+    return (await pool.query(`SELECT t.*, l.book_id, l.dispatched, l.received, l.restored, l.missing, l.damaged, b.title, b.sku, b.language,
+        src.name AS source_name, dst.name AS destination_name,
+        k.status AS ticket_status, k.note AS ticket_note, k.resolution AS ticket_resolution, k.resolve_note AS ticket_resolve_note
       FROM transfers t JOIN transfer_lines l ON l.transfer_id=t.id JOIN books b ON b.id=l.book_id
       JOIN locations src ON src.id=t.source_id JOIN locations dst ON dst.id=t.destination_id
+      LEFT JOIN stock_tickets k ON k.transfer_id=t.id
       WHERE ${TRANSFER_SCOPE} AND ($3::boolean IS FALSE OR t.closed_at IS NULL)
       ORDER BY t.created_at DESC, b.title LIMIT 2000`, [a.id, a.role, openOnly])).rows;
   }

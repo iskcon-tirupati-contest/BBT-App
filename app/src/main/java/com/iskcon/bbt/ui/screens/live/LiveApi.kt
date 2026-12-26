@@ -99,3 +99,6 @@ fun effectivePricePaise(stockRow: JSONObject): Int {
     if (stockRow.has("effectivePricePaise")) return stockRow.optInt("effectivePricePaise")
     return stockRow.optInt("price_paise")
 }
+
+/** Maximum price of a title (stall stock or book row); 0 when it has only one price. */
+fun maxPricePaise(row: JSONObject): Int = row.optInt("max_price_paise").takeIf { it > effectivePricePaise(row) } ?: 0

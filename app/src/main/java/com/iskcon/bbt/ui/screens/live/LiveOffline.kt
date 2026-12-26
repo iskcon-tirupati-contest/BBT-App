@@ -64,15 +64,17 @@ object OfflineStore {
         if (!save(prefs, session)) { session.outbox.remove(item); throw IllegalStateException("Could not save the sale on this phone") }
         // Keep on-screen stock honest until the next refresh.
         val sold = mutableMapOf<String, Int>()
-        val lines = payload.optJSONArray("lines") ?: JSONArray()
-        for (i in 0 until lines.length()) lines.getJSONObject(i).let { sold[it.optString("bookId")] = it.optInt("quantity") }
+        for (key in listOf("lines", "offers")) {
+            val lines = payload.optJSONArray(key) ?: continue
+            for (i in 0 until lines.length()) lines.getJSONObject(i).let { sold.merge(it.optString("bookId"), it.optInt("quantity")) { a, b -> a + b } }
+        }
         val loc = payload.optString("locationId")
         session.stock = session.stock.map { row ->
             val q = sold[row.optString("book_id")]
             if (q != null && row.optString("location_id") == loc) JSONObject(row.toString()).put("quantity", row.optInt("quantity") - q) else row
         }
         session.offline = true
-        return JSONObject().put("id", payload.optString("requestId")).put("offline", true).put("totalPaise", session.cartEstimatePaise)
+        return JSONObject().put("id", payload.optString("requestId")).put("offline", true).put("totalPaise", session.cartEstimatePaise).put("donationPaise", session.donationPaise)
     }
 
     /** Sends queued sales in order. Returns how many were recorded. Stops at the first network failure. */

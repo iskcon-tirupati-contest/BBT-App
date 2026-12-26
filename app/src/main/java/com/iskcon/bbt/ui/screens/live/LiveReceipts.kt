@@ -53,6 +53,52 @@ import com.iskcon.bbt.ui.theme.Success
 import org.json.JSONArray
 import org.json.JSONObject
 
+/** Opens the phone's share menu with the receipt text. */
+private fun shareReceipt(context: android.content.Context, receipt: JSONObject) {
+    val send = Intent(Intent.ACTION_SEND).setType("text/plain")
+        .putExtra(Intent.EXTRA_SUBJECT, "BBT receipt ${receipt.optString("receiptLabel")}")
+        .putExtra(Intent.EXTRA_TEXT, receipt.optString("text"))
+    context.startActivity(Intent.createChooser(send, "Share receipt"))
+}
+
+/** Opens a WhatsApp chat with the customer, receipt typed in; the seller presses send. */
+private fun whatsappReceipt(context: android.content.Context, phone: String, receipt: JSONObject): Boolean = runCatching {
+    val uri = android.net.Uri.parse("https://wa.me/91$phone?text=" + android.net.Uri.encode(receipt.optString("text")))
+    context.startActivity(Intent(Intent.ACTION_VIEW, uri))
+}.isSuccess
+
+/** Success screens: share the receipt, straight to the customer's WhatsApp when a mobile number was taken. */
+@Composable
+fun ShareReceiptButtons(session: LiveSession, saleId: String) {
+    val context = LocalContext.current
+    var receipt by remember(saleId) { mutableStateOf<JSONObject?>(null) }
+    var error by remember(saleId) { mutableStateOf("") }
+    var tries by remember(saleId) { mutableStateOf(0) }
+    LaunchedEffect(saleId, tries) {
+        error = ""
+        try { receipt = JSONObject(request("/sales/$saleId/receipt", session.token)) }
+        catch (e: kotlinx.coroutines.CancellationException) { throw e }
+        catch (e: Exception) { error = e.message ?: "Could not load the receipt" }
+    }
+    val r = receipt
+    val phone = r?.optString("customerPhone")?.takeIf { it.length == 10 }
+    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        if (error.isNotEmpty()) {
+            Text(error, color = Danger)
+            OutlinedButton(onClick = { tries++ }, modifier = Modifier.fillMaxWidth()) { Text("Load receipt again") }
+        } else {
+            if (r != null && phone != null) Button(
+                onClick = { if (!whatsappReceipt(context, phone, r)) shareReceipt(context, r) },
+                colors = androidx.compose.material3.ButtonDefaults.buttonColors(containerColor = Success),
+                modifier = Modifier.fillMaxWidth()
+            ) { Text("WhatsApp to $phone") }
+            OutlinedButton(enabled = r != null, onClick = { r?.let { shareReceipt(context, it) } }, modifier = Modifier.fillMaxWidth()) {
+                Icon(Icons.Filled.Share, contentDescription = null); Text(if (r == null) "  Preparing receipt…" else "  Share receipt")
+            }
+        }
+    }
+}
+
 /** Shows the server's receipt text in a paper-style card, with Share (WhatsApp, SMS, a Bluetooth printer app…). */
 @Composable
 fun ReceiptDialog(session: LiveSession, saleId: String, onDismiss: () -> Unit) {
@@ -74,12 +120,7 @@ fun ReceiptDialog(session: LiveSession, saleId: String, onDismiss: () -> Unit) {
             }
         },
         confirmButton = {
-            Button(enabled = receipt != null, onClick = {
-                val send = Intent(Intent.ACTION_SEND).setType("text/plain")
-                    .putExtra(Intent.EXTRA_SUBJECT, "BBT receipt ${receipt?.optString("receiptLabel")}")
-                    .putExtra(Intent.EXTRA_TEXT, receipt?.optString("text"))
-                context.startActivity(Intent.createChooser(send, "Share receipt"))
-            }) { Icon(Icons.Filled.Share, contentDescription = null); Text("  Share") }
+            Button(enabled = receipt != null, onClick = { receipt?.let { shareReceipt(context, it) } }) { Icon(Icons.Filled.Share, contentDescription = null); Text("  Share") }
         },
         dismissButton = { TextButton(onClick = onDismiss) { Text("Close") } }
     )
@@ -141,7 +182,7 @@ fun ReturnsSection(session: LiveSession, run: (suspend () -> Unit) -> Unit, subm
                     TextButton(enabled = n < left, onClick = { back[id] = n + 1 }) { Text("+") }
                 }
             }
-            val refund = (0 until lines.length()).sumOf { i -> lines.getJSONObject(i).let { (back[it.optString("bookId")] ?: 0) * it.optLong("pricePaise") } }
+            val refund = (0 until lines.length()).sumOf { i -> lines.getJSONObject(i).let { (back[it.optString("bookId")] ?: 0) * it.optLong("basePricePaise", it.optLong("pricePaise")) } }
             HorizontalDivider(color = GoldSoft)
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                 Text("Refund by", modifier = Modifier.weight(1f))

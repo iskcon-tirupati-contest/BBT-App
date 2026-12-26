@@ -10,10 +10,19 @@ data class CartLine(
     val bookId: String,
     val title: String,
     val language: String,
-    val pricePaise: Int,
+    /** Normal (minimum) price, and the maximum price (0 = this title has one price). */
+    val minPaise: Int,
+    val maxPaise: Int,
     val stockQty: Int,
-    var quantity: Int
-)
+    val quantity: Int,
+    val useMax: Boolean = false
+) {
+    val hasRange: Boolean get() = maxPaise > minPaise
+    /** What the customer pays per copy. */
+    val pricePaise: Int get() = if (useMax && hasRange) maxPaise else minPaise
+    /** Extra paid on this line by choosing the maximum price. */
+    val extraPaise: Long get() = (pricePaise - minPaise).toLong() * quantity
+}
 
 enum class LiveTab { Home, Sell, Stock, Reports }
 
@@ -93,9 +102,55 @@ class LiveSession {
     /** Largest discount this person may give, % of the list total (from /payments/config). */
     var discountMaxPct by mutableStateOf(10)
 
+    /** Free items given from the extra paid at maximum prices. */
+    val offers = mutableStateListOf<CartLine>()
+    var customerName by mutableStateOf("")
+    var customerPhone by mutableStateOf("")
+    val customerPhoneOk: Boolean
+        get() = customerPhone.isEmpty() || Regex("[6-9]\\d{9}").matches(customerPhone)
+
+    /** Extra from maximum prices, how much of it the chosen offers use, and what is still free to give. */
+    val offerPoolPaise: Long get() = cart.sumOf { it.extraPaise }
+    val offerUsedPaise: Long get() = offers.sumOf { it.minPaise.toLong() * it.quantity }
+    val offerLeftPaise: Long get() = offerPoolPaise - offerUsedPaise
+    /** Same rule as the server: what is over after free items and any discount is a donation. */
+    val donationPaise: Long get() = (offerLeftPaise - cartDiscountPaise).coerceAtLeast(0L)
+
+    fun cartQty(bookId: String): Int = cart.firstOrNull { it.bookId == bookId }?.quantity ?: 0
+    fun offerQty(bookId: String): Int = offers.firstOrNull { it.bookId == bookId }?.quantity ?: 0
+
+    /** Adds one free item from a stall stock row. Returns why it can't be added, or null when added. */
+    fun addOffer(row: JSONObject): String? {
+        val id = row.optString("book_id")
+        val title = row.optString("title")
+        val price = effectivePricePaise(row)
+        val stock = row.optInt("quantity")
+        if (price <= 0) return "No price set: $title"
+        if (price > offerLeftPaise) return "$title is ${formatRupees(price)}; only ${formatRupees(offerLeftPaise)} left in offers"
+        if (cartQty(id) + offerQty(id) + 1 > stock) return "Only $stock in stock: $title"
+        val i = offers.indexOfFirst { it.bookId == id }
+        if (i >= 0) offers[i] = offers[i].copy(quantity = offers[i].quantity + 1)
+        else offers.add(CartLine(id, title, row.optString("language"), price, 0, stock, 1))
+        return null
+    }
+
+    fun lessOffer(bookId: String) {
+        val i = offers.indexOfFirst { it.bookId == bookId }
+        if (i < 0) return
+        if (offers[i].quantity <= 1) offers.removeAt(i) else offers[i] = offers[i].copy(quantity = offers[i].quantity - 1)
+    }
+
+    /** Takes offers off again when the extra shrinks (book removed, or back to the minimum price). */
+    fun trimOffers() {
+        while (offers.isNotEmpty() && offerUsedPaise > offerPoolPaise) lessOffer(offers.last().bookId)
+    }
+
     /** Empties the cart and its discount (after a sale, on stall change, on logout). */
     fun clearCart() {
         cart.clear()
+        offers.clear()
+        customerName = ""
+        customerPhone = ""
         discountPaise = 0L
         discountReason = ""
     }
@@ -132,6 +187,11 @@ class LiveSession {
 
     /** /purchasing/summary: drafts, pending_approval, to_receive, due_paise… (admin and BBT admin). */
     var purchasing by mutableStateOf<JSONObject?>(null)
+
+    /** /restocks (admin): stalls to pack for the next day, tickets from sellers, packed lately. */
+    var restock by mutableStateOf<JSONObject?>(null)
+    /** Home asked for Allocate to open on its Restock view. */
+    var showRestock by mutableStateOf(false)
 
     /** Locations this user may act on: every active location for admin, assigned ones otherwise. */
     val workLocations: List<JSONObject>
@@ -206,6 +266,8 @@ class LiveSession {
         stockCounts = emptyList()
         countDetail = null
         ledger = null
+        restock = null
+        showRestock = false
         inventorySection = InventorySection.Stock
         clearCart()
         selectedTab = LiveTab.Home
@@ -239,15 +301,4 @@ class LiveSession {
         books.firstOrNull { it.optString("id") == bookId }?.optString("title")
             ?: stallStock.firstOrNull { it.optString("book_id") == bookId }?.optString("title")
             ?: bookId
-
-    fun addOrUpdateCart(line: CartLine) {
-        val idx = cart.indexOfFirst { it.bookId == line.bookId }
-        if (idx >= 0) {
-            val existing = cart[idx]
-            val qty = (existing.quantity + line.quantity).coerceAtMost(line.stockQty)
-            cart[idx] = existing.copy(quantity = qty, stockQty = line.stockQty, pricePaise = line.pricePaise)
-        } else {
-            cart.add(line)
-        }
-    }
 }

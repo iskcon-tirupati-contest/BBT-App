@@ -614,6 +614,10 @@ private fun BookEditor(
     var title by remember(d) { mutableStateOf(book.optString("title")) }
     var language by remember(d) { mutableStateOf(book.optString("language")) }
     var rupees by remember(d) { mutableStateOf(paiseToRupeesText(currentPrice)) }
+    val currentMax = book.optInt("max_price_paise")
+    val currentOffer = book.optBoolean("offer_item")
+    var maxRupees by remember(d) { mutableStateOf(paiseToRupeesText(currentMax)) }
+    var offerItem by remember(d) { mutableStateOf(currentOffer) }
     var priceFrom by remember(d) { mutableStateOf(today.toString()) }
     var scan by remember { mutableStateOf("") }
     var confirmOff by remember { mutableStateOf(false) }
@@ -622,10 +626,13 @@ private fun BookEditor(
     var coverMenu by remember { mutableStateOf(false) }
 
     val paise = rupeesToPaise(rupees)
+    val maxPaise = if (maxRupees.isBlank()) 0 else rupeesToPaise(maxRupees) ?: -1
+    val maxOk = maxPaise == 0 || maxPaise > maxOf(paise ?: 0, currentPrice.takeIf { priceFrom != today.toString() } ?: 0)
+    val offerChanged = maxPaise != currentMax || offerItem != currentOffer
     val detailsChanged = title.trim() != book.optString("title") || language.trim() != book.optString("language")
     val priceChanged = paise != null && paise >= 1 && paise != currentPrice
-    val valid = title.isNotBlank() && language.isNotBlank() && (rupees.isBlank() || (paise != null && paise >= 1))
-    val dirty = detailsChanged || priceChanged
+    val valid = title.isNotBlank() && language.isNotBlank() && (rupees.isBlank() || (paise != null && paise >= 1)) && maxOk
+    val dirty = detailsChanged || priceChanged || offerChanged
 
     val languages = remember(session.books) { languagesOf(session.books) }
     val stock = d.optJSONArray("stock").objects()
@@ -651,6 +658,10 @@ private fun BookEditor(
         }
         if (priceChanged) {
             submit("/books/price", JSONObject().put("requestId", newRequestId()).put("bookId", bookId).put("pricePaise", paise).put("effectiveFrom", priceFrom))
+        }
+        if (offerChanged) {
+            submit("/books/offer-setup", JSONObject().put("requestId", newRequestId()).put("bookId", bookId)
+                .put("maxPricePaise", if (maxPaise > 0) maxPaise else JSONObject.NULL).put("offerItem", offerItem))
         }
         session.message = if (priceChanged && LocalDate.parse(priceFrom).isAfter(today)) "Saved. New price ${formatRupees(paise!!)} from ${prettyDate(priceFrom)}" else "Saved"
         changed()
@@ -744,7 +755,17 @@ private fun BookEditor(
                     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                         RoyalField(title, { title = it }, "Book name")
                         LanguagePicker(language, languages, onChange = { language = it })
-                        RoyalField(rupees, { v -> rupees = v.filter { it.isDigit() || it == '.' } }, "Price (₹)", keyboard = KeyboardType.Decimal)
+                        RoyalField(rupees, { v -> rupees = v.filter { it.isDigit() || it == '.' } }, "Minimum price (₹)", keyboard = KeyboardType.Decimal)
+                        RoyalField(maxRupees, { v -> maxRupees = v.filter { it.isDigit() || it == '.' } }, "Maximum price (₹, optional)", keyboard = KeyboardType.Decimal)
+                        if (!maxOk) Text("The maximum must be more than the minimum price", color = Danger, style = MaterialTheme.typography.bodySmall)
+                        else Muted("At the maximum price, the extra can be given back as free offers. What is left is a donation.")
+                        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                            Column(Modifier.weight(1f)) {
+                                Text("Show in Available offers", color = Navy, fontWeight = FontWeight.SemiBold)
+                                Muted("For posters, magazines and other free items")
+                            }
+                            Switch(checked = offerItem, onCheckedChange = { offerItem = it })
+                        }
                         AnimatedVisibility(priceChanged) {
                             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                                 RoyalDateField("New price applies from", priceFrom, { priceFrom = it }, Modifier.fillMaxWidth(), minDate = today)
@@ -793,7 +814,7 @@ private fun BookEditor(
             Surface(color = Color.White, shadowElevation = 12.dp, shape = RoundedCornerShape(topStart = 22.dp, topEnd = 22.dp)) {
                 Row(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
                     TextButton(onClick = {
-                        title = book.optString("title"); language = book.optString("language"); rupees = paiseToRupeesText(currentPrice); priceFrom = today.toString()
+                        title = book.optString("title"); language = book.optString("language"); rupees = paiseToRupeesText(currentPrice); maxRupees = paiseToRupeesText(currentMax); offerItem = currentOffer; priceFrom = today.toString()
                     }) { Text("Undo", color = Muted2) }
                     Spacer(Modifier.weight(1f))
                     SaffronButton("Save changes", enabled = valid && !session.busy && session.pending.isEmpty(), onClick = { save() })

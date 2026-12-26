@@ -19,17 +19,23 @@ export function receiptText(s: any): string {
   const pad = (l: string, r: string) => { const space = Math.max(1, w - l.length - r.length); return l + ' '.repeat(space) + r; };
   const out = [
     'BHAKTIVEDANTA BOOK TRUST', 'ISKCON Tirupati', s.locationName, line,
-    `Receipt ${receiptLabel(s.receiptNo)}`, `Date    ${istStamp(s.clientCreatedAt || s.createdAt)}`, `Seller  ${s.seller}`, line,
+    `Receipt ${receiptLabel(s.receiptNo)}`, `Date    ${istStamp(s.clientCreatedAt || s.createdAt)}`, `Seller  ${s.seller}`,
+    ...(s.customerName ? [`Name    ${s.customerName}`.slice(0, w)] : []), line,
   ];
   for (const l of s.lines) {
     out.push(l.title.slice(0, w));
     out.push(pad(`  ${l.quantity} x ${rupees(l.pricePaise)}`, rupees(l.lineTotalPaise)));
+  }
+  if (s.offers?.length) {
+    out.push(line, 'FREE WITH THIS PURCHASE');
+    for (const o of s.offers) out.push(pad(`  ${o.quantity} x ${o.title}`.slice(0, w - 5), 'FREE'));
   }
   if (s.discountPaise > 0) {
     out.push(line, pad('SUBTOTAL', rupees(s.grossPaise)), pad('DISCOUNT', '-' + rupees(s.discountPaise)));
     if (s.discountReason) out.push(('  ' + s.discountReason).slice(0, w));
   }
   out.push(line, pad('TOTAL', rupees(s.totalPaise)));
+  if (s.donationPaise > 0) out.push(pad('  Includes donation', rupees(s.donationPaise)));
   for (const p of s.payments) out.push(pad(`  Paid by ${p.method.toUpperCase()}`, rupees(p.amountPaise)));
   if (s.voidedAt) out.push(line, '*** SALE CANCELLED ***', `Refunded ${rupees(s.totalPaise)}`);
   for (const r of s.returns) out.push(line, `Return ${istStamp(r.createdAt)}`, pad(`  Refund by ${r.refundMethod.toUpperCase()}`, '-' + rupees(r.refundPaise)));
@@ -91,11 +97,12 @@ export class AfterSalesApi {
         refundGross += x.q * l.price;
       }
       // A discounted sale refunds in proportion to what was actually paid; the last return pays out the exact remainder.
+      // Extra paid at the maximum price was given as free items or donation, so at most the books' normal price is refunded.
       const gross = [...left.values()].reduce((t, l) => t + l.sold * l.price, 0);
-      const discount = num(sale.discount_paise);
+      const charged = [...left.values()].reduce((t, l) => t + l.sold * l.charged, 0);
+      const paid = Math.min(gross, charged - num(sale.discount_paise));
       let refund = refundGross;
-      if (discount > 0 && gross > 0) {
-        const paid = gross - discount;
+      if (paid < gross) {
         const unitsAfter = [...left.values()].reduce((t, l) => t + l.sold - l.returned, 0) - want.reduce((t: number, x: any) => t + x.q, 0);
         const prev = num((await c.query('SELECT COALESCE(SUM(refund_paise),0) AS r FROM sale_returns WHERE sale_id=$1', [saleId])).rows[0].r);
         refund = unitsAfter === 0 ? paid - prev : Number((BigInt(refundGross) * BigInt(paid)) / BigInt(gross));

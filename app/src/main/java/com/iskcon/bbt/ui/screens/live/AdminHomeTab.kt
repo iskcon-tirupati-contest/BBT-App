@@ -173,6 +173,19 @@ fun AdminHomeTab(
 
             // Alerts
             val toApprove = session.purchasing?.optInt("pending_approval") ?: 0
+            val toPack = session.restockList("pending")
+            val tickets = session.openTickets
+            if (toPack.isNotEmpty() || tickets.isNotEmpty()) Column(Modifier.staggerIn(3), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                SectionHeader("Restock")
+                if (toPack.isNotEmpty()) AlertCard(
+                    "Pack books for ${toPack.size} ${if (toPack.size == 1) "stall" else "stalls"}",
+                    toPack.joinToString(", ") { it.optString("locationName") }
+                ) { session.showRestock = true; onOpen(AdminTab.Shifts) }
+                if (tickets.isNotEmpty()) AlertCard(
+                    "${tickets.size} ${if (tickets.size == 1) "ticket" else "tickets"} from stalls",
+                    "Missing or damaged books at " + tickets.map { it.optString("locationName") }.distinct().joinToString(", ")
+                ) { session.showRestock = true; onOpen(AdminTab.Shifts) }
+            }
             val alerts = buildList {
                 if (toApprove > 0) add(Triple("$toApprove purchase order${if (toApprove == 1) "" else "s"} waiting for your approval", "The BBT admin can't send it to the supplier until you approve.", AdminTab.Purchases))
                 if (booksUnpriced > 0) add(Triple("$booksUnpriced books have no price", "Sellers can't sell them. Set prices.", AdminTab.Books))

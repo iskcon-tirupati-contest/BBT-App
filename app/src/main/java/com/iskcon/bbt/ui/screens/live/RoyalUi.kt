@@ -219,7 +219,7 @@ fun SaffronButton(text: String, enabled: Boolean, onClick: () -> Unit, modifier:
 
 /** Seller bottom bar: Home · Sell · (raised, breathing Scan) · Stock · Performance, with springy selection. */
 @Composable
-fun RoyalNavBar(selected: LiveTab, cartCount: Int, onSelect: (LiveTab) -> Unit, onScan: () -> Unit) {
+fun RoyalNavBar(selected: LiveTab, cartCount: Int, canSell: Boolean, toCheck: Int, onSelect: (LiveTab) -> Unit, onScan: () -> Unit) {
     val glow = rememberInfiniteTransition(label = "scanGlow")
     val ring by glow.animateFloat(0f, 1f, infiniteRepeatable(tween(1800, easing = LinearEasing)), label = "ring")
     Box(Modifier.fillMaxWidth().height(90.dp)) {
@@ -230,21 +230,21 @@ fun RoyalNavBar(selected: LiveTab, cartCount: Int, onSelect: (LiveTab) -> Unit, 
         ) {
             Row(Modifier.fillMaxSize(), verticalAlignment = Alignment.CenterVertically) {
                 NavItem(Icons.Filled.Home, "Home", selected == LiveTab.Home, 0) { onSelect(LiveTab.Home) }
-                NavItem(Icons.Filled.ShoppingCart, "Sell", selected == LiveTab.Sell, cartCount) { onSelect(LiveTab.Sell) }
+                NavItem(Icons.Filled.ShoppingCart, "Sell", selected == LiveTab.Sell, cartCount, dimmed = !canSell) { onSelect(LiveTab.Sell) }
                 Spacer(Modifier.weight(1f))
-                NavItem(Icons.Filled.Inventory2, "Stock", selected == LiveTab.Stock, 0) { onSelect(LiveTab.Stock) }
+                NavItem(Icons.Filled.Inventory2, "Stock", selected == LiveTab.Stock, toCheck) { onSelect(LiveTab.Stock) }
                 NavItem(Icons.Filled.BarChart, "Performance", selected == LiveTab.Reports, 0) { onSelect(LiveTab.Reports) }
             }
         }
         // Breathing halo behind the Scan button
-        Canvas(Modifier.align(Alignment.TopCenter).offset(y = (-6).dp).size(82.dp)) {
+        if (canSell) Canvas(Modifier.align(Alignment.TopCenter).offset(y = (-6).dp).size(82.dp)) {
             drawCircle(Saffron.copy(alpha = (1f - ring) * 0.35f), radius = size.minDimension / 2 * (0.78f + 0.22f * ring))
         }
         Box(
             Modifier.align(Alignment.TopCenter).size(68.dp)
                 .bouncyClick(onClick = onScan)
                 .shadow(12.dp, CircleShape, ambientColor = SaffronDeep, spotColor = SaffronDeep).clip(CircleShape)
-                .background(Brush.verticalGradient(listOf(Saffron, SaffronDeep)))
+                .background(Brush.verticalGradient(if (canSell) listOf(Saffron, SaffronDeep) else listOf(Color(0xFFD8CDBD), Color(0xFFB9AD9B))))
                 .border(3.dp, Color.White, CircleShape),
             contentAlignment = Alignment.Center
         ) {
@@ -257,8 +257,8 @@ fun RoyalNavBar(selected: LiveTab, cartCount: Int, onSelect: (LiveTab) -> Unit, 
 }
 
 @Composable
-private fun RowScope.NavItem(icon: ImageVector, label: String, selected: Boolean, badge: Int, onClick: () -> Unit) {
-    val tint by animateColorAsState(if (selected) SaffronDeep else Navy.copy(alpha = 0.6f), tween(250), label = "tint")
+private fun RowScope.NavItem(icon: ImageVector, label: String, selected: Boolean, badge: Int, dimmed: Boolean = false, onClick: () -> Unit) {
+    val tint by animateColorAsState(if (dimmed) Navy.copy(alpha = 0.25f) else if (selected) SaffronDeep else Navy.copy(alpha = 0.6f), tween(250), label = "tint")
     val lift by animateFloatAsState(if (selected) 1f else 0f, spring(dampingRatio = 0.55f, stiffness = Spring.StiffnessMediumLow), label = "lift")
     val badgeScale by animateFloatAsState(if (badge > 0) 1f else 0f, spring(dampingRatio = 0.4f), label = "badge")
     Column(

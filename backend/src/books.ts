@@ -31,7 +31,7 @@ export class BooksApi {
     const a = await auth(h);
     if (!['super_admin', 'auditor'].includes(a.role)) throw new ForbiddenException();
     const id = uuid(raw);
-    const book = (await pool.query(`SELECT b.id, b.sku, b.isbn, b.title, b.language, b.edition, b.active, b.cover_id, b.price_paise AS book_price_paise,
+    const book = (await pool.query(`SELECT b.id, b.sku, b.isbn, b.title, b.language, b.edition, b.active, b.cover_id, b.max_price_paise, b.offer_item, b.price_paise AS book_price_paise,
         coalesce((SELECT pp.price_paise FROM product_prices pp JOIN price_lists pl ON pl.id=pp.price_list_id
           WHERE pp.book_id=b.id AND pl.name='STANDARD' AND pl.active AND pp.effective_from<=${IST_TODAY} ORDER BY pp.effective_from DESC LIMIT 1), b.price_paise) AS effective_price_paise
       FROM books b WHERE b.id=$1`, [id])).rows[0];
@@ -85,6 +85,26 @@ export class BooksApi {
     res.setHeader('Content-Type', 'image/jpeg');
     res.setHeader('Cache-Control', 'private, max-age=604800');
     res.end(readFileSync(file));
+  }
+
+  /** Admin: maximum price ({maxPricePaise: paise or null to remove}) and whether the title is a default offer ({offerItem}). */
+  @Post('books/offer-setup')
+  async offerSetup(@Headers('authorization') h: string, @Body() b: any) {
+    const a = await auth(h);
+    admin(a);
+    const bookId = uuid(b.bookId);
+    const max = b.maxPricePaise === undefined ? undefined : b.maxPricePaise === null ? null : qty(b.maxPricePaise, 1);
+    if (b.offerItem !== undefined && typeof b.offerItem !== 'boolean') throw new BadRequestException('offerItem must be true or false');
+    return operation(a, b, 'bookOfferSetup', async (c, id) => {
+      const cur = (await c.query(`SELECT b.max_price_paise, b.offer_item, coalesce((SELECT pp.price_paise FROM product_prices pp JOIN price_lists pl ON pl.id=pp.price_list_id
+          WHERE pp.book_id=b.id AND pl.name='STANDARD' AND pl.active AND pp.effective_from<=${IST_TODAY} ORDER BY pp.effective_from DESC LIMIT 1), b.price_paise) AS price
+        FROM books b WHERE b.id=$1 FOR UPDATE OF b`, [bookId])).rows[0];
+      if (!cur) throw new NotFoundException('Unknown book');
+      if (max && max <= cur.price) throw new BadRequestException(`Maximum price must be more than the minimum price ₹${(cur.price / 100).toFixed(2)}`);
+      const r = (await c.query('UPDATE books SET max_price_paise=$2, offer_item=$3 WHERE id=$1 RETURNING max_price_paise, offer_item',
+        [bookId, max === undefined ? cur.max_price_paise : max, b.offerItem ?? cur.offer_item])).rows[0];
+      return { id, bookId, maxPricePaise: r.max_price_paise, offerItem: r.offer_item };
+    });
   }
 
   /** New title with optional price (from today) and optional barcode, all or nothing. */

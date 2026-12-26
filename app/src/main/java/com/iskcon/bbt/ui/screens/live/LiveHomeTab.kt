@@ -95,6 +95,12 @@ fun HomeTab(
             modifier = Modifier.staggerIn(0)
         )
         if (session.canSellRole) ShiftAttendanceBanner(session, Modifier.staggerIn(1))
+        incomingChallans(session).takeIf { it > 0 }?.let { n ->
+            NoticeCard(
+                Icons.Filled.Inventory2, if (n == 1) "A pack of books is waiting for you to check" else "$n packs of books are waiting for you to check",
+                "Count them, then approve or raise a ticket.", Modifier.staggerIn(1)
+            ) { onGo(LiveTab.Stock) }
+        }
         WalletCard(session, dash, estimate, Modifier.staggerIn(1))
         session.payrollMe?.let { p -> MonthPayCard(p, Modifier.staggerIn(2)) { onGoReports(ReportsSection.Incentives) } }
 

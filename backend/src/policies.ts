@@ -11,7 +11,7 @@ function org() {
     address: esc(process.env.POLICY_ADDRESS || 'Tirupati, Andhra Pradesh, India'),
     email: esc(process.env.POLICY_EMAIL || ''),
     phone: esc(process.env.POLICY_PHONE || ''),
-    updated: esc(process.env.POLICY_UPDATED || '2026-12-09'),
+    updated: esc(process.env.POLICY_UPDATED || '2026-12-26'),
   };
 }
 
@@ -64,8 +64,9 @@ authorised staff of ${o.name} to record book sales at our stalls. It is not offe
 <p>For each staff account we store a name, username, employee code, role, the stalls the person works at, and a securely hashed password.
 We record which staff member made each sale, stock movement and shift action, so that stock and money can be reconciled and incentives calculated.</p>
 <h3>Information about customers</h3>
-<p>We do <strong>not</strong> collect customers' names, phone numbers, addresses or card details. A sale record contains the books, quantities,
-prices, the payment method (cash or UPI), the stall and the time. For UPI payments made with a QR code generated through our payment partner
+<p>We do <strong>not</strong> collect customers' addresses or card details. If a customer wishes, the staff member may write the customer's name and
+mobile number on the bill, only to send the receipt and answer questions about the purchase. A sale record contains the books, quantities, prices, any
+free items and donation, the payment method (cash or UPI), the stall and the time. For UPI payments made with a QR code generated through our payment partner
 Razorpay, we keep the payment reference and amount returned by Razorpay so the payment can be matched to the sale. UPI payments are processed by
 Razorpay and the customer's bank under their own privacy policies; we never see the customer's UPI PIN or bank account details.</p>
 <h3>Camera</h3>
@@ -76,7 +77,7 @@ Razorpay and the customer's bank under their own privacy policies; we never see 
 <p>If the app crashes or hits an unexpected error, it sends a technical report (the error, the screen, app version, phone model and Android version, and the signed-in staff account) so we can fix the problem. It contains no customer data.</p>
 <h3>Receipts</h3>
 <p>A staff member can share a sale receipt with a customer through the phone's share menu (for example WhatsApp). The receipt contains only the
-sale details listed above. It is sent only when the staff member chooses to share it, to the recipient they choose.</p>
+sale details listed above and the customer's name if it was given. It is sent only when the staff member chooses to share it, to the recipient they choose.</p>
 <h3>Offline use</h3>
 <p>When there is no network, sales are kept temporarily on the staff phone and sent to the server automatically when the connection returns.</p>
 <h3>How we use and share information</h3>
@@ -124,7 +125,9 @@ paid for it.</p>
 <h3>Returns</h3>
 <ul><li>Books may be returned within <strong>30 days</strong> of purchase at the <strong>same stall</strong>, with the receipt number.</li>
 <li>Books must be unused and in the condition they were sold in. Part of a purchase may be returned.</li>
-<li>Returns are handled by the stall manager.</li></ul>
+<li>Returns are handled by the stall manager.</li>
+<li>If you chose to pay the maximum price of a book, the extra amount was given as free items or as a donation. Returns are refunded at the
+book's minimum price.</li></ul>
 <h3>How refunds are paid</h3>
 <ul><li><strong>Cash purchases</strong> are refunded in cash at the stall, immediately.</li>
 <li><strong>UPI purchases</strong> are refunded in cash at the stall, or back to the original UPI account. UPI refunds normally reach the

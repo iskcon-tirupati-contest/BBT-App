@@ -79,6 +79,7 @@ import androidx.compose.material.icons.filled.DarkMode
 import androidx.compose.material.icons.filled.Error
 import androidx.compose.material.icons.filled.Groups
 import androidx.compose.material.icons.filled.HowToReg
+import androidx.compose.material.icons.filled.Inventory2
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.PersonAdd
 import androidx.compose.material.icons.filled.Refresh
@@ -162,7 +163,8 @@ private enum class DayShift(val label: String, val range: String, val start: Str
 }
 
 private enum class AllocView(val label: String, val icon: ImageVector) {
-    Stalls("Stalls", Icons.Filled.Storefront), Staff("Staff", Icons.Filled.Groups), Summary("Summary", Icons.Filled.BarChart), Attendance("Attendance", Icons.Filled.HowToReg)
+    Stalls("Stalls", Icons.Filled.Storefront), Staff("Staff", Icons.Filled.Groups), Summary("Summary", Icons.Filled.BarChart), Attendance("Attendance", Icons.Filled.HowToReg),
+    Restock("Restock", Icons.Filled.Inventory2)
 }
 
 private data class StallTile(
@@ -192,7 +194,11 @@ fun AdminShiftsTab(
     val today = remember { LocalDate.now(ist) }
     var selectedDate by remember { mutableStateOf(today) }
     var dayShift by remember { mutableStateOf(DayShift.Morning) }
-    var view by remember { mutableStateOf(AllocView.Stalls) }
+    var view by remember { mutableStateOf(if (session.showRestock) AllocView.Restock else AllocView.Stalls) }
+    var packing by remember { mutableStateOf<String?>(null) }
+    var lastPacking by remember { mutableStateOf<String?>(null) }
+    if (packing != null) lastPacking = packing
+    LaunchedEffect(session.showRestock) { if (session.showRestock) { view = AllocView.Restock; session.showRestock = false } }
     var showPicker by remember { mutableStateOf(false) }
     var detailStallId by remember { mutableStateOf<String?>(null) }
     var plan by remember { mutableStateOf<Pair<String, List<PlanItem>>?>(null) }
@@ -263,7 +269,7 @@ fun AdminShiftsTab(
                     }
                     Column(Modifier.padding(horizontal = 14.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                         AnimatedVisibility(past) { PastBanner() }
-                        Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                        if (view != AllocView.Restock) Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                             DayShift.values().forEach { k ->
                                 val count = if (k == dayShift) tiles.sumOf { it.memberIds.size } else tilesFor(k).sumOf { it.memberIds.size }
                                 ShiftCard(k, selected = dayShift == k, staffCount = count, modifier = Modifier.weight(1f)) { dayShift = k }
@@ -289,12 +295,15 @@ fun AdminShiftsTab(
                 AllocView.Summary -> item(span = { GridItemSpan(maxLineSpan) }) {
                     SummaryTable(tilesFor(DayShift.Morning), tilesFor(DayShift.Evening))
                 }
+                AllocView.Restock -> item(span = { GridItemSpan(maxLineSpan) }) {
+                    RestockBoard(session, run, submit, refreshAll) { packing = it }
+                }
                 AllocView.Attendance -> item(span = { GridItemSpan(maxLineSpan) }) {
                     AttendanceBoard(session, selectedDate) { iso -> runCatching { (istHour(iso) < 14) == (dayShift == DayShift.Morning) }.getOrDefault(true) }
                 }
             }
 
-            item(span = { GridItemSpan(maxLineSpan) }) {
+            if (view != AllocView.Restock) item(span = { GridItemSpan(maxLineSpan) }) {
                 Column(Modifier.padding(horizontal = 14.dp).padding(top = 4.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     SummaryStrip(stalls.size, allocatedIds.size, unallocated.size)
                     Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -331,6 +340,14 @@ fun AdminShiftsTab(
                 onClose = { detailStallId = null },
                 onSave = { tile, ids -> detailStallId = null; applyPlan(listOf(PlanItem(tile, ids, emptyList()))) }
             )
+        }
+
+        AnimatedVisibility(
+            visible = packing != null,
+            enter = slideInHorizontally(tween(340, easing = FastOutSlowInEasing)) { it } + fadeIn(),
+            exit = slideOutHorizontally(tween(300, easing = FastOutSlowInEasing)) { it } + fadeOut()
+        ) {
+            lastPacking?.let { id -> RestockEditor(session, id, run, submit, refreshAll) { packing = null } }
         }
 
         AnimatedVisibility(celebrate, enter = scaleIn() + fadeIn(), exit = scaleOut() + fadeOut(), modifier = Modifier.align(Alignment.Center)) {

@@ -152,6 +152,7 @@ fun LiveScreen() {
             return@coroutineScope
         }
         val purchasing = if (admin) async { runCatching { JSONObject(request("/purchasing/summary", t)) }.getOrNull() } else null
+        val restock = if (admin) async { runCatching { JSONObject(request("/restocks", t)) }.getOrNull() } else null
         val locations = async { rows(request("/locations", t)) }
         val stock = async { rows(request("/stock", t)) }
         val transfers = async { rows(request("/transfers", t)) }
@@ -182,6 +183,7 @@ fun LiveScreen() {
         staff?.let { session.staff = it.await() }
         overview?.let { session.overview = it.await() }
         purchasing?.await()?.let { session.purchasing = it }
+        restock?.await()?.let { session.restock = it }
         me.await()?.let { session.applyMe(it) } // /me may lag behind login response fields
         // Role became known only from /me: load the admin lists now (still in parallel).
         if (session.isSuperAdmin && session.staff.isEmpty()) {
@@ -429,6 +431,23 @@ fun LiveScreen() {
     }
 
     var scanning by remember { mutableStateOf(false) }
+    // No open shift of mine: Sell and Scan stay off and say why.
+    val sellBlocked = session.shiftUnavailableReason
+    fun go(tab: LiveTab) {
+        if (tab == LiveTab.Sell && sellBlocked != null) session.message = sellBlocked
+        else { session.message = ""; session.selectedTab = tab }
+    }
+    fun startScan() {
+        if (sellBlocked != null) { session.message = sellBlocked; return }
+        session.message = ""
+        session.selectedTab = LiveTab.Sell
+        LiveSellBridge.scanForOffer = false
+        LiveSellBridge.scanResult = null
+        scanning = true
+    }
+    // Checkout and payment use the whole screen.
+    val inCheckout = session.selectedTab == LiveTab.Sell &&
+        (LiveSellBridge.paying || (LiveSellBridge.showCart && session.cart.isNotEmpty() && sellBlocked == null))
     val submitSale: (JSONObject) -> Unit = { body ->
         run {
             val response = submit("/sales", body)
@@ -463,7 +482,7 @@ fun LiveScreen() {
                 } else {
                     BrandBar(
                         title = when (session.selectedTab) {
-                            LiveTab.Sell -> "Sell Books"
+                            LiveTab.Sell -> if (inCheckout) "Checkout" else "Sell Books"
                             LiveTab.Stock -> "Stall Stock"
                             else -> "Performance"
                         },
@@ -487,11 +506,13 @@ fun LiveScreen() {
             }
         },
         bottomBar = {
-            RoyalNavBar(
+            if (!inCheckout) RoyalNavBar(
                 selected = session.selectedTab,
                 cartCount = session.cart.sumOf { it.quantity },
-                onSelect = { session.selectedTab = it },
-                onScan = { session.selectedTab = LiveTab.Sell; LiveSellBridge.scanResult = null; scanning = true }
+                canSell = sellBlocked == null,
+                toCheck = incomingChallans(session),
+                onSelect = { go(it) },
+                onScan = { startScan() }
             )
         }
     ) { padding ->
@@ -512,13 +533,13 @@ fun LiveScreen() {
                         session.clearCart()
                         run { refreshDashboard() }
                     },
-                    onGo = { session.selectedTab = it },
+                    onGo = { go(it) },
                     onGoReports = { section ->
                         LiveReportsBridge.open(section)
                         session.selectedTab = LiveTab.Reports
                     },
                     onLogout = { logout() },
-                    onScan = { session.selectedTab = LiveTab.Sell; LiveSellBridge.scanResult = null; scanning = true }
+                    onScan = { startScan() }
                 )
                 LiveTab.Sell -> SellTab(
                     session = session,
@@ -566,7 +587,8 @@ fun LiveScreen() {
             cartBooks = session.cart.sumOf { it.quantity },
             cartTotal = formatRupees(session.cartEstimatePaise),
             onCode = { LiveSellBridge.scanQueue.add(it) },
-            onClose = { scanning = false; if (session.cart.isNotEmpty()) LiveSellBridge.showCart = true }
+            offerLeft = if (LiveSellBridge.scanForOffer) formatRupees(session.offerLeftPaise) else null,
+            onClose = { scanning = false; LiveSellBridge.scanForOffer = false; if (session.cart.isNotEmpty()) LiveSellBridge.showCart = true }
         )
     }
     if (session.canSellRole) AttendanceHost(session = session, run = ::run, refreshAll = { refreshAll() })
@@ -684,6 +706,10 @@ object LiveSellBridge {
     /** Codes from the camera scan screen, consumed by the Sell tab in order. */
     val scanQueue = mutableStateListOf<String>()
     var scanResult by mutableStateOf<ScanResult?>(null)
+    /** The scanner was opened from "Available offers": scanned items are added free, not to the cart. */
+    var scanForOffer by mutableStateOf(false)
+    /** A payment screen (cash, UPI, mixed, EMI) is open. */
+    var paying by mutableStateOf(false)
     /** Sell tab shows the cart review screen instead of the catalogue (opened from the cart bar or scanner Done). */
     var showCart by mutableStateOf(false)
 }
