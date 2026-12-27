@@ -340,6 +340,8 @@ private fun MobileLogin(session: LiveSession, run: (suspend () -> Unit) -> Unit,
                     keyboardActions = KeyboardActions(onDone = { if (validMobile(mobile) && !session.busy) send() }),
                     modifier = Modifier.fillMaxWidth()
                 )
+                // WhatsApp's terms for codes without a tap: people must know that the code fills in by itself.
+                Text("The code fills in by itself", color = Muted2, style = MaterialTheme.typography.bodySmall, modifier = Modifier.fillMaxWidth().padding(start = 4.dp, top = 6.dp))
                 LoginButton("Get code on WhatsApp", session.busy, validMobile(mobile)) { send() }
             } else {
                 Row(verticalAlignment = Alignment.CenterVertically) {

@@ -53,11 +53,13 @@ runs on the newer database. Restore a database only with the user's yes: it lose
 ## Login code by WhatsApp
 - Exotel account settings: `EXOTEL_*` in `/etc/bbt-app/backend.env` (same Exotel account and number as the contest).
   Remove `EXOTEL_OTP_TEMPLATE` and restart `bbt-api` to hide this login.
-- Template `bbt_login_code` (one-tap Autofill, 5 minutes). It names the app and its signature: it knows the directly installed
-  build (`yzaRUoLdwy9`). The Play Store copy is signed by Google with another key, so there the message offers "Copy code", which also
-  works. To get Autofill there: make a new template that lists both signatures (needs Google's app signing certificate from Play Console).
-- No-tap auto-fetch: the app is ready (`OtpReceiver`). It starts when `EXOTEL_OTP_TEMPLATE` names an approved `ZERO_TAP` template.
-  Creating one accepts WhatsApp's zero-tap terms, so the user must agree first. Without it, "Autofill" needs one tap.
+- Template in use: `bbt_login_code_auto` (zero-tap, 5 minutes): the code reaches the app without a tap (`OtpReceiver`). The user accepted
+  WhatsApp's zero-tap terms on 27 Dec 2026; they require telling people that the code fills in by itself (line on the number page: keep it).
+  It needs WhatsApp on the same phone with its notifications on; otherwise the message shows "Autofill" or "Copy code".
+- To go back to one tap: `EXOTEL_OTP_TEMPLATE=bbt_login_code`, then restart `bbt-api`.
+- Both templates name the app and its signature, and know only the directly installed build (`yzaRUoLdwy9`). The Play Store copy is signed by
+  Google with another key, so there the message offers "Copy code", which also works. To get auto-fetch there: make a new template that lists
+  both signatures (needs Google's app signing certificate from Play Console).
 - Spare template that also works: `contest_otp` (Copy code only).
 - Not delivered? `pm2 logs bbt-api` shows `[otp] code not sent` with Exotel's reason.
 
