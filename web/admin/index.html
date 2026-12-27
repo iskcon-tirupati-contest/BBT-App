@@ -7,7 +7,7 @@
 <title>BBT Tirupati Admin</title>
 <link rel="icon" href="/logo.svg" type="image/svg+xml">
 <meta name="theme-color" content="#0a1430">
-<link rel="stylesheet" href="/admin/admin.css?v=29">
+<link rel="stylesheet" href="/admin/admin.css?v=30">
 </head>
 <body>
 <section id="login" class="login" hidden>
@@ -23,7 +23,7 @@
     <p>or with your mobile number</p>
     <label>Mobile number<input id="otpMobile" inputmode="tel" autocomplete="tel" required></label>
     <button class="btn ghost block" id="otpSend" type="button">Send code</button>
-    <label>Code from the SMS<input id="otpCode" inputmode="numeric" autocomplete="one-time-code" maxlength="6" required></label>
+    <label>Code from WhatsApp<input id="otpCode" inputmode="numeric" autocomplete="one-time-code" maxlength="6" required></label>
     <button class="btn primary block">Sign in with code</button>
   </form>
   <p class="err" id="loginErr" role="alert"></p>
@@ -53,6 +53,6 @@
   </div>
 </aside>
 <div class="toast" id="toast" role="status" aria-live="polite"></div>
-<script src="/admin/admin.js?v=29" defer></script>
+<script src="/admin/admin.js?v=30" defer></script>
 </body>
 </html>

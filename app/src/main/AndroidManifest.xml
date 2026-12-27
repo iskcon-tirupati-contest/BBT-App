@@ -30,6 +30,17 @@
             </intent-filter>
         </activity>
         <!-- Shares purchase order / goods received PDFs from the cache with WhatsApp, Gmail, print. -->
+        <!-- WhatsApp opens this when "Autofill" is tapped in the login code message. It shows nothing and closes at once. -->
+        <activity
+            android:name=".OtpAutofillActivity"
+            android:exported="true"
+            android:excludeFromRecents="true"
+            android:theme="@android:style/Theme.NoDisplay">
+            <intent-filter>
+                <action android:name="com.whatsapp.otp.OTP_RETRIEVED" />
+            </intent-filter>
+        </activity>
+
         <provider
             android:name="androidx.core.content.FileProvider"
             android:authorities="${applicationId}.files"

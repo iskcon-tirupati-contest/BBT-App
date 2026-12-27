@@ -74,7 +74,9 @@ Run these after the release that contains migration 022, then continue with 1.5.
 | 1.26 | Admin | Switch the lock off | The staff member can upload again |
 | 1.27 | Godown, BBT admin | Open the profile from the top of the screen | Same profile page |
 | 1.28 | Staff | Type something in My profile, press back | Asks before leaving |
-| 1.29 | Admin | Once the SMS provider is set up: log in with mobile number | Code arrives, the phone asks to read it, Allow logs in |
+| 1.29 | Admin | My profile: save your WhatsApp number. Log out, choose Mobile number, Send code, tap Autofill in WhatsApp | The app opens again, fills the code and logs in |
+| 1.30 | Staff | Same, but tap Copy code and go back to the app | The code is filled and logs in |
+| 1.31 | Staff | Type a wrong code | "Wrong code. 4 tries left" |
 
 ## Before Friday (do not forget)
 - [ ] Turn the stall distance check back on (`checkFence` in `backend/src/attendance.ts`) and pin every real stall.
@@ -82,13 +84,12 @@ Run these after the release that contains migration 022, then continue with 1.5.
 - [ ] Real books: prices, maximum prices, barcodes. Poster and Back to Godhead stock at each stall.
 - [ ] Database backup, go-live reset (dry run first), then count the opening stock at real stalls.
 - [ ] Real shifts allocated for Friday.
-- [ ] Mobile login: get an SMS provider account with DLT approval (entity, sender ID, message template). Until its settings
-      are on the server, the app shows only username and password. Not needed for Friday.
+- [x] Mobile login: codes by WhatsApp through Exotel.
 - [ ] Every real staff member has a 10-digit mobile number of their own (one number on two active accounts gets no code).
-- [ ] Play Console, Data safety: declare staff photos, ID documents and SMS login code before the next upload.
+- [ ] Play Console, Data safety: declare staff photos, ID documents and mobile number (login code by WhatsApp) before the next upload.
 - [x] Staff documents folder is part of the server backup.
-- [ ] A daily copy of the backup outside the server. Today every copy is on the same machine.
-      The job is written; it needs the Lightsail bucket. It also covers attendance photos and book covers.
+- [x] A daily copy of the backup outside the server (this computer).
+- [ ] Copy `/home/radha/bbt-backups` and other important files to a USB disk before changing the Windows partitions.
 
 ## After launch
 - WhatsApp messages from the BBT number

@@ -1,4 +1,4 @@
-// Staff profile, documents, the verify-and-lock switch and login by mobile + SMS code.
+// Staff profile, documents, the verify-and-lock switch and login by mobile + WhatsApp code.
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import http from 'node:http';
@@ -8,9 +8,14 @@ const S = { sms: [], fail: false };
 let sms;
 before(() => new Promise(done => {
   sms = http.createServer((req, res) => {
-    const u = new URL(req.url, 'http://x');
-    S.sms.push({ mobile: u.searchParams.get('mobile'), otp: u.searchParams.get('otp'), key: req.headers.authkey });
-    res.end(JSON.stringify(S.fail ? { type: 'error', message: 'no balance' } : { type: 'success' })); // providers answer 200 even for errors
+    let body = '';
+    req.on('data', d => (body += d)).on('end', () => {
+      const m = JSON.parse(body).whatsapp.messages[0], [text, button] = m.content.template.components;
+      assert.equal(text.parameters[0].text, button.parameters[0].text);
+      S.sms.push({ to: m.to, otp: text.parameters[0].text, template: m.content.template.name, url: req.url, auth: req.headers.authorization });
+      res.statusCode = 202; // Exotel accepts the request even when it refuses the message
+      res.end(JSON.stringify({ response: { whatsapp: { messages: [S.fail ? { code: 400, status: 'failed', error_data: { code: 1, message: 'no balance' } } : { code: 202, status: 'success', error_data: null }] } } }));
+    });
   }).listen(Number(process.env.SMS_PORT), '127.0.0.1', done);
 }));
 after(() => new Promise(done => { sms.closeAllConnections?.(); sms.close(done); }));
@@ -92,10 +97,10 @@ test('verified and locked: sensitive details and documents cannot change until t
   assert.equal((await ok(get('/me/profile', S.one))).documents.length, 2);
 });
 
-test('login by mobile and SMS code: right code once, wrong codes limited, unknown numbers not revealed', async () => {
+test('login by mobile and WhatsApp code: right code once, wrong codes limited, unknown numbers not revealed', async () => {
   assert.equal((await ok(get('/auth/options'))).otp, true);
   const r = await ok(post('/auth/otp/send', { mobile: '098480 11111' }));
-  assert.deepEqual([S.sms.length, S.sms[0].mobile, S.sms[0].key], [1, '919848011111', 'fake_key']);
+  assert.deepEqual(S.sms.map(({ otp, ...x }) => x), [{ to: '+919848011111', template: 'bbt_login_code', url: '/v2/accounts/acc/messages', auth: 'Basic ' + Buffer.from('key:fake_token').toString('base64') }]);
   await status(post('/auth/otp/send', { mobile: '9848011111' }), 400); // too soon
   const wrong = S.sms[0].otp === '000000' ? '111111' : '000000';
   assert.match((await status(post('/auth/otp/verify', { mobile: '9848011111', code: wrong }), 400)).message, /4 tries left/);

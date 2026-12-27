@@ -1,11 +1,6 @@
 package com.iskcon.bbt.ui.screens.live
 
-import android.content.BroadcastReceiver
-import android.content.Context
-import android.content.Intent
-import android.content.IntentFilter
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.contract.ActivityResultContracts
+import android.content.ClipboardManager
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
@@ -46,10 +41,10 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
@@ -63,6 +58,7 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalUriHandler
+import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
@@ -70,11 +66,7 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.core.content.ContextCompat
-import androidx.core.os.BundleCompat
-import com.google.android.gms.auth.api.phone.SmsRetriever
-import com.google.android.gms.common.api.CommonStatusCodes
-import com.google.android.gms.common.api.Status
+import com.iskcon.bbt.OtpInbox
 import com.iskcon.bbt.R
 import com.iskcon.bbt.ui.theme.Cream
 import com.iskcon.bbt.ui.theme.Gold
@@ -86,7 +78,7 @@ import com.iskcon.bbt.ui.theme.Saffron
 import kotlinx.coroutines.delay
 import org.json.JSONObject
 
-/** Login by username + password, or by mobile number + SMS code when the server has an SMS provider. */
+/** Login by username + password, or by mobile number + WhatsApp code when the server can send it. */
 @Composable
 internal fun LoginPane(session: LiveSession, run: (suspend () -> Unit) -> Unit, onLoggedIn: suspend (JSONObject) -> Unit) {
     var otpOn by remember { mutableStateOf(false) }
@@ -201,30 +193,31 @@ private fun MobileLogin(session: LiveSession, run: (suspend () -> Unit) -> Unit,
     var mobile by remember { mutableStateOf("") }
     var code by remember { mutableStateOf("") }
     var sent by remember { mutableIntStateOf(0) } // how many codes were sent
+    var sentAt by remember { mutableLongStateOf(0L) }
     var info by remember { mutableStateOf("") }
     var wait by remember { mutableIntStateOf(0) }
     LaunchedEffect(sent) { if (sent > 0) { wait = 30; while (wait > 0) { delay(1000); wait-- } } }
 
     fun send() = run {
-        // Start listening first: a message that arrives earlier is not handed to the app.
-        runCatching { SmsRetriever.getClient(context).startSmsUserConsent(null) }
+        OtpInbox.expect(context) // before the message is sent, or WhatsApp offers only "Copy code"
+        val asked = System.currentTimeMillis()
         val r = JSONObject(request("/auth/otp/send", body = JSONObject().put("mobile", mobile.trim())))
         info = r.clean("message")
         code = ""
+        sentAt = asked
         sent++
     }
     fun verify(c: String) = run {
         onLoggedIn(JSONObject(request("/auth/otp/verify", body = JSONObject().put("mobile", mobile.trim()).put("code", c))))
     }
-    // The phone asks "Allow BBT Tirupati to read the message?"; Allow fills the code and logs in.
-    SmsCodeReader { c -> if (sent > 0) { code = c; if (!session.busy) verify(c) } }
+    WhatsAppCode(sentAt) { c -> if (sent > 0) { code = c; if (!session.busy) verify(c) } }
 
     OutlinedTextField(
         mobile, { v -> mobile = v.filter { it.isDigit() || it == '+' || it == ' ' }.take(16); sent = 0; info = "" },
         label = { Text("Mobile number") }, singleLine = true,
         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone, imeAction = ImeAction.Done), modifier = Modifier.fillMaxWidth()
     )
-    if (sent == 0) LoginButton("Send code", session.busy, validMobile(mobile)) { send() }
+    if (sent == 0) LoginButton("Send code by WhatsApp", session.busy, validMobile(mobile)) { send() }
     else {
         Spacer(Modifier.height(8.dp))
         OutlinedTextField(
@@ -239,28 +232,23 @@ private fun MobileLogin(session: LiveSession, run: (suspend () -> Unit) -> Unit,
     }
 }
 
-/** Google's one-tap SMS consent: reads one message, only after the person allows it. Needs no SMS permission. */
+/** Gives the code to the login screen: from WhatsApp's "Autofill" button, or from "Copy code" when the person comes back to the app. */
 @Composable
-private fun SmsCodeReader(onCode: (String) -> Unit) {
+private fun WhatsAppCode(sentAt: Long, onCode: (String) -> Unit) {
     val context = LocalContext.current
     val latest by rememberUpdatedState(onCode)
-    val consent = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { r ->
-        val text = r.data?.getStringExtra(SmsRetriever.EXTRA_SMS_MESSAGE).orEmpty()
-        Regex("(?<!\\d)\\d{6}(?!\\d)").find(text)?.value?.let { latest(it) }
-    }
-    DisposableEffect(Unit) {
-        val receiver = object : BroadcastReceiver() {
-            override fun onReceive(c: Context, intent: Intent) {
-                val extras = intent.extras ?: return
-                if (intent.action != SmsRetriever.SMS_RETRIEVED_ACTION) return
-                val status = BundleCompat.getParcelable(extras, SmsRetriever.EXTRA_STATUS, Status::class.java)
-                if (status?.statusCode != CommonStatusCodes.SUCCESS) return
-                val ask = BundleCompat.getParcelable(extras, SmsRetriever.EXTRA_CONSENT_INTENT, Intent::class.java) ?: return
-                runCatching { consent.launch(ask) }
-            }
-        }
-        // Exported because Google Play services sends it; SEND_PERMISSION keeps every other app out.
-        ContextCompat.registerReceiver(context, receiver, IntentFilter(SmsRetriever.SMS_RETRIEVED_ACTION), SmsRetriever.SEND_PERMISSION, null, ContextCompat.RECEIVER_EXPORTED)
-        onDispose { runCatching { context.unregisterReceiver(receiver) } }
+    val filled = OtpInbox.code
+    LaunchedEffect(filled) { if (filled.isNotEmpty()) { OtpInbox.code = ""; latest(filled) } }
+    // The clipboard can be read only while this window has the focus.
+    val focused = LocalWindowInfo.current.isWindowFocused
+    var used by remember { mutableStateOf("") }
+    LaunchedEffect(focused) {
+        if (!focused || sentAt == 0L) return@LaunchedEffect
+        val copied = runCatching {
+            val board = context.getSystemService(ClipboardManager::class.java)
+            // Only something copied after the code was asked for, so nothing else the person copied is touched.
+            if ((board.primaryClipDescription?.timestamp ?: 0L) < sentAt) null else board.primaryClip?.getItemAt(0)?.text?.toString()?.trim()
+        }.getOrNull().orEmpty()
+        if (copied.matches(Regex("\\d{6}")) && copied != used) { used = copied; latest(copied) }
     }
 }

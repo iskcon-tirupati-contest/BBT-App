@@ -42,16 +42,22 @@ runs on the newer database. Restore a database only with the user's yes: it lose
 
 - Both are in PostgreSQL custom format, read with `pg_restore`. The 02:00 file is named `.sql.gz` but is a gzipped custom dump:
   unpack it with `zcat` first.
-- **Outside copy (waiting for the bucket):** `backend/scripts/offsite-backup.mjs` sends the 02:15 dump every day, and every staff
-  document, attendance photo and book cover once, to a private Lightsail bucket in `ap-south-1`. No keys: the instance is attached to
-  the bucket. Until it is switched on, every copy is on this one server.
-  Switch on: put `AWS_S3_BUCKET` and `AWS_REGION` in `/etc/bbt-app/offsite-backup.env` (640, root:ubuntu), run it once by hand, check
-  the files in the bucket by downloading a dump and reading it with `pg_restore --list`, then add to the `ubuntu` crontab:
-  `45 2 * * * bash -c 'set -a; . /etc/bbt-app/offsite-backup.env; exec node /home/ubuntu/apps/bbt-app/backend/scripts/offsite-backup.mjs' >> /home/ubuntu/bbt-offsite.log 2>&1`
-- The outside copy never deletes: a staff document removed in the app stays in the bucket until it is deleted there by hand.
-- The old `/usr/local/bin/bbt-app-offsite-backup.sh` is not used.
+- **Copy outside the server:** `tools/pull-backup.sh` copies the 02:15 dumps, staff documents, attendance photos and book covers to
+  the user's computer, `/home/radha/bbt-backups`, every day at 10:00 (or soon after the computer is next switched on). It never deletes.
+  Schedule: `systemctl --user list-timers bbt-backup.timer`. Log: `journalctl --user -u bbt-backup`. A failure shows a desktop message.
+- A staff document removed in the app stays in that folder until it is deleted there by hand.
+- `/usr/local/bin/bbt-app-offsite-backup.sh` on the server is not used.
 - The 02:15 job logged "table sales missing" every night until 27 Dec although the files were good (fault in its own check, fixed
   in the repo; live after the next deploy).
+
+## Login code by WhatsApp
+- Exotel account settings: `EXOTEL_*` in `/etc/bbt-app/backend.env` (same Exotel account and number as the contest).
+  Remove `EXOTEL_OTP_TEMPLATE` and restart `bbt-api` to hide this login.
+- Template `bbt_login_code` (one-tap Autofill, 5 minutes). It names the app and its signature: it knows the directly installed
+  build (`yzaRUoLdwy9`). The Play Store copy is signed by Google with another key, so there the message offers "Copy code", which also
+  works. To get Autofill there: make a new template that lists both signatures (needs Google's app signing certificate from Play Console).
+- Spare template that also works: `contest_otp` (Copy code only).
+- Not delivered? `pm2 logs bbt-api` shows `[otp] code not sent` with Exotel's reason.
 
 ## Tests
 Whole suite: `npm test` in `backend/` (about 2 minutes). Faster (about 40 seconds): build once, then run 4 parts side by side as

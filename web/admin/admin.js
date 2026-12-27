@@ -948,7 +948,7 @@ $('menuBtn').onclick = () => $('side').classList.toggle('open');
 $('drawerClose').onclick = closeDrawer;
 $('drawer').addEventListener('click', e => { if (e.target === $('drawer')) closeDrawer(); });
 document.addEventListener('keydown', e => { if (e.key === 'Escape') closeDrawer(); });
-// Mobile + SMS code: shown only when the server has an SMS provider.
+// Mobile + WhatsApp code: shown only when the server can send it.
 $('otpSend').onclick = e => run(e.target, () => api('auth/otp/send', { mobile: $('otpMobile').value }), r => r.message);
 $('otpForm').addEventListener('submit', async e => {
   e.preventDefault(); $('loginErr').textContent = '';

@@ -12,7 +12,7 @@ and list them. Do not change how a feature works.
 ## "release" (after each change)
 1. **Check.** Run all backend tests on the temporary test database (`backend/test/run-local.sh`), then
    `./gradlew assembleProdRelease`. Both must pass before anything goes live.
-2. **Commit** every change under `backend/src backend/migrations backend/test web app docs/handoff docs/testing`.
+2. **Commit** every change under `backend/src backend/scripts backend/migrations backend/test web app tools docs/handoff docs/testing`.
    Always leave alone: `CLAUDE.md`, `.kotlin/`, `backend/uploads/`, `docs/meeting/`, `docs/blessing/`, `data/`.
 3. **Push** `main` to `iskcon-tirupati-contest/BBT-App`. No force push. First check the unpushed commits for keys,
    passwords, keystores, `.env` files, database dumps and supplier data. If any are found, stop and give the file name only.
@@ -30,17 +30,6 @@ and list them. Do not change how a feature works.
 1. Do the full "release" above if anything is not live yet.
 2. Raise `versionCode` by 1 in `app/build.gradle.kts` (and `versionName` if the user gives one). Commit and push.
 3. `./gradlew bundleProdRelease`. Check the signature and give the user the `.aab` path. The user uploads it.
-
-## Extra checks for the release with migration 022 (staff documents and mobile login)
-Remove this section once it is live.
-- **Documents folder:** set `DOC_DIR` in the server's environment to a folder outside the deployed code, readable only by the
-  API user, never served by nginx, and add it to the server backup. If a deploy uses `rsync --delete`, it must not touch it.
-- **Upload size:** nginx `client_max_body_size` must be at least 3 MB for the API and for `/admin` (the web admin sends
-  uploads through `/api/`).
-- **Mobile login stays off:** leave `OTP_SMS_URL` unset until the user has an SMS provider. `/auth/options` must answer
-  `{"password":true,"otp":false}`. Later it needs `OTP_SMS_URL`, `OTP_SMS_METHOD`, `OTP_SMS_HEADERS`, `OTP_SMS_BODY`
-  (`{mobile}` and `{otp}` are filled in). They hold keys: only in the server's environment, never in the repo.
-- **Web admin in a browser:** open one uploaded photo and one uploaded PDF from a staff profile. Both must show.
 
 ## One app only
 There is one app, `com.iskcon.bbt`. The user's own phone runs the directly installed build (upload-key signature), so the
