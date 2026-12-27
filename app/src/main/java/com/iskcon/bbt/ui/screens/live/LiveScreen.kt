@@ -342,7 +342,7 @@ fun LiveScreen() {
         ) {
             Box(Modifier.size(200.dp), contentAlignment = Alignment.Center) {
                 RotatingMandala(Modifier.matchParentSize(), color = Gold, periodMs = 12000, alpha = 0.25f)
-                LotusEmblem(Modifier.size(90.dp))
+                BbtEmblem(Modifier.size(90.dp))
             }
             Spacer(Modifier.height(12.dp))
             Text("BBT Tirupati", style = MaterialTheme.typography.headlineMedium, color = Color.White)

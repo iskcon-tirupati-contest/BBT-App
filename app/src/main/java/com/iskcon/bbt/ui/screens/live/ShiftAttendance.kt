@@ -206,7 +206,7 @@ private fun ShiftCardBanner(session: LiveSession, s: JSONObject, phase: String, 
         RotatingMandala(Modifier.size(150.dp).align(Alignment.CenterEnd).padding(start = 30.dp), alpha = 0.10f)
         Column(Modifier.padding(16.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                LotusEmblem(Modifier.size(26.dp))
+                BbtEmblem(Modifier.size(26.dp))
                 Column(Modifier.weight(1f).padding(start = 10.dp)) {
                     Text(s.optString("locationName"), color = Color.White, style = MaterialTheme.typography.titleLarge, fontFamily = FontFamily.Serif)
                     Text("Today's seva • ${clock(start)} – ${clock(end)}", color = GoldSoft, style = MaterialTheme.typography.bodySmall)

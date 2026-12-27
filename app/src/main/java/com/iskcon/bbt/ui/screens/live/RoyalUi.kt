@@ -9,12 +9,9 @@ import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
-import androidx.compose.runtime.getValue
-import androidx.compose.ui.graphics.graphicsLayer
-import com.iskcon.bbt.ui.theme.Danger
-import com.iskcon.bbt.ui.theme.SaffronSoft
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
@@ -44,12 +41,12 @@ import androidx.compose.material.icons.filled.ShoppingCart
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.ui.unit.Dp
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -59,11 +56,16 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.iskcon.bbt.R
+import com.iskcon.bbt.ui.theme.Danger
 import com.iskcon.bbt.ui.theme.Gold
 import com.iskcon.bbt.ui.theme.GoldSoft
 import com.iskcon.bbt.ui.theme.Navy
@@ -71,28 +73,12 @@ import com.iskcon.bbt.ui.theme.NavyDeep
 import com.iskcon.bbt.ui.theme.NavyMid
 import com.iskcon.bbt.ui.theme.Saffron
 import com.iskcon.bbt.ui.theme.SaffronDeep
+import com.iskcon.bbt.ui.theme.SaffronSoft
 
-/** Gold lotus mark drawn in code (no image asset needed). */
+/** The BBT emblem (res/drawable/bbt_mark.xml), used wherever the app shows its logo. */
 @Composable
-fun LotusEmblem(modifier: Modifier = Modifier, color: Color = Gold) {
-    Canvas(modifier) {
-        val w = size.width
-        val h = size.height
-        fun petal(baseX: Float, tipX: Float, tipY: Float, spread: Float) = Path().apply {
-            moveTo(baseX, h * 0.78f)
-            quadraticTo(baseX - spread, h * 0.45f, tipX, tipY)
-            quadraticTo(baseX + spread, h * 0.45f, baseX, h * 0.78f)
-            close()
-        }
-        val stroke = Stroke(width = w * 0.05f)
-        drawPath(petal(w * 0.38f, 0f, h * 0.50f, w * 0.12f), color, style = stroke)
-        drawPath(petal(w * 0.62f, w, h * 0.50f, w * 0.12f), color, style = stroke)
-        drawPath(petal(w * 0.43f, w * 0.15f, h * 0.22f, w * 0.15f), color, style = stroke)
-        drawPath(petal(w * 0.57f, w * 0.85f, h * 0.22f, w * 0.15f), color, style = stroke)
-        drawPath(petal(w * 0.5f, w * 0.5f, h * 0.04f, w * 0.17f), color.copy(alpha = 0.35f))
-        drawPath(petal(w * 0.5f, w * 0.5f, h * 0.04f, w * 0.17f), color, style = stroke)
-        drawPath(Path().apply { moveTo(w * 0.06f, h * 0.84f); quadraticTo(w / 2, h * 1.02f, w * 0.94f, h * 0.84f) }, color, style = stroke)
-    }
+fun BbtEmblem(modifier: Modifier = Modifier) {
+    Image(painterResource(R.drawable.bbt_mark), contentDescription = "BBT", modifier = modifier)
 }
 
 /** Faint concentric gold rings behind headers: a quiet temple-mandala texture. */
@@ -108,7 +94,7 @@ private fun MandalaBackdrop(modifier: Modifier) {
 
 private val goldRule = Brush.horizontalGradient(listOf(Color.Transparent, Gold, Color.Transparent))
 
-/** Large navy header for the seller home: lotus, BBT lock-up and "Book Distribution POS" between gold rules. */
+/** Large navy header for the seller home: BBT emblem, BBT lock-up and "Book Distribution POS" between gold rules. */
 @Composable
 fun RoyalHeader(trailing: @Composable RowScope.() -> Unit = {}) {
     Box(Modifier.fillMaxWidth().background(Brush.verticalGradient(listOf(NavyDeep, Navy, NavyMid)))) {
@@ -116,7 +102,7 @@ fun RoyalHeader(trailing: @Composable RowScope.() -> Unit = {}) {
         Column(Modifier.fillMaxWidth().padding(start = 16.dp, end = 8.dp, top = 12.dp, bottom = 18.dp), horizontalAlignment = Alignment.CenterHorizontally) {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.Center) {
-                    LotusEmblem(Modifier.size(58.dp))
+                    BbtEmblem(Modifier.size(58.dp))
                     Spacer(Modifier.width(12.dp))
                     Column {
                         Text("BBT", color = Color.White, fontFamily = FontFamily.Serif, fontWeight = FontWeight.Bold, fontSize = 36.sp, lineHeight = 38.sp)

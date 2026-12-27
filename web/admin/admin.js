@@ -1030,16 +1030,77 @@ $('menuBtn').onclick = () => $('side').classList.toggle('open');
 $('drawerClose').onclick = () => closeDrawer();
 $('drawer').addEventListener('click', e => { if (e.target === $('drawer')) closeDrawer(); });
 document.addEventListener('keydown', e => { if (e.key === 'Escape') closeDrawer(); });
-// Mobile + WhatsApp code: shown only when the server can send it.
-$('otpSend').onclick = e => run(e.target, () => api('auth/otp/send', { mobile: $('otpMobile').value }), r => r.message);
-$('otpForm').addEventListener('submit', async e => {
-  e.preventDefault(); $('loginErr').textContent = '';
+// Mobile + WhatsApp code in two steps, as in the app: the number, then six boxes over one hidden field,
+// so typing, deleting and pasting work as usual.
+const otp = { mobile: '', sentAt: 0, resend: 30, valid: 300, busy: '', done: false, timer: 0 };
+const otpWait = () => Math.max(0, otp.resend - Math.floor((Date.now() - otp.sentAt) / 1000));
+const otpLeft = () => Math.max(0, otp.valid - Math.floor((Date.now() - otp.sentAt) / 1000));
+function otpDraw() {
+  const code = $('otpCode').value, wait = otpWait(), left = otpLeft();
+  $('otpBoxes').classList.toggle('done', otp.done);
+  $('otpBoxes').querySelectorAll('i').forEach((box, i) => {
+    box.textContent = code[i] || '';
+    box.classList.toggle('on', !!code[i]); box.classList.toggle('now', i === code.length && !otp.done);
+  });
+  const [text, spin] = otp.done ? ['Code is right'] : otp.busy ? [otp.busy, true] : !left ? ['This code has expired. Send a new one']
+    : code ? [''] : wait ? ['Waiting for the WhatsApp code…', true] : ['No message yet? Type the code or send again'];
+  // Only a changed text is written, so screen readers do not repeat it every second.
+  if ($('otpState').textContent !== text) $('otpState').textContent = text;
+  $('otpState').classList.toggle('waiting', !!spin);
+  $('otpGo').disabled = !!otp.busy || otp.done || code.length < 6 || !left;
+  $('otpCode').readOnly = !!otp.busy || otp.done; $('otpChange').disabled = !!otp.busy || otp.done;
+  $('otpAgain').disabled = !!otp.busy || otp.done || wait > 0;
+  $('otpAgain').textContent = wait ? `Send again in ${wait} s` : 'Send again';
+  $('otpLeft').textContent = left ? ` · Valid for ${Math.floor(left / 60)}:${String(left % 60).padStart(2, '0')}` : '';
+  if (!left) clearInterval(otp.timer);
+}
+function otpStep(enter) {
+  $('otpAsk').hidden = enter; $('otpEnter').hidden = !enter; $('loginErr').textContent = '';
+  $('otpCode').value = ''; otp.busy = ''; otp.done = false; clearInterval(otp.timer);
+  if (enter) { otp.timer = setInterval(otpDraw, 1000); otpDraw(); $('otpCode').focus(); }
+}
+async function otpSend() {
+  if (otp.busy) return;
+  const mobile = $('otpMobile').value.replace(/\D/g, '').replace(/^(0091|91|0)(?=\d{10}$)/, '');
+  if (!/^[6-9]\d{9}$/.test(mobile)) { $('loginErr').textContent = 'Enter a 10-digit mobile number'; $('otpMobile').focus(); return; }
+  otp.busy = 'Sending a new code…'; $('otpSend').disabled = true; $('loginErr').textContent = '';
+  if (!$('otpEnter').hidden) otpDraw();
   try {
-    const r = await api('auth/otp/verify', { mobile: $('otpMobile').value, code: $('otpCode').value.trim() });
-    S.token = r.token; sessionStorage.setItem('bbtAdminToken', r.token); e.target.reset();
-    await start();
+    const asked = Date.now(), r = await api('auth/otp/send', { mobile });
+    Object.assign(otp, { mobile, sentAt: asked, resend: r.resendAfterS || 30, valid: (r.expiresInMin || 5) * 60 });
+    $('otpTo').textContent = `+91 ${mobile.slice(0, 5)} ${mobile.slice(5)}`;
+    otpStep(true);
   } catch (err) { $('loginErr').textContent = err.message; }
+  finally { otp.busy = ''; $('otpSend').disabled = false; if (!$('otpEnter').hidden) otpDraw(); }
+}
+async function otpVerify() {
+  if (otp.busy || otp.done || $('otpCode').value.length < 6 || !otpLeft()) return;
+  otp.busy = 'Checking the code…'; $('loginErr').textContent = ''; otpDraw();
+  try {
+    const r = await api('auth/otp/verify', { mobile: otp.mobile, code: $('otpCode').value });
+    otp.busy = ''; otp.done = true; otpDraw();
+    await new Promise(ok => setTimeout(ok, 700)); // the boxes turn green
+    S.token = r.token; sessionStorage.setItem('bbtAdminToken', r.token);
+    await start();
+    const problem = $('loginErr').textContent; // a seller, for example, may not use this page
+    $('otpMobile').value = ''; otpStep(false); $('loginErr').textContent = problem;
+  } catch (err) {
+    $('loginErr').textContent = err.message; otp.busy = '';
+    if (/code/i.test(err.message)) $('otpCode').value = ''; // wrong code: empty boxes for the next try
+    otpDraw(); $('otpCode').focus();
+  }
+}
+$('otpSend').onclick = $('otpAgain').onclick = otpSend;
+$('otpChange').onclick = () => { otpStep(false); $('otpMobile').focus(); };
+$('otpCode').addEventListener('input', e => {
+  e.target.value = e.target.value.replace(/\D/g, '').slice(0, 6);
+  otpDraw(); if (e.target.value.length === 6) otpVerify();
 });
+$('otpCode').addEventListener('paste', e => { // "123 456" pasted from a message
+  e.preventDefault(); if (e.target.readOnly) return;
+  e.target.value = e.clipboardData.getData('text').replace(/\D/g, '').slice(0, 6); e.target.dispatchEvent(new Event('input'));
+});
+$('otpForm').addEventListener('submit', e => { e.preventDefault(); if ($('otpEnter').hidden) otpSend(); else otpVerify(); });
 // Username or mobile number, as in the app. The choice shows only when the server can send codes.
 function loginWay(mobile) {
   $('loginWays').classList.toggle('mobile', mobile);

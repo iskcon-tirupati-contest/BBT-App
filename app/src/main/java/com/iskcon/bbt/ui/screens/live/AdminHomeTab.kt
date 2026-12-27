@@ -293,7 +293,7 @@ private fun AdminHero(
         RotatingMandala(Modifier.size(280.dp).align(Alignment.TopEnd).offset(x = 90.dp, y = (-90).dp), color = Gold, alpha = 0.16f)
         Column(Modifier.padding(start = 20.dp, end = 8.dp, top = 12.dp, bottom = 22.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                LotusEmblem(Modifier.size(34.dp))
+                BbtEmblem(Modifier.size(34.dp))
                 Column(Modifier.weight(1f).padding(start = 10.dp)) {
                     Text("Hare Krishna, " + istGreeting().lowercase(), color = GoldSoft, style = MaterialTheme.typography.bodySmall, maxLines = 1)
                     Text(name.trim().substringBefore(' '), color = Color.White, style = MaterialTheme.typography.titleLarge, fontFamily = FontFamily.Serif, maxLines = 1, overflow = TextOverflow.Ellipsis)

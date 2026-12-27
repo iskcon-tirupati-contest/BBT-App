@@ -352,7 +352,7 @@ private fun AdminTopBar(title: String, subtitle: String, enabled: Boolean, onBac
                     Text(title, color = Color.White, style = MaterialTheme.typography.titleLarge, fontFamily = FontFamily.Serif, fontWeight = FontWeight.SemiBold, maxLines = 1)
                     Text(subtitle, color = GoldSoft, style = MaterialTheme.typography.bodySmall, maxLines = 1)
                 }
-                LotusEmblem(Modifier.size(24.dp))
+                BbtEmblem(Modifier.size(24.dp))
                 IconButton(enabled = enabled, onClick = onLogout) {
                     Icon(Icons.AutoMirrored.Filled.Logout, contentDescription = "Logout", tint = GoldSoft)
                 }

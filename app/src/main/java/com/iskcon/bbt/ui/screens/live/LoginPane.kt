@@ -37,6 +37,8 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.asPaddingValues
+import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
@@ -49,7 +51,6 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
@@ -103,7 +104,6 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
-import androidx.compose.ui.graphics.drawscope.withTransform
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
@@ -113,8 +113,10 @@ import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.font.Font
@@ -140,6 +142,7 @@ import com.iskcon.bbt.ui.theme.Saffron
 import com.iskcon.bbt.ui.theme.Success
 import kotlin.math.PI
 import kotlin.math.sin
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
 import org.json.JSONObject
 
@@ -153,10 +156,16 @@ private val Cormorant = FontFamily(Font(R.font.cormorant_bold, FontWeight.Bold),
 internal fun LoginPane(session: LiveSession, run: (suspend () -> Unit) -> Unit, onLoggedIn: suspend (JSONObject) -> Unit) {
     var otpOn by remember { mutableStateOf(false) }
     var way by remember { mutableIntStateOf(0) } // 0 username, 1 mobile
-    LaunchedEffect(Unit) { runCatching { otpOn = JSONObject(request("/auth/options")).optBoolean("otp") } }
+    LaunchedEffect(Unit) {
+        // Asked again until the server answers: without network at the start, "Mobile number" would stay hidden.
+        while (true) {
+            try { otpOn = JSONObject(request("/auth/options")).optBoolean("otp"); break } catch (e: CancellationException) { throw e } catch (_: Exception) { delay(4000) }
+        }
+    }
 
     // Keyboard open: the pictures fold away and the page scrolls to the end, so the Login button is always in view.
     val keyboard = WindowInsets.ime.getBottom(LocalDensity.current) > 0
+    val clock = WindowInsets.statusBars.asPaddingValues().calculateTopPadding() // the title stays below it
     val scroll = rememberScrollState()
     LaunchedEffect(keyboard, scroll.maxValue) { if (keyboard) scroll.animateScrollTo(scroll.maxValue) }
 
@@ -177,10 +186,11 @@ internal fun LoginPane(session: LiveSession, run: (suspend () -> Unit) -> Unit, 
 
     BoxWithConstraints(Modifier.fillMaxSize().background(Brush.verticalGradient(0f to PlumDeep, 0.45f to Plum, 1f to PlumDeep))) {
         val full = maxHeight
-        val heroHeight = (full * 0.265f).coerceIn(190.dp, 440.dp)
+        val maxPhoto = maxWidth
+        val heroHeight = (full * 0.28f).coerceIn(200.dp, 440.dp)
         GoldenDust(Modifier.matchParentSize())
         Column(
-            Modifier.fillMaxSize().then(if (keyboard) Modifier.statusBarsPadding() else Modifier).imePadding().verticalScroll(scroll),
+            Modifier.fillMaxSize().padding(top = if (keyboard) clock else 0.dp).imePadding().verticalScroll(scroll),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
             Column(
@@ -190,7 +200,7 @@ internal fun LoginPane(session: LiveSession, run: (suspend () -> Unit) -> Unit, 
                 Column(horizontalAlignment = Alignment.CenterHorizontally) {
                     AnimatedVisibility(!keyboard) { LoginHero(heroHeight) }
                     if (keyboard) Spacer(Modifier.height(6.dp))
-                    LoginTitle()
+                    LoginTitle(emblem = !keyboard)
                     Spacer(Modifier.height(8.dp))
                     Card(
                         Modifier.padding(horizontal = 20.dp).widthIn(max = 460.dp).fillMaxWidth().staggerIn(5, 90)
@@ -199,7 +209,7 @@ internal fun LoginPane(session: LiveSession, run: (suspend () -> Unit) -> Unit, 
                         border = BorderStroke(1.dp, TitleGold.copy(alpha = 0.7f)),
                         shape = RoundedCornerShape(26.dp)
                     ) {
-                        Column(Modifier.padding(horizontal = 18.dp, vertical = 14.dp)) {
+                        Column(Modifier.padding(horizontal = 18.dp, vertical = 12.dp)) {
                             if (otpOn) {
                                 LoginToggle(way) { if (!session.busy) { way = it; session.message = "" } }
                                 Spacer(Modifier.height(10.dp))
@@ -216,7 +226,7 @@ internal fun LoginPane(session: LiveSession, run: (suspend () -> Unit) -> Unit, 
                     }
                     Spacer(Modifier.height(4.dp))
                 }
-                AnimatedVisibility(!keyboard) { LoginFooter((full * 0.12f).coerceIn(88.dp, 240.dp)) }
+                AnimatedVisibility(!keyboard) { LoginFooter(minOf(maxPhoto, 560.dp) * 0.36f) }
             }
         }
     }
@@ -233,10 +243,10 @@ private fun LoginHero(height: Dp) {
     )
     Box(Modifier.fillMaxWidth().height(height), contentAlignment = Alignment.BottomCenter) {
         Image(painterResource(R.drawable.login_temple), "ISKCON Tirupati temple", Modifier.matchParentSize(), contentScale = ContentScale.Crop, alignment = Alignment.TopCenter)
-        Box(Modifier.matchParentSize().background(Brush.verticalGradient(0f to PlumDeep.copy(alpha = 0.6f), 0.2f to Color.Transparent, 0.55f to Plum.copy(alpha = 0.15f), 1f to Plum)))
-        val arch = RoundedCornerShape(topStart = height * 0.24f, topEnd = height * 0.24f, bottomStart = 18.dp, bottomEnd = 18.dp)
+        Box(Modifier.matchParentSize().background(Brush.verticalGradient(0f to PlumDeep.copy(alpha = 0.55f), 0.16f to Color.Transparent, 0.7f to Plum.copy(alpha = 0.1f), 1f to Plum)))
+        val arch = RoundedCornerShape(topStart = height * 0.2f, topEnd = height * 0.2f, bottomStart = 18.dp, bottomEnd = 18.dp)
         Box(
-            Modifier.height(height * 0.62f).aspectRatio(4f / 3f)
+            Modifier.height(height * 0.54f).aspectRatio(4f / 3f)
                 .graphicsLayer { scaleX = pop; scaleY = pop; alpha = ((pop - 0.85f) / 0.15f).coerceIn(0f, 1f) }
                 .drawBehind {
                     drawCircle(Brush.radialGradient(listOf(TitleGold.copy(alpha = glow * 0.7f), Color.Transparent), radius = size.width * 0.72f), radius = size.width * 0.72f)
@@ -249,9 +259,9 @@ private fun LoginHero(height: Dp) {
 }
 
 @Composable
-private fun LoginTitle() {
+private fun LoginTitle(emblem: Boolean) {
     Column(Modifier.padding(horizontal = 16.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-        Lotus(Modifier.padding(top = 6.dp).size(150.dp, 22.dp).staggerIn(1, 90))
+        if (emblem) Emblem(Modifier.padding(top = 6.dp).size(190.dp, 36.dp).staggerIn(1, 90))
         // Sizes in dp, so a large system font does not break the title into two lines.
         val d = LocalDensity.current
         Text("ISKCON TIRUPATI", color = Color.White, fontFamily = Cormorant, fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false,
@@ -265,43 +275,33 @@ private fun LoginTitle() {
     }
 }
 
-/** Golden lotus between two curved lines. */
+/** The BBT emblem between two golden curved lines. */
 @Composable
-private fun Lotus(modifier: Modifier) {
-    Canvas(modifier) {
-        val base = Offset(size.width / 2, size.height * 0.92f)
-        val h = size.height * 0.88f
-        val petal = Path().apply {
-            moveTo(base.x, base.y)
-            quadraticTo(base.x - h * 0.3f, base.y - h * 0.5f, base.x, base.y - h)
-            quadraticTo(base.x + h * 0.3f, base.y - h * 0.5f, base.x, base.y)
-        }
-        listOf(-72f to 0.72f, 72f to 0.72f, -38f to 0.86f, 38f to 0.86f, 0f to 1f).forEach { (angle, k) ->
-            withTransform({ rotate(angle, base); scale(k, k, base) }) {
-                drawPath(petal, Brush.verticalGradient(listOf(Color(0xFFFFE6A3), Gold), startY = base.y - h, endY = base.y))
-                drawPath(petal, Plum, style = Stroke(1.dp.toPx()))
+private fun Emblem(modifier: Modifier) {
+    Box(modifier, contentAlignment = Alignment.Center) {
+        Canvas(Modifier.matchParentSize()) {
+            for (dir in listOf(-1f, 1f)) {
+                val line = Path().apply {
+                    moveTo(center.x + dir * 26.dp.toPx(), size.height * 0.62f)
+                    quadraticTo(center.x + dir * size.width * 0.32f, size.height * 0.4f, center.x + dir * size.width / 2, size.height * 0.62f)
+                }
+                drawPath(line, TitleGold, style = Stroke(1.5.dp.toPx(), cap = StrokeCap.Round))
             }
         }
-        for (dir in listOf(-1f, 1f)) {
-            val line = Path().apply {
-                moveTo(base.x + dir * h * 0.95f, base.y)
-                quadraticTo(base.x + dir * size.width * 0.3f, base.y - h * 0.35f, base.x + dir * size.width / 2, base.y)
-            }
-            drawPath(line, TitleGold, style = Stroke(1.5.dp.toPx(), cap = StrokeCap.Round))
-        }
+        BbtEmblem(Modifier.size(36.dp))
     }
 }
 
-/** Book distribution picture, a golden curve and Srila Prabhupada's words. */
+/** The book distribution team of ISKCON Tirupati, a golden curve and Srila Prabhupada's words. */
 @Composable
 private fun LoginFooter(photo: Dp) {
     val d = LocalDensity.current
     Column(Modifier.fillMaxWidth().staggerIn(7, 90)) {
         Box(Modifier.fillMaxWidth().height(photo)) {
-            Image(painterResource(R.drawable.login_seva), "Devotees distributing books", Modifier.matchParentSize(), contentScale = ContentScale.Crop, alignment = Alignment.TopCenter)
+            Image(painterResource(R.drawable.login_team), "The book distribution team of ISKCON Tirupati", Modifier.align(Alignment.Center).widthIn(max = 560.dp).fillMaxSize(), contentScale = ContentScale.Crop, alignment = Alignment.TopCenter)
             Canvas(Modifier.matchParentSize()) {
-                drawRect(Brush.verticalGradient(listOf(Plum, Color.Transparent), endY = size.height * 0.3f))
-                val rise = 26.dp.toPx()
+                drawRect(Brush.verticalGradient(listOf(Plum, Color.Transparent), endY = size.height * 0.12f))
+                val rise = 14.dp.toPx()
                 val curve = Path().apply {
                     moveTo(0f, size.height); quadraticTo(size.width / 2, size.height - 2 * rise, size.width, size.height)
                 }
@@ -438,14 +438,27 @@ private fun MobileLogin(session: LiveSession, run: (suspend () -> Unit) -> Unit,
     var codeStep by remember { mutableStateOf(false) }
     var done by remember { mutableStateOf(false) }
     var sentAt by remember { mutableLongStateOf(0L) }
-    var wait by remember { mutableIntStateOf(0) }
-    LaunchedEffect(sentAt) { if (sentAt > 0) { wait = 30; while (wait > 0) { delay(1000); wait-- } } }
+    var wait by remember { mutableIntStateOf(0) } // seconds until the code can be sent again
+    var left by remember { mutableIntStateOf(0) } // seconds the code still works
+    var rules by remember { mutableStateOf(30 to 300) } // both of these from the server
+    LaunchedEffect(sentAt) {
+        if (sentAt == 0L) return@LaunchedEffect
+        do {
+            val passed = ((System.currentTimeMillis() - sentAt) / 1000).toInt()
+            wait = (rules.first - passed).coerceAtLeast(0)
+            left = (rules.second - passed).coerceAtLeast(0)
+            delay(1000)
+        } while (left > 0)
+    }
 
     fun send() = run {
         arrived = ""
         OtpInbox.expect(context) // before the message is sent, or WhatsApp offers only "Copy code"
         val asked = System.currentTimeMillis()
-        request("/auth/otp/send", body = JSONObject().put("mobile", mobile))
+        val r = JSONObject(request("/auth/otp/send", body = JSONObject().put("mobile", mobile)))
+        rules = r.optInt("resendAfterS", 30) to r.optInt("expiresInMin", 5) * 60
+        wait = rules.first
+        left = rules.second
         code = ""
         sentAt = asked
         codeStep = true
@@ -467,7 +480,7 @@ private fun MobileLogin(session: LiveSession, run: (suspend () -> Unit) -> Unit,
     LaunchedEffect(arrived, codeStep, session.busy) {
         if (arrived.isEmpty() || !codeStep || session.busy || done) return@LaunchedEffect
         val c = arrived
-        for (n in 1..6) { code = c.take(n); delay(80) }
+        for (n in 1..6) { code = c.take(n); delay(120) }
         arrived = ""
         verify(c)
     }
@@ -496,10 +509,40 @@ private fun MobileLogin(session: LiveSession, run: (suspend () -> Unit) -> Unit,
                     code = v
                     if (v.length == 6 && !session.busy) verify(v)
                 }
-                LoginButton(if (done) "Welcome" else "Login", session.busy && !done, code.length == 6) { if (!done && !session.busy) verify(code) }
-                TextButton(enabled = wait == 0 && !session.busy, onClick = { send() }) { Text(if (wait > 0) "Send again in $wait s" else "Send again") }
+                CodeStatus(
+                    when {
+                        done -> "Code is right"
+                        arrived.isNotEmpty() -> "Code received, filling it in…"
+                        session.busy -> if (code.length == 6) "Checking the code…" else "Sending a new code…"
+                        left == 0 -> "This code has expired. Send a new one"
+                        code.isNotEmpty() -> ""
+                        wait > 0 -> "Waiting for the WhatsApp code…"
+                        else -> "No message yet? Type the code or send again"
+                    },
+                    spinning = !done && (arrived.isNotEmpty() || session.busy || (left > 0 && code.isEmpty() && wait > 0))
+                )
+                LoginButton(if (done) "Welcome" else "Login", session.busy && !done, code.length == 6 && (left > 0 || done)) { if (!done && !session.busy) verify(code) }
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    TextButton(enabled = wait == 0 && !session.busy && !done, onClick = { send() }) { Text(if (wait > 0) "Send again in $wait s" else "Send again") }
+                    if (left > 0 && !done) Text("·  Valid for ${left / 60}:${(left % 60).toString().padStart(2, '0')}", color = Muted2, style = MaterialTheme.typography.bodySmall)
+                }
             }
         }
+    }
+}
+
+/** One line under the boxes that says what is happening, with a small spinner while the person only has to wait. */
+@Composable
+private fun CodeStatus(text: String, spinning: Boolean) {
+    Row(
+        Modifier.fillMaxWidth().padding(top = 10.dp).heightIn(min = 22.dp).semantics { liveRegion = LiveRegionMode.Polite },
+        horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically
+    ) {
+        if (spinning) {
+            CircularProgressIndicator(Modifier.size(16.dp), color = Saffron, strokeWidth = 2.dp)
+            Spacer(Modifier.width(8.dp))
+        }
+        Text(text, color = Plum, style = MaterialTheme.typography.bodyMedium, textAlign = TextAlign.Center)
     }
 }
 

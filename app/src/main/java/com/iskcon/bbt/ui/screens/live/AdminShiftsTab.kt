@@ -436,7 +436,7 @@ private fun copyPlan(tiles: List<StallTile>, yesterday: List<JSONObject>, active
 
 // ---------------------------------------------------------------- overview pieces
 
-/** Navy hero: lotus lock-up, temple silhouette, slow mandala, title, and the date bar riding on its edge. */
+/** Navy hero: BBT emblem, temple silhouette, slow mandala, title, and the date bar riding on its edge. */
 @Composable
 private fun AllocationHero(enabled: Boolean, onRefresh: () -> Unit, onLogout: (() -> Unit)?, bottom: @Composable () -> Unit) {
     Box(Modifier.fillMaxWidth()) {
@@ -449,7 +449,7 @@ private fun AllocationHero(enabled: Boolean, onRefresh: () -> Unit, onLogout: ((
             TempleSilhouette(Modifier.align(Alignment.BottomEnd).padding(end = 14.dp, bottom = 34.dp).size(width = 120.dp, height = 120.dp))
             Column(Modifier.padding(start = 16.dp, end = 4.dp, top = 8.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    LotusEmblem(Modifier.size(42.dp))
+                    BbtEmblem(Modifier.size(42.dp))
                     Column(Modifier.weight(1f).padding(start = 10.dp)) {
                         Text("BBT", color = Color.White, fontFamily = FontFamily.Serif, fontWeight = FontWeight.Bold, fontSize = 24.sp, lineHeight = 26.sp)
                         Text("Book Stall & Godown", color = GoldSoft, style = MaterialTheme.typography.bodySmall)

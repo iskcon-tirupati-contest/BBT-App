@@ -79,7 +79,7 @@ fun StatusChip(text: String, tone: Tone) {
     }
 }
 
-/** Navy brand bar with the gold lotus, used at the top of every shell and inner screen. */
+/** Navy brand bar with the BBT emblem, used at the top of every shell and inner screen. */
 @Composable
 fun BrandBar(title: String, subtitle: String?, trailing: @Composable RowScope.() -> Unit = {}) {
     Column(Modifier.fillMaxWidth().background(Brush.verticalGradient(listOf(NavyDeep, Navy)))) {
@@ -88,7 +88,7 @@ fun BrandBar(title: String, subtitle: String?, trailing: @Composable RowScope.()
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-            LotusEmblem(Modifier.size(30.dp))
+            BbtEmblem(Modifier.size(30.dp))
             Column(Modifier.weight(1f)) {
                 Text(title, color = Color.White, style = MaterialTheme.typography.titleLarge, fontFamily = FontFamily.Serif)
                 if (!subtitle.isNullOrBlank()) Text(subtitle, color = GoldSoft, style = MaterialTheme.typography.bodyMedium)
