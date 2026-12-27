@@ -22,6 +22,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Logout
+import androidx.compose.material.icons.filled.Person
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
@@ -69,6 +70,9 @@ fun PurchaseShell(
                         Text("BBT admin • buying books", color = GoldSoft, style = MaterialTheme.typography.bodySmall, maxLines = 1)
                     }
                     LotusEmblem(Modifier.size(24.dp))
+                    IconButton(enabled = !session.busy, onClick = { session.message = ""; session.showMyProfile = true }) {
+                        Icon(Icons.Filled.Person, contentDescription = "My profile", tint = GoldSoft)
+                    }
                     IconButton(enabled = !session.busy, onClick = onLogout) {
                         Icon(Icons.AutoMirrored.Filled.Logout, contentDescription = "Logout", tint = GoldSoft)
                     }

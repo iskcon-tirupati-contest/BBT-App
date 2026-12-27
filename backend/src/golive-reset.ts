@@ -14,6 +14,7 @@
 import { Pool, type PoolClient } from 'pg';
 import { existsSync, unlinkSync } from 'node:fs';
 import { join } from 'node:path';
+import { DOC_DIR } from './staff-self';
 
 /** Test data is recognised by name (seed script + anything testers add the same way). The dry run lists every match. */
 export const TEST_LOCATION = '^Test ';      // Test Godown, Test Stall A/B/C, Test Stall D…
@@ -27,7 +28,7 @@ const HISTORY = [
   'daily_closings', 'payslips', 'payroll_runs',
   'stock_tickets', 'restocks', 'inventory_movements', 'transfer_lines', 'transfers', 'goods_receipt_lines', 'goods_receipts',
   'stock_adjustment_lines', 'stock_adjustments', 'stock_count_lines', 'stock_counts',
-  'operation_requests', 'client_errors',
+  'operation_requests', 'client_errors', 'login_codes',
   // Purchasing history (suppliers and their book lists are setup and stay).
   'bank_payouts', 'supplier_payments', 'purchase_bill_lines', 'purchase_bills', 'purchase_order_lines', 'purchase_orders',
 ];
@@ -36,7 +37,7 @@ async function count(c: PoolClient, sql: string, params: any[] = []): Promise<nu
   return Number((await c.query(sql, params)).rows[0].n);
 }
 
-export async function goLiveReset(databaseUrl: string, confirm: boolean, photoDir?: string, log: (s: string) => void = console.log) {
+export async function goLiveReset(databaseUrl: string, confirm: boolean, photoDir?: string, log: (s: string) => void = console.log, docDir?: string) {
   const pool = new Pool({ connectionString: databaseUrl });
   const c = await pool.connect();
   try {
@@ -73,6 +74,8 @@ export async function goLiveReset(databaseUrl: string, confirm: boolean, photoDi
       for (const t of ['stock', 'payment_qr_codes', 'staff_locations', 'shift_templates']) await c.query(`DELETE FROM ${t} WHERE location_id = ANY($1)`, [locIds]);
       await c.query('DELETE FROM locations WHERE id = ANY($1)', [locIds]);
     }
+    const testDocs: string[] = (await c.query('SELECT id FROM staff_documents WHERE staff_id = ANY($1)', [staffIds])).rows.map(r => r.id);
+    await c.query('DELETE FROM staff_documents WHERE staff_id = ANY($1)', [staffIds]);
     for (const s of testStaff) {
       await c.query('SAVEPOINT s');
       try {
@@ -101,7 +104,9 @@ export async function goLiveReset(databaseUrl: string, confirm: boolean, photoDi
       const f = join(photoDir, p + '.jpg');
       if (existsSync(f)) { unlinkSync(f); removed++; }
     }
+    if (docDir) for (const d of testDocs) { const f = join(docDir, d); if (existsSync(f)) unlinkSync(f); }
     log(`\nDone. History cleared, test data removed, opening stock recorded. ${removed} shift photos deleted.`);
+    if (testDocs.length) log(docDir ? `${testDocs.length} documents of test accounts deleted.` : `Documents folder not given: ${testDocs.length} files of test accounts are still on disk.`);
     log('Next: everyone logs in again if needed; allocate the first real shifts.');
     return { done: true, photosRemoved: removed };
   } catch (e) {
@@ -117,5 +122,5 @@ if (require.main === module) {
   const url = process.env.DATABASE_URL;
   if (!url) { console.error('DATABASE_URL required'); process.exit(1); }
   const confirm = process.argv.includes('--confirm=GO-LIVE');
-  goLiveReset(url, confirm, process.env.PHOTO_DIR).then(() => process.exit(0)).catch(e => { console.error('Reset failed, nothing changed:', e.message); process.exit(1); });
+  goLiveReset(url, confirm, process.env.PHOTO_DIR, undefined, DOC_DIR).then(() => process.exit(0)).catch(e => { console.error('Reset failed, nothing changed:', e.message); process.exit(1); });
 }

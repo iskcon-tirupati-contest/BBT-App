@@ -39,6 +39,7 @@ import androidx.compose.material.icons.filled.MenuBook
 import androidx.compose.material.icons.filled.Phone
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Storefront
+import androidx.compose.material.icons.filled.Verified
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -237,6 +238,21 @@ internal fun StaffProfileScreen(
     }
     androidx.activity.compose.BackHandler(onBack = onBack)
 
+    // Documents and the verify-and-lock switch.
+    var papers by remember { mutableStateOf<JSONObject?>(null) }
+    var papersError by remember { mutableStateOf("") }
+    var confirmVerify by remember { mutableStateOf(false) }
+    suspend fun loadPapers() { papers = JSONObject(request("/staff/$staffId/profile", session.token)) }
+    LaunchedEffect(staffId, reload) {
+        papersError = ""
+        try { loadPapers() } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Exception) { papersError = e.message ?: "Could not load documents" }
+    }
+    fun setVerified(on: Boolean) = run {
+        request("/staff/verify", session.token, JSONObject().put("requestId", UUID.randomUUID().toString()).put("staffId", staffId).put("verified", on))
+        session.message = if (on) "Verified and locked" else "Unlocked: they can change their details again"
+        loadPapers()
+    }
+
     val name = member?.let(::staffLabel) ?: data?.optJSONObject("staff")?.optString("name").orEmpty()
     val active = member?.optBoolean("active", true) ?: true
 
@@ -301,6 +317,23 @@ internal fun StaffProfileScreen(
         if (d != null) AnimatedContent(d, transitionSpec = { fadeIn(tween(300)) togetherWith fadeOut(tween(150)) }, label = "profile") { h ->
             ProfileBody(h, days, member)
         }
+        RoyalPanel("Documents & verification", Modifier.padding(horizontal = 14.dp, vertical = 8.dp), icon = Icons.Filled.Verified) {
+            val p = papers
+            if (p == null) {
+                Text(papersError.ifEmpty { "Loading…" }, color = if (papersError.isEmpty()) Muted2 else Danger)
+                if (papersError.isNotEmpty()) TextButton(onClick = { reload++ }) { Text("Try again") }
+            } else {
+                val verified = p.optBoolean("verified")
+                RoyalSwitchRow(
+                    "Verified and locked",
+                    if (verified) "Checked" + (p.clean("verifiedBy").takeIf { it.isNotEmpty() }?.let { " by $it" } ?: "") + ". Name, birth date, mobile, education, work, references and documents are locked for them"
+                    else "Check the details and papers, then switch on. They can change everything until then",
+                    verified
+                ) { on -> if (!session.busy) { if (on) confirmVerify = true else setVerified(false) } }
+                Spacer(Modifier.height(8.dp))
+                ServerDocuments(session, staffId, p, run) { loadPapers() }
+            }
+        }
         StaffPayCard(session, staffId, run, submit)
 
         if (member != null) {
@@ -314,6 +347,17 @@ internal fun StaffProfileScreen(
             }
         }
         Spacer(Modifier.height(24.dp))
+    }
+    if (confirmVerify) {
+        val have = papers?.optJSONArray("documents").toObjectList().map { it.optString("kind") }.toSet()
+        val missing = DocKinds.filter { it.required && it.id !in have }.map { it.label }
+        RoyalDialog(
+            kicker = "Staff", title = "Verify $name?", onDismiss = { confirmVerify = false },
+            confirm = "Verify and lock", onConfirm = { confirmVerify = false; setVerified(true) }
+        ) {
+            if (missing.isNotEmpty()) Text("Not uploaded yet: ${missing.joinToString()}. After locking, nobody can upload them until you unlock.", color = Danger)
+            Text("$name can still change address, other mobile, blood group, marital status, dependents and two-wheeler. Everything else is locked for them until you switch this off. You can still correct a detail with Edit.", color = Muted2)
+        }
     }
     if (confirmActive) RoyalDialog(
         kicker = "Staff", title = "Deactivate $name?", onDismiss = { confirmActive = false },
@@ -499,14 +543,13 @@ private fun PersonalDetails(m: JSONObject) {
     fun v(k: String) = m.optString(k).takeIf { it.isNotBlank() && it != "null" }
     val rows = listOfNotNull(
         v("mobile")?.let { "Mobile" to it }, v("alt_mobile")?.let { "Alternate mobile" to it },
-        v("date_of_birth")?.let { "Date of birth" to it.take(10) }, v("blood_group")?.let { "Blood group" to it },
+        v("date_of_birth")?.let { "Date of birth" to prettyDate(it) }, v("blood_group")?.let { "Blood group" to it },
         v("marital_status")?.let { "Marital status" to it }, v("present_address")?.let { "Address" to it },
         v("qualification")?.let { "Qualification" to (it + (v("specialization")?.let { s -> " • $s" } ?: "")) },
         v("previous_company")?.let { "Previous work" to (it + (v("previous_designation")?.let { s -> " • $s" } ?: "")) },
-        v("date_of_joining")?.let { "Joined" to it.take(10) },
+        v("date_of_joining")?.let { "Joined" to prettyDate(it) },
         "Two-wheeler" to when (m.opt("two_wheeler")) { true -> "Yes"; false -> "No"; else -> "—" },
     )
-    val docs = listOf("doc_resume" to "Resume", "doc_bank_passbook" to "Bank passbook", "doc_aadhar" to "Aadhaar", "doc_reference_aadhar" to "Reference Aadhaar", "has_passport_photo" to "Photo")
     ProfileCard("Personal details") {
         rows.forEach { (k, value) ->
             Row(Modifier.padding(vertical = 4.dp)) {
@@ -514,12 +557,7 @@ private fun PersonalDetails(m: JSONObject) {
                 Text(value, color = Navy, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
             }
         }
-        Spacer(Modifier.height(8.dp))
-        Text("Documents", color = Muted2, style = MaterialTheme.typography.bodySmall)
-        Row(Modifier.padding(top = 6.dp).horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            docs.forEach { (k, l) -> if (m.optBoolean(k)) RoyalTag("✓ $l", Success) else RoyalTag(l, Muted2) }
-        }
-        val refs = m.optJSONArray("references_json")?.length() ?: 0
+        val refs = m.optJSONArray("references")?.length() ?: 0
         if (refs > 0) Text("$refs reference${if (refs > 1) "s" else ""} on file", color = Muted2, style = MaterialTheme.typography.labelSmall, modifier = Modifier.padding(top = 8.dp))
     }
 }

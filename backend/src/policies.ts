@@ -11,7 +11,7 @@ function org() {
     address: esc(process.env.POLICY_ADDRESS || 'Tirupati, Andhra Pradesh, India'),
     email: esc(process.env.POLICY_EMAIL || ''),
     phone: esc(process.env.POLICY_PHONE || ''),
-    updated: esc(process.env.POLICY_UPDATED || '2026-12-26'),
+    updated: esc(process.env.POLICY_UPDATED || '2026-12-27'),
   };
 }
 
@@ -63,6 +63,13 @@ authorised staff of ${o.name} to record book sales at our stalls. It is not offe
 <h3>Information about staff</h3>
 <p>For each staff account we store a name, username, employee code, role, the stalls the person works at, and a securely hashed password.
 We record which staff member made each sale, stock movement and shift action, so that stock and money can be reconciled and incentives calculated.</p>
+<p>For employment records we also keep the details a staff member or the administrator enters in the staff profile: mobile numbers, address, date of birth,
+blood group, family details, education, previous work and references, and the documents uploaded there, such as a photo, identity proof (Aadhaar), bank
+passbook, resume and certificates. These documents are used only to verify the staff member and to pay salaries. They are stored privately on our server and
+can be opened only by the staff member and the administrator. Staff can see and correct their details in the app under My profile; after the administrator
+has verified them, identity details and documents can be changed only when the administrator unlocks them.</p>
+<p>If login by mobile number is used, we send a one-time code to the staff member's mobile through an SMS provider. The app reads that one message only when the
+phone asks and the person allows it.</p>
 <h3>Information about customers</h3>
 <p>We do <strong>not</strong> collect customers' addresses or card details. If a customer wishes, the staff member may write the customer's name and
 mobile number on the bill, only to send the receipt and answer questions about the purchase. A sale record contains the books, quantities, prices, any
@@ -70,7 +77,7 @@ free items and donation, the payment method (cash or UPI), the stall and the tim
 Razorpay, we keep the payment reference and amount returned by Razorpay so the payment can be matched to the sale. UPI payments are processed by
 Razorpay and the customer's bank under their own privacy policies; we never see the customer's UPI PIN or bank account details.</p>
 <h3>Camera</h3>
-<p>The camera is used to scan book barcodes (read on the phone, never stored or sent) and, for staff, to take one photo when opening and one when closing a shift. Those shift photos carry the date, time, stall and GPS position, are stored on our server and are visible only to the temple administration, auditors and the stall manager, to confirm attendance at the stall.</p>
+<p>The camera is used to scan book barcodes (read on the phone, never stored or sent), to photograph a document the staff member chooses to upload and, for staff, to take one photo when opening and one when closing a shift. Those shift photos carry the date, time, stall and GPS position, are stored on our server and are visible only to the temple administration, auditors and the stall manager, to confirm attendance at the stall.</p>
 <h3>Location</h3>
 <p>Staff phones share their GPS position only at the moment of opening or closing a shift, to confirm they are at the stall. The app does not track location in the background or at any other time.</p>
 <h3>Crash reports</h3>
@@ -83,13 +90,13 @@ sale details listed above and the customer's name if it was given. It is sent on
 <h3>How we use and share information</h3>
 <p>Information is used only to run book distribution: recording sales, managing stock, closing shifts, preventing fraud, and staff incentives.
 We do not sell information or use it for advertising. We share it only with service providers who help us run the service (cloud hosting, and
-Razorpay for UPI payments), or when required by law.</p>
+Razorpay for UPI payments, and an SMS provider for login codes), or when required by law.</p>
 <h3>Security and retention</h3>
 <p>All traffic between the app and the server is encrypted (HTTPS). Access is limited by role, sessions expire automatically, and the database is
 backed up daily. Sales and stock records are kept as long as required for accounting and legal purposes. Staff accounts are deactivated when
 someone leaves; their past sales records are kept for accounting.</p>
 <h3>Your choices</h3>
-<p>Staff may ask the administrator to see or correct their account details, or to deactivate their account. Customers with any question about a
+<p>Staff can see and correct their details in the app, and may ask the administrator to delete uploaded documents or to deactivate their account. Customers with any question about a
 payment or a receipt can contact us using the details below.</p>
 <h3>Changes</h3><p>We may update this policy; the date above shows the latest version.</p>
 <h3>Contact</h3>${contactLines()}`);
@@ -171,6 +178,7 @@ ${o.phone ? ` or call <a href="tel:${o.phone.replace(/[^\d+]/g, '') || o.phone}"
 <ul>
 <li>Login access (the account is deactivated so you can no longer sign in).</li>
 <li>Session tokens and the ability to use the app.</li>
+<li>Documents uploaded to the staff profile (photo, Aadhaar, bank passbook, resume, certificates).</li>
 <li>Optional profile fields that are not needed for accounting (for example display name on the staff record may be anonymised).</li>
 </ul>
 <h3>What we keep, and for how long</h3>

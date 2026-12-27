@@ -268,6 +268,17 @@ private fun AccountCard(session: LiveSession, onLogout: () -> Unit) {
         Modifier.fillMaxWidth(), shape = RoundedCornerShape(20.dp),
         colors = CardDefaults.cardColors(containerColor = Color.White), border = BorderStroke(0.5.dp, GoldSoft)
     ) {
+        Row(
+            Modifier.fillMaxWidth().bouncyClick { session.message = ""; session.showMyProfile = true }.padding(start = 14.dp, end = 14.dp, top = 14.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Icon(Icons.Filled.Person, contentDescription = null, tint = Navy, modifier = Modifier.size(22.dp))
+            Column(Modifier.weight(1f).padding(start = 12.dp)) {
+                Text("My profile", color = Navy, fontWeight = FontWeight.Bold)
+                Muted("Your details and documents")
+            }
+            Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = null, tint = Navy)
+        }
         Row(Modifier.padding(14.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             Box(
                 Modifier.size(48.dp).clip(CircleShape).background(Brush.linearGradient(listOf(GoldSoft, Gold))),

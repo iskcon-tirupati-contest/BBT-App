@@ -2,4 +2,6 @@
 <!-- Files the app may share with other apps: purchase orders and goods received notes (PDF). -->
 <paths>
     <cache-path name="pdf" path="pdf/" />
+    <!-- The camera writes the photo of a staff document here; it is deleted after reading. -->
+    <cache-path name="docs" path="docs/" />
 </paths>

@@ -192,6 +192,8 @@ class LiveSession {
     var restock by mutableStateOf<JSONObject?>(null)
     /** Home asked for Allocate to open on its Restock view. */
     var showRestock by mutableStateOf(false)
+    /** My profile covers the whole screen, for every role. */
+    var showMyProfile by mutableStateOf(false)
 
     /** Locations this user may act on: every active location for admin, assigned ones otherwise. */
     val workLocations: List<JSONObject>
@@ -268,6 +270,7 @@ class LiveSession {
         ledger = null
         restock = null
         showRestock = false
+        showMyProfile = false
         inventorySection = InventorySection.Stock
         clearCart()
         selectedTab = LiveTab.Home
@@ -292,9 +295,7 @@ class LiveSession {
             response.optString("display_name").ifBlank { displayName }
         }
         role = response.optString("role").ifBlank { role }
-        employeeCode = response.optString("employeeCode").ifBlank {
-            response.optString("employee_code")
-        }
+        employeeCode = response.clean("employeeCode").ifBlank { response.clean("employee_code") }
     }
 
     fun bookTitle(bookId: String): String =

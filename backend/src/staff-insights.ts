@@ -19,7 +19,7 @@ export class StaffInsightsApi {
 
     const worker = (await pool.query(
       `SELECT s.id, s.username, s.role, s.active, s.employee_code, COALESCE(p.full_name, s.display_name, s.username) AS name,
-              p.mobile, p.date_of_joining, s.incentive_rate_bps
+              p.mobile, p.date_of_joining::text AS date_of_joining, s.incentive_rate_bps
          FROM staff s LEFT JOIN staff_profiles p ON p.staff_id = s.id WHERE s.id = $1`, [id])).rows[0];
     if (!worker) throw new NotFoundException('Unknown employee');
 
@@ -100,7 +100,7 @@ export class StaffInsightsApi {
       staff: {
         id: worker.id, name: worker.name, username: worker.username, role: worker.role, active: worker.active,
         employeeCode: worker.employee_code, mobile: worker.mobile,
-        dateOfJoining: worker.date_of_joining ? new Date(worker.date_of_joining).toISOString().slice(0, 10) : null,
+        dateOfJoining: worker.date_of_joining ?? null,
         incentiveRateBps: worker.incentive_rate_bps,
       },
       attendance: {

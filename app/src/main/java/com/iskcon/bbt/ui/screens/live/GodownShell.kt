@@ -36,7 +36,12 @@ fun GodownShell(
         BrandBar(
             title = session.locations.filter { it.optString("kind") == "godown" }.joinToString { it.optString("name") }.ifBlank { "Godown" },
             subtitle = "Godown keeper • " + session.displayName.ifBlank { session.username }
-        ) { TextButton(enabled = !session.busy, onClick = onLogout) { Text("Logout", color = Color.White) } }
+        ) {
+            Row {
+                TextButton(enabled = !session.busy, onClick = { session.message = ""; session.showMyProfile = true }) { Text("Profile", color = Color.White) }
+                TextButton(enabled = !session.busy, onClick = onLogout) { Text("Logout", color = Color.White) }
+            }
+        }
         PendingBanner(session, pending)
         if (session.busy) LinearProgressIndicator(Modifier.fillMaxWidth())
         if (session.message.isNotEmpty()) {

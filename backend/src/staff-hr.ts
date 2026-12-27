@@ -4,12 +4,12 @@ import type { PoolClient } from 'pg';
 import { str } from './core';
 
 export const STAFF_PROFILE_COLS = `
-  p.full_name, p.marital_status, p.dependents_count, p.present_address, p.date_of_birth,
+  p.full_name, p.marital_status, p.dependents_count, p.present_address, p.date_of_birth::text AS date_of_birth,
   p.mobile, p.alt_mobile, p.blood_group, p.two_wheeler, p.has_passport_photo,
   p.qualification, p.year_of_passing, p.university, p.grade, p.percentage, p.specialization,
-  p.previous_company, p.previous_designation, p.work_experience, p.date_of_resign,
+  p.previous_company, p.previous_designation, p.work_experience, p.date_of_resign::text AS date_of_resign,
   p.references_json, p.doc_resume, p.doc_bank_passbook, p.doc_aadhar, p.doc_reference_aadhar,
-  p.date_of_joining`;
+  p.date_of_joining::text AS date_of_joining, p.verified_at`;
 
 function optText(v: any, max = 500): string | null {
   if (v === undefined || v === null || v === '') return null;
@@ -55,7 +55,7 @@ function parseReferences(v: any): any[] {
     mobile: optText(r?.mobile, 20) || '',
     profession: optText(r?.profession, 120) || '',
     address: optText(r?.address, 500) || '',
-  }));
+  })).filter((r: any) => Object.values(r).some(Boolean));
 }
 
 /** Parse joining-form fields from a create/update body (all optional). */
@@ -68,9 +68,9 @@ export function parseStaffProfile(b: any) {
     dateOfBirth: optDate(b.dateOfBirth),
     mobile: optText(b.mobile, 20),
     altMobile: optText(b.altMobile, 20),
-    bloodGroup: optText(b.bloodGroup, 10),
+    bloodGroup: optText(b.bloodGroup, 30),
     twoWheeler: optBool(b.twoWheeler),
-    hasPassportPhoto: optBool(b.hasPassportPhoto) ?? false,
+    hasPassportPhoto: optBool(b.hasPassportPhoto),
     qualification: optText(b.qualification, 120),
     yearOfPassing: optInt(b.yearOfPassing, 1950, 2100),
     university: optText(b.university, 200),
@@ -82,16 +82,17 @@ export function parseStaffProfile(b: any) {
     workExperience: optText(b.workExperience, 200),
     dateOfResign: optDate(b.dateOfResign),
     references: parseReferences(b.references),
-    docResume: optBool(b.docResume) ?? false,
-    docBankPassbook: optBool(b.docBankPassbook) ?? false,
-    docAadhar: optBool(b.docAadhar) ?? false,
-    docReferenceAadhar: optBool(b.docReferenceAadhar) ?? false,
+    docResume: optBool(b.docResume),
+    docBankPassbook: optBool(b.docBankPassbook),
+    docAadhar: optBool(b.docAadhar),
+    docReferenceAadhar: optBool(b.docReferenceAadhar),
     dateOfJoining: optDate(b.dateOfJoining),
   };
 }
 
 export type StaffProfile = ReturnType<typeof parseStaffProfile>;
 
+/** Paper ticks (photo, resume ...) that are not sent keep their value: uploading a document sets them. */
 export async function upsertStaffProfile(c: PoolClient, staffId: string, p: StaffProfile) {
   await c.query(
     `INSERT INTO staff_profiles(
@@ -101,19 +102,19 @@ export async function upsertStaffProfile(c: PoolClient, staffId: string, p: Staf
       previous_company, previous_designation, work_experience, date_of_resign,
       references_json, doc_resume, doc_bank_passbook, doc_aadhar, doc_reference_aadhar, date_of_joining, updated_at
     ) VALUES (
-      $1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22::jsonb,$23,$24,$25,$26,$27,now()
+      $1,$2,$3,$4,$5,$6,$7,$8,$9,$10,coalesce($11::boolean,false),$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22::jsonb,coalesce($23::boolean,false),coalesce($24::boolean,false),coalesce($25::boolean,false),coalesce($26::boolean,false),$27,now()
     )
     ON CONFLICT (staff_id) DO UPDATE SET
       full_name=EXCLUDED.full_name, marital_status=EXCLUDED.marital_status, dependents_count=EXCLUDED.dependents_count,
       present_address=EXCLUDED.present_address, date_of_birth=EXCLUDED.date_of_birth, mobile=EXCLUDED.mobile,
       alt_mobile=EXCLUDED.alt_mobile, blood_group=EXCLUDED.blood_group, two_wheeler=EXCLUDED.two_wheeler,
-      has_passport_photo=EXCLUDED.has_passport_photo, qualification=EXCLUDED.qualification,
+      has_passport_photo=coalesce($11::boolean,staff_profiles.has_passport_photo), qualification=EXCLUDED.qualification,
       year_of_passing=EXCLUDED.year_of_passing, university=EXCLUDED.university, grade=EXCLUDED.grade,
       percentage=EXCLUDED.percentage, specialization=EXCLUDED.specialization, previous_company=EXCLUDED.previous_company,
       previous_designation=EXCLUDED.previous_designation, work_experience=EXCLUDED.work_experience,
       date_of_resign=EXCLUDED.date_of_resign, references_json=EXCLUDED.references_json,
-      doc_resume=EXCLUDED.doc_resume, doc_bank_passbook=EXCLUDED.doc_bank_passbook, doc_aadhar=EXCLUDED.doc_aadhar,
-      doc_reference_aadhar=EXCLUDED.doc_reference_aadhar, date_of_joining=EXCLUDED.date_of_joining, updated_at=now()`,
+      doc_resume=coalesce($23::boolean,staff_profiles.doc_resume), doc_bank_passbook=coalesce($24::boolean,staff_profiles.doc_bank_passbook), doc_aadhar=coalesce($25::boolean,staff_profiles.doc_aadhar),
+      doc_reference_aadhar=coalesce($26::boolean,staff_profiles.doc_reference_aadhar), date_of_joining=EXCLUDED.date_of_joining, updated_at=now()`,
     [
       staffId, p.fullName, p.maritalStatus, p.dependentsCount, p.presentAddress, p.dateOfBirth,
       p.mobile, p.altMobile, p.bloodGroup, p.twoWheeler, p.hasPassportPhoto,
@@ -166,6 +167,7 @@ export function mapStaffRow(r: any) {
     doc_bank_passbook: !!r.doc_bank_passbook,
     doc_aadhar: !!r.doc_aadhar,
     doc_reference_aadhar: !!r.doc_reference_aadhar,
+    verified: !!r.verified_at,
     date_of_joining: r.date_of_joining ? String(r.date_of_joining).slice(0, 10) : '',
   };
 }

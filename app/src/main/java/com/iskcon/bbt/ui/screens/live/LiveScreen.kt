@@ -8,13 +8,8 @@ import com.iskcon.bbt.ui.theme.Gold
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Brush
-import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.material3.CardDefaults
-import androidx.compose.material3.Card
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.BorderStroke
 import com.iskcon.bbt.ui.theme.Saffron
 import com.iskcon.bbt.ui.theme.GoldSoft
 import com.iskcon.bbt.ui.theme.Cream
@@ -23,7 +18,6 @@ import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.background
 
-import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Spacer
@@ -40,15 +34,11 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.Inventory
-import androidx.compose.material.icons.filled.Visibility
-import androidx.compose.material.icons.filled.VisibilityOff
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -60,15 +50,8 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.res.painterResource
-import androidx.compose.ui.text.input.KeyboardType
-import androidx.compose.ui.text.input.PasswordVisualTransformation
-import androidx.compose.ui.text.input.VisualTransformation
-import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.ui.unit.dp
-import com.iskcon.bbt.R
 import kotlinx.coroutines.async
 import kotlinx.coroutines.launch
 import org.json.JSONObject
@@ -92,8 +75,6 @@ fun LiveScreen() {
     }
     // Send any crash saved from the last run (works before login too).
     LaunchedEffect(Unit) { runCatching { com.iskcon.bbt.CrashReporter.flush(context, session.token) } }
-    var username by remember { mutableStateOf("") }
-    var password by remember { mutableStateOf("") }
     var restoring by remember { mutableStateOf(true) }
 
     fun saveAuth() {
@@ -251,8 +232,6 @@ fun LiveScreen() {
             }
             clearAuth()
             session.clearSessionData()
-            username = ""
-            password = ""
         }
     }
 
@@ -369,31 +348,16 @@ fun LiveScreen() {
     }
 
     if (session.token.isEmpty()) {
-        LoginPane(
-            username = username,
-            password = password,
-            busy = session.busy,
-            message = session.message,
-            onUsername = { username = it },
-            onPassword = { password = it },
-            onLogin = {
-                run {
-                    val user = username.trim()
-                    val pass = password.trim()
-                    val r = JSONObject(
-                        request(
-                            "/auth/login",
-                            body = JSONObject().put("username", user).put("password", pass)
-                        )
-                    )
-                    session.applyLogin(r)
-                    saveAuth()
-                    username = user
-                    password = ""
-                    refreshAll()
-                }
-            }
-        )
+        LoginPane(session, ::run) { r ->
+            session.applyLogin(r)
+            saveAuth()
+            refreshAll()
+        }
+        return
+    }
+
+    if (session.showMyProfile) {
+        MyProfileScreen(session, ::run) { session.showMyProfile = false }
         return
     }
 
@@ -592,102 +556,6 @@ fun LiveScreen() {
         )
     }
     if (session.canSellRole) AttendanceHost(session = session, run = ::run, refreshAll = { refreshAll() })
-    }
-}
-
-@Composable
-private fun LoginPane(
-    username: String,
-    password: String,
-    busy: Boolean,
-    message: String,
-    onUsername: (String) -> Unit,
-    onPassword: (String) -> Unit,
-    onLogin: () -> Unit
-) {
-    var passwordVisible by remember { mutableStateOf(false) }
-    Column(
-        Modifier
-            .fillMaxSize()
-            .background(Brush.verticalGradient(listOf(NavyDeep, Navy, NavyMid)))
-            .statusBarsPadding()
-            .navigationBarsPadding()
-            .imePadding()
-            .verticalScroll(rememberScrollState())
-            .padding(24.dp),
-        verticalArrangement = Arrangement.Center,
-        horizontalAlignment = Alignment.CenterHorizontally
-    ) {
-        var shown by remember { mutableStateOf(false) }
-        LaunchedEffect(Unit) { shown = true }
-        val logoScale by androidx.compose.animation.core.animateFloatAsState(
-            if (shown) 1f else 0.5f,
-            androidx.compose.animation.core.spring(dampingRatio = 0.5f, stiffness = 120f),
-            label = "logo"
-        )
-        Box(Modifier.size(230.dp), contentAlignment = Alignment.Center) {
-            RotatingMandala(Modifier.matchParentSize(), color = Gold, periodMs = 40000, alpha = 0.22f)
-            Image(
-                painter = painterResource(R.drawable.bbt_logo),
-                contentDescription = "BBT",
-                contentScale = ContentScale.Fit,
-                modifier = Modifier.size(150.dp).graphicsLayer { scaleX = logoScale; scaleY = logoScale; alpha = logoScale.coerceIn(0f, 1f) }
-            )
-        }
-        Text("BBT Tirupati", style = MaterialTheme.typography.headlineLarge, color = Color.White, modifier = Modifier.staggerIn(2, 90))
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.padding(top = 6.dp).staggerIn(3, 90)) {
-            Box(Modifier.width(36.dp).height(1.dp).background(Gold))
-            Text("Book Distribution POS", color = GoldSoft, style = MaterialTheme.typography.titleMedium, letterSpacing = 1.5.sp)
-            Box(Modifier.width(36.dp).height(1.dp).background(Gold))
-        }
-        Spacer(Modifier.height(24.dp))
-        Card(
-            Modifier.fillMaxWidth().staggerIn(5, 90),
-            colors = CardDefaults.cardColors(containerColor = Cream),
-            border = BorderStroke(1.dp, Gold.copy(alpha = 0.6f)),
-            shape = RoundedCornerShape(20.dp)
-        ) {
-            Column(Modifier.padding(20.dp)) {
-                OutlinedTextField(
-                    username,
-                    onUsername,
-                    label = { Text("Username") },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth()
-                )
-                Spacer(Modifier.height(8.dp))
-                OutlinedTextField(
-                    password,
-                    onPassword,
-                    label = { Text("Password") },
-                    singleLine = true,
-                    visualTransformation = if (passwordVisible) VisualTransformation.None else PasswordVisualTransformation(),
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
-                    trailingIcon = {
-                        IconButton(onClick = { passwordVisible = !passwordVisible }) {
-                            Icon(
-                                imageVector = if (passwordVisible) Icons.Filled.VisibilityOff else Icons.Filled.Visibility,
-                                contentDescription = if (passwordVisible) "Hide password" else "Show password"
-                            )
-                        }
-                    },
-                    modifier = Modifier.fillMaxWidth()
-                )
-                Spacer(Modifier.height(18.dp))
-                if (busy) Box(Modifier.fillMaxWidth().height(56.dp), contentAlignment = Alignment.Center) { CircularProgressIndicator(color = Saffron) }
-                else SaffronButton("Login", enabled = username.isNotBlank() && password.isNotBlank(), onClick = onLogin, icon = null)
-                if (message.isNotEmpty()) {
-                    Spacer(Modifier.height(12.dp))
-                    Text(message, color = MaterialTheme.colorScheme.error)
-                }
-            }
-        }
-        Spacer(Modifier.height(16.dp))
-        Text("ISKCON Tirupati", color = GoldSoft.copy(alpha = 0.7f), style = MaterialTheme.typography.labelMedium, letterSpacing = 2.sp)
-        val uri = androidx.compose.ui.platform.LocalUriHandler.current
-        androidx.compose.material3.TextButton(onClick = { runCatching { uri.openUri("$LIVE_API_BASE/privacy") } }) {
-            Text("Privacy policy · Terms", color = GoldSoft.copy(alpha = 0.85f), style = MaterialTheme.typography.labelMedium)
-        }
     }
 }
 

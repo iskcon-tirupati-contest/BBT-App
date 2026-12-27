@@ -635,16 +635,24 @@ function countDrawer(id) {
 // ===================== Staff =====================
 // staff/update rewrites the whole profile, so every field is sent back (snake_case row → camelCase body).
 const PROFILE = [['full_name', 'fullName', 'Full name'], ['mobile', 'mobile', 'Mobile'], ['alt_mobile', 'altMobile', 'Other mobile'], ['date_of_birth', 'dateOfBirth', 'Date of birth', 'date'],
-  ['date_of_joining', 'dateOfJoining', 'Date of joining', 'date'], ['blood_group', 'bloodGroup', 'Blood group'], ['marital_status', 'maritalStatus', 'Marital status'], ['dependents_count', 'dependentsCount', 'Dependents', 'number'],
+  ['date_of_joining', 'dateOfJoining', 'Date of joining', 'date'], ['blood_group', 'bloodGroup', 'Blood group', ['A+', 'A-', 'B+', 'B-', 'AB+', 'AB-', 'O+', 'O-']], ['marital_status', 'maritalStatus', 'Marital status', ['Single', 'Married', 'Widowed', 'Divorced', 'Separated']], ['dependents_count', 'dependentsCount', 'Dependents', 'number'],
   ['present_address', 'presentAddress', 'Address', 'area'], ['qualification', 'qualification', 'Qualification'], ['year_of_passing', 'yearOfPassing', 'Year of passing', 'number'], ['university', 'university', 'University'],
   ['grade', 'grade', 'Grade'], ['percentage', 'percentage', 'Percentage', 'number'], ['specialization', 'specialization', 'Specialisation'], ['previous_company', 'previousCompany', 'Previous company'],
   ['previous_designation', 'previousDesignation', 'Previous designation'], ['work_experience', 'workExperience', 'Work experience'], ['date_of_resign', 'dateOfResign', 'Date of leaving', 'date'],
-  ['two_wheeler', 'twoWheeler', 'Has a two-wheeler', 'bool'], ['has_passport_photo', 'hasPassportPhoto', 'Passport photo given', 'bool'], ['doc_resume', 'docResume', 'Resume', 'bool'],
-  ['doc_bank_passbook', 'docBankPassbook', 'Bank passbook', 'bool'], ['doc_aadhar', 'docAadhar', 'Aadhaar', 'bool'], ['doc_reference_aadhar', 'docReferenceAadhar', 'Reference Aadhaar', 'bool']];
+  ['two_wheeler', 'twoWheeler', 'Has a two-wheeler', 'bool']];
+// Optional everywhere except the name and mobile. A list of values is a suggestion: anything else can be typed.
+const REQUIRED = new Set(['full_name', 'mobile']);
+const star = (label, req) => label + (req ? ' *' : ' (optional)');
+function choice(values, value) {
+  const id = 'dl' + uuid(), input = inp({ list: id, value, placeholder: 'choose or type' });
+  return { input, node: h('span', null, input, h('datalist', { id }, values.map(v => h('option', { value: v })))) };
+}
 function profileInputs(row = {}) {
   const els = {};
+  const nodes = {};
   for (const [snake, , , type] of PROFILE) {
     const v = row[snake];
+    if (Array.isArray(type)) { const c = choice(type, v ?? ''); els[snake] = c.input; nodes[snake] = c.node; continue; }
     els[snake] = type === 'bool' ? h('input', { type: 'checkbox', checked: !!v }) : type === 'area' ? h('textarea', { rows: 2, value: v ?? '' }) : inp({ type: type === 'date' ? 'date' : type === 'number' ? 'number' : 'text', value: v ?? '' });
   }
   const values = () => Object.fromEntries(PROFILE.map(([snake, camel, , type]) => {
@@ -653,13 +661,47 @@ function profileInputs(row = {}) {
     const v = e.value.trim();
     return [camel, v === '' ? null : type === 'number' ? Number(v) : v];
   }));
-  const node = h('div', null, h('div', { class: 'cols3' }, PROFILE.filter(p => p[3] !== 'bool').map(([snake, , label, type]) => field(label, els[snake], type === 'area' ? 'grow' : null))),
+  const node = h('div', null, h('div', { class: 'cols3' }, PROFILE.filter(p => p[3] !== 'bool').map(([snake, , label, type]) => field(star(label, REQUIRED.has(snake)), nodes[snake] || els[snake], type === 'area' ? 'grow' : null))),
     h('div', { class: 'actions' }, PROFILE.filter(p => p[3] === 'bool').map(([snake, , label]) => h('label', { class: 'chk' }, els[snake], label))));
   return { node, values };
 }
 function locationChecks(locs, chosen = []) {
   const boxes = locs.map(l => ({ l, b: h('input', { type: 'checkbox', checked: chosen.includes(l.id) }) }));
   return { node: h('div', { class: 'actions' }, boxes.map(({ l, b }) => h('label', { class: 'chk' }, b, l.name))), ids: () => boxes.filter(x => x.b.checked).map(x => x.l.id) };
+}
+// Documents and the one "Verified and locked" switch per person.
+const DOC_KINDS = [['photo', 'Passport photo', true], ['aadhaar', 'Aadhaar', true], ['bank_passbook', 'Bank passbook', true], ['resume', 'Resume'], ['certificate', 'Certificates'], ['experience', 'Experience letters'], ['reference_aadhaar', 'Reference Aadhaar'], ['other', 'Other']];
+const fileToB64 = file => new Promise((ok, no) => { const r = new FileReader(); r.onload = () => ok(String(r.result)); r.onerror = () => no(new Error('Could not read the file')); r.readAsDataURL(file); });
+async function openDoc(id) {
+  const w = window.open('', '_blank'); // opened now, so the browser does not block it as a pop-up
+  try { const u = URL.createObjectURL(await api('staff/documents/' + id, undefined, { blob: true })); if (w) w.location = u; setTimeout(() => URL.revokeObjectURL(u), 60000); }
+  catch (e) { w?.close(); throw e; }
+}
+function docsPanel(p, staffId, after) {
+  const missing = DOC_KINDS.filter(([k, , need]) => need && !p.documents.some(d => d.kind === k)).map(([, l]) => l);
+  const lock = h('input', { type: 'checkbox', checked: p.verified });
+  lock.addEventListener('change', async () => {
+    const on = lock.checked;
+    if (on && missing.length && !confirm(`Not uploaded yet: ${missing.join(', ')}. Verify and lock anyway?`)) { lock.checked = false; return; }
+    if (await run(lock, () => mutate('staff/verify', { staffId, verified: on }), on ? 'Verified and locked' : 'Unlocked: the staff member can change it again')) after(); else lock.checked = !on;
+  });
+  return panel('Documents', h('label', { class: 'chk' }, lock, 'Verified and locked'),
+    h('p', { class: 'muted small' }, p.verified ? `Verified${p.verifiedBy ? ' by ' + p.verifiedBy : ''} on ${fmt(p.verifiedAt)}. Name, birth date, mobile, education, work history, references and all documents are locked for the staff member.` : 'Check the details and papers, then switch this on.'),
+    table(DOC_KINDS, [['Document', ([, l, need]) => l + (need ? ' *' : ' (optional)')],
+      ['Files', ([k]) => { const ds = p.documents.filter(d => d.kind === k); return ds.length ? h('div', { class: 'actions' }, ds.map(d => h('span', null, btn(d.file_name || 'Open', e => run(e.target, () => openDoc(d.id)), 'ghost sm'),
+        p.verified ? null : btn('Remove', async e => { if (confirm('Delete this file?') && await run(e.target, () => mutate('staff/documents/remove', { documentId: d.id }), 'Removed')) after(); }, 'danger sm')))) : null; }],
+      ['', ([k]) => {
+        if (p.verified) return null;
+        const file = h('input', { type: 'file', accept: k === 'photo' ? 'image/*' : 'image/*,application/pdf', hidden: true });
+        file.addEventListener('change', async () => {
+          const f = file.files[0]; if (!f) return;
+          if (await run(null, async () => {
+            if (f.type === 'application/pdf' && f.size > 2e6) throw new Error('The PDF is too large (2 MB at most)');
+            return mutate('staff/documents', { staffId, kind: k, name: f.name, file: f.type === 'application/pdf' ? await fileToB64(f) : await fileToJpeg(f, 1800) });
+          }, 'Uploaded')) after();
+        });
+        return h('span', null, btn('Upload', () => file.click(), 'ghost sm'), file);
+      }]]));
 }
 const roleOptions = [['seller', 'Seller'], ['stall_manager', 'Stall manager'], ['godown_manager', 'Godown keeper'], ['auditor', 'Auditor']];
 route('staff', { label: 'Staff', icon: '👥', group: 'People & stalls', roles: ['super_admin', 'auditor'], render: async () => {
@@ -680,8 +722,8 @@ async function newStaffDrawer() {
   const locs = await locations();
   const f = { username: inp({ autocomplete: 'off' }), password: inp({ type: 'password', autocomplete: 'new-password', placeholder: '8 or more characters' }), role: sel(roleOptions), code: inp(), rate: inp({ inputmode: 'decimal', placeholder: 'blank = default' }), salary: inp({ inputmode: 'decimal', placeholder: 'blank = default' }) };
   const prof = profileInputs(), lc = locationChecks(locs);
-  openDrawer('Add staff', panel('Login', h('div', { class: 'cols3' }, field('Username', f.username), field('Password', f.password), field('Role', f.role), field('Employee code', f.code), field('Incentive %', f.rate), field('Monthly salary (₹)', f.salary))),
-    panel('Stalls / godown they work at', lc.node), panel('Profile', prof.node),
+  openDrawer('Add staff', panel('Login', h('div', { class: 'cols3' }, field('Username *', f.username), field('Password *', f.password), field('Role *', f.role), field('Employee code (optional)', f.code), field('Incentive % (optional)', f.rate), field('Monthly salary ₹ (optional)', f.salary))),
+    panel('Stalls / godown they work at (optional)', lc.node), panel('Profile', prof.node),
     h('div', { class: 'actions' }, btn('Create staff', async e => {
       const r = await run(e.target, async () => {
         const body = { username: f.username.value.trim(), password: f.password.value, role: f.role.value, employeeCode: f.code.value.trim() || undefined, locationIds: lc.ids(),
@@ -696,7 +738,7 @@ async function newStaffDrawer() {
 function staffDrawer(id) {
   drawerLoad('Staff', async () => {
     forget('staff');
-    const [rows, locs, hist, pay] = await Promise.all([staffList(), locations(), api(`staff/${id}/history?days=30`), api(`payroll/staff/${id}`).catch(() => null)]);
+    const [rows, locs, hist, pay, papers] = await Promise.all([staffList(), locations(), api(`staff/${id}/history?days=30`), api(`payroll/staff/${id}`).catch(() => null), isAdmin() ? api(`staff/${id}/profile`) : null]);
     const r = rows.find(x => x.id === id);
     if (!r) throw new Error('Unknown staff');
     $('drawerTitle').textContent = r.full_name || r.username;
@@ -715,6 +757,7 @@ function staffDrawer(id) {
       panel('Recent shifts', table(hist.recentShifts, [['Day', s => fmtDay(s.day)], ['Stall', s => s.locationName], ['Status', s => statusPill(s.status)], ['In', s => time(s.checkinAt)], ['Out', s => time(s.checkoutAt)],
         ['Attended', s => (s.attended ? '✓' : s.autoClosed ? pill('not closed', 'warn') : '')], ['Incentive', s => (s.incentivePaise == null ? '' : rs(s.incentivePaise)), 'num']], { empty: 'No shifts yet' })),
       admin ? panel('Login and role', h('div', { class: 'cols3' }, field('Role', f.role), field('Employee code', f.code), field('New password', f.password)), h('h3', null, 'Works at'), lc.node) : null,
+      admin ? docsPanel(papers, id, after) : null,
       admin ? panel('Profile', prof.node, h('div', { class: 'actions' }, btn('Save staff', async e => {
         if (f.password.value && f.password.value.length < 8) return toast('Password must be 8 or more characters', true);
         if (await run(e.target, () => mutate('staff/update', { staffId: id, role: f.role.value, employeeCode: f.code.value.trim() || null, password: f.password.value || undefined, locationIds: lc.ids(), references: r.references, ...prof.values() }), 'Staff saved')) after();
@@ -905,5 +948,16 @@ $('menuBtn').onclick = () => $('side').classList.toggle('open');
 $('drawerClose').onclick = closeDrawer;
 $('drawer').addEventListener('click', e => { if (e.target === $('drawer')) closeDrawer(); });
 document.addEventListener('keydown', e => { if (e.key === 'Escape') closeDrawer(); });
+// Mobile + SMS code: shown only when the server has an SMS provider.
+$('otpSend').onclick = e => run(e.target, () => api('auth/otp/send', { mobile: $('otpMobile').value }), r => r.message);
+$('otpForm').addEventListener('submit', async e => {
+  e.preventDefault(); $('loginErr').textContent = '';
+  try {
+    const r = await api('auth/otp/verify', { mobile: $('otpMobile').value, code: $('otpCode').value.trim() });
+    S.token = r.token; sessionStorage.setItem('bbtAdminToken', r.token); e.target.reset();
+    await start();
+  } catch (err) { $('loginErr').textContent = err.message; }
+});
+api('auth/options').then(o => { $('otpForm').hidden = !o.otp; }).catch(() => {});
 window.addEventListener('hashchange', () => { closeDrawer(); render(); });
 if (S.token) start(); else signOut();

@@ -100,7 +100,7 @@ private fun decodeSampled(bytes: ByteArray, maxSide: Int): Bitmap? {
 }
 
 /** Gallery picture → bitmap no larger than [maxSide], upright (ImageDecoder applies EXIF rotation on Android 9+). */
-private fun decodeUri(context: Context, uri: Uri, maxSide: Int = 1200): Bitmap? = runCatching {
+internal fun decodeUri(context: Context, uri: Uri, maxSide: Int = 1200): Bitmap? = runCatching {
     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
         ImageDecoder.decodeBitmap(ImageDecoder.createSource(context.contentResolver, uri)) { decoder, info, _ ->
             val s = info.size
@@ -249,7 +249,7 @@ internal fun CoverPickerDialog(hasCover: Boolean, picker: CoverPicker, onDismiss
 }
 
 @Composable
-private fun CoverOption(icon: androidx.compose.ui.graphics.vector.ImageVector, title: String, sub: String, color: Color, onClick: () -> Unit) {
+internal fun CoverOption(icon: androidx.compose.ui.graphics.vector.ImageVector, title: String, sub: String, color: Color, onClick: () -> Unit) {
     Surface(shape = RoundedCornerShape(16.dp), color = Color.White, border = BorderStroke(0.8.dp, GoldSoft), modifier = Modifier.fillMaxWidth().bouncyClick(onClick = onClick)) {
         Row(Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
             Box(Modifier.size(40.dp).clip(RoundedCornerShape(12.dp)).background(color.copy(alpha = 0.1f)), contentAlignment = Alignment.Center) {

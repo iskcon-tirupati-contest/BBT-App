@@ -103,6 +103,8 @@ dependencies {
     implementation("com.google.zxing:core:3.5.3")
     // Camera barcode scanning via Google Play services (no camera permission; UI provided by Play services).
     implementation("com.google.android.gms:play-services-code-scanner:16.1.0")
+    // Reads the login code from one SMS after the person allows it (no SMS permission).
+    implementation("com.google.android.gms:play-services-auth-api-phone:18.2.0")
     // In-app scan screen (Phase 9): CameraX preview + ML Kit barcode detection (Play services model, small APK).
     implementation("androidx.camera:camera-camera2:1.4.1")
     implementation("androidx.camera:camera-lifecycle:1.4.1")

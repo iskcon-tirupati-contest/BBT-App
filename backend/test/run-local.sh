@@ -35,8 +35,11 @@ node dist/bootstrap-admin.js >/dev/null
 
 # Fake Razorpay (served by test/checkout.test.mjs on RZP_PORT) so payments are tested without the internet.
 export RZP_PORT="${RZP_PORT:-4299}" RAZORPAY_WEBHOOK_SECRET="whsec_test_only"
+# Fake SMS provider (served by test/staff-profile.test.mjs).
+export SMS_PORT="${SMS_PORT:-4298}"
 # EMI floor is ₹3,000 in production; tests use ₹100 so a single SSR line qualifies.
 RAZORPAY_KEY_ID="rzp_test_fake" RAZORPAY_KEY_SECRET="fake_secret" RAZORPAY_API_URL="http://127.0.0.1:$RZP_PORT" \
+OTP_SMS_URL="http://127.0.0.1:$SMS_PORT/send?mobile=91{mobile}&otp={otp}" OTP_SMS_HEADERS='{"authkey":"fake_key"}' \
 EMI_MIN_PAISE=10000 ATTENDANCE_SWEEP=off PHOTO_DIR="$WORK/photos" BBT_TEST=1 \
 PORT="$API_PORT" node dist/main.js >"$WORK/api.log" 2>&1 &
 API_PID=$!
