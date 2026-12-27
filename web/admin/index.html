@@ -7,7 +7,7 @@
 <title>BBT Tirupati Admin</title>
 <link rel="icon" href="/logo.svg" type="image/svg+xml">
 <meta name="theme-color" content="#0a1430">
-<link rel="stylesheet" href="/admin/admin.css?v=31">
+<link rel="stylesheet" href="/admin/admin.css?v=32">
 </head>
 <body>
 <section id="login" class="login" hidden>
@@ -32,7 +32,7 @@
 
 <div id="app" class="app" hidden>
   <aside class="side" id="side">
-    <a class="brand" href="#/dashboard"><img src="/logo.svg" alt="" width="38" height="38"><span><b>BBT Tirupati</b><small>Admin</small></span></a>
+    <a class="brand" href="#/home"><img src="/logo.svg" alt="" width="38" height="38"><span><b>BBT Tirupati</b><small>Admin</small></span></a>
     <nav id="nav"></nav>
     <div class="me"><span id="meName"></span><small id="meRole"></small><button id="logout" class="link" type="button">Sign out</button></div>
   </aside>
@@ -40,7 +40,7 @@
     <header class="top">
       <button class="menu" id="menuBtn" type="button" aria-label="Menu">☰</button>
       <h1 id="title"></h1>
-      <div class="topRight"><a href="/" target="_blank" rel="noopener">View store →</a></div>
+      <div class="topRight"><button class="bell" id="bell" type="button" aria-label="Notifications"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" width="21" height="21"><path d="M6 9.5a6 6 0 0 1 12 0c0 5 2 6.5 2 6.5H4s2-1.5 2-6.5"/><path d="M10 20a2.2 2.2 0 0 0 4 0"/></svg><em id="bellCount" hidden></em></button><a href="/" target="_blank" rel="noopener">View store →</a></div>
     </header>
     <main id="page"></main>
   </div>
@@ -53,6 +53,8 @@
   </div>
 </aside>
 <div class="toast" id="toast" role="status" aria-live="polite"></div>
-<script src="/admin/admin.js?v=31" defer></script>
+<script src="/admin/admin.js?v=32" defer></script>
+<script src="/admin/work.js?v=32" defer></script>
+<script src="/admin/purchases.js?v=32" defer></script>
 </body>
 </html>

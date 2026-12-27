@@ -47,3 +47,10 @@ test('history is admin/auditor only and 404s for unknown staff', async () => {
   await status(get(`/staff/${S.sellerId}/history`, S.seller), 403);
   await status(get('/staff/00000000-0000-4000-8000-000000000000/history', S.admin), 404);
 });
+
+test('the auditor can open the dashboard and stalls overview, a seller cannot', async () => {
+  const admin = await adminLogin();
+  for (const [username, role] of [['ov_auditor', 'auditor'], ['ov_seller', 'seller']]) await ok(post('/staff', { username, password: 'OvPass123456!', role, locationIds: [] }, admin));
+  assert.ok(Array.isArray((await ok(get('/admin/overview', await login('ov_auditor', 'OvPass123456!')))).stalls));
+  await status(get('/admin/overview', await login('ov_seller', 'OvPass123456!')), 403);
+});
