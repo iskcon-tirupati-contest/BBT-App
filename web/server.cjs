@@ -9,10 +9,10 @@ const http = require('node:http'), fs = require('node:fs'), path = require('node
 const PORT = Number(process.env.WEB_PORT || 3000);
 const API_HOST = process.env.API_HOST || '127.0.0.1', API_PORT = Number(process.env.API_PORT || 4000);
 const SHOP_DIR = path.join(__dirname, '..', 'shop'), ADMIN_DIR = path.join(__dirname, 'admin'), STAFF_DIR = path.join(__dirname, 'staff');
-const TYPES = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.svg': 'image/svg+xml', '.png': 'image/png', '.jpg': 'image/jpeg', '.ico': 'image/x-icon', '.webmanifest': 'application/manifest+json', '.txt': 'text/plain; charset=utf-8', '.woff2': 'font/woff2' };
+const TYPES = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.svg': 'image/svg+xml', '.png': 'image/png', '.jpg': 'image/jpeg', '.ico': 'image/x-icon', '.webmanifest': 'application/manifest+json', '.txt': 'text/plain; charset=utf-8', '.webp': 'image/webp', '.woff2': 'font/woff2' };
 const FONT_FILE = /^fonts\/[a-z0-9-]+\.woff2$/; // self-hosted store fonts (shop/fonts, see fetch-fonts.cjs)
 const SHOP_FILES = new Set(['index.html', 'shop.js', 'shop.css', 'logo.svg', 'robots.txt', 'manifest.webmanifest']);
-const ADMIN_FILES = new Set(['index.html', 'admin.js', 'work.js', 'purchases.js', 'admin.css']);
+const ADMIN_FILES = new Set(['index.html', 'admin.js', 'work.js', 'purchases.js', 'admin.css', 'login-temple.webp', 'login-prabhupada.webp', 'login-seva.webp']);
 
 const STAFF_FILES = new Set(['staff.js', 'staff.css']);
 

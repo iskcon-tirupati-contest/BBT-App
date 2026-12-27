@@ -1016,7 +1016,7 @@ async function start() {
 let joiningTimer;
 $('loginForm').addEventListener('submit', async e => {
   e.preventDefault();
-  const f = new FormData(e.target), b = e.target.querySelector('button');
+  const f = new FormData(e.target), b = e.target.querySelector('.loginGo');
   b.disabled = true; $('loginErr').textContent = '';
   try {
     const r = await api('auth/login', { username: String(f.get('username')).trim(), password: String(f.get('password')).trim() });
@@ -1040,7 +1040,19 @@ $('otpForm').addEventListener('submit', async e => {
     await start();
   } catch (err) { $('loginErr').textContent = err.message; }
 });
-api('auth/options').then(o => { $('otpForm').hidden = !o.otp; }).catch(() => {});
+// Username or mobile number, as in the app. The choice shows only when the server can send codes.
+function loginWay(mobile) {
+  $('loginWays').classList.toggle('mobile', mobile);
+  $('wayUser').setAttribute('aria-selected', String(!mobile)); $('wayMobile').setAttribute('aria-selected', String(mobile));
+  $('loginForm').hidden = mobile; $('otpForm').hidden = !mobile; $('loginErr').textContent = '';
+}
+$('wayUser').onclick = () => loginWay(false);
+$('wayMobile').onclick = () => loginWay(true);
+$('pwShow').onclick = e => {
+  const show = $('loginPw').type === 'password';
+  $('loginPw').type = show ? 'text' : 'password'; e.target.textContent = show ? 'Hide' : 'Show'; e.target.setAttribute('aria-pressed', String(show));
+};
+api('auth/options').then(o => { $('loginWays').hidden = !o.otp; }).catch(() => {});
 window.addEventListener('hashchange', () => { closeDrawer(true); render(); });
 // The other script files add their pages first.
 addEventListener('DOMContentLoaded', () => { if (S.token) start(); else signOut(); });
