@@ -68,8 +68,11 @@ blood group, family details, education, previous work and references, and the do
 passbook, resume and certificates. These documents are used only to verify the staff member and to pay salaries. They are stored privately on our server and
 can be opened only by the staff member and the administrator. Staff can see and correct their details in the app under My profile; after the administrator
 has verified them, identity details and documents can be changed only when the administrator unlocks them.</p>
+<p>People who wish to join can send the same details and documents through our staff registration page. We confirm the mobile number with a one-time code and use the
+details only to decide on the registration. If it is approved they become the staff profile, and we tell the person by WhatsApp. If it is declined, the details
+and documents are deleted at once; the mobile number, name and decision are kept for 90 days. A form that is not finished is deleted after two days.</p>
 <p>If login by mobile number is used, we send a one-time code to the staff member's mobile by WhatsApp, through our messaging provider Exotel. The app never reads
-messages: it gets the code only when the person taps Autofill or Copy code in that message, or types it.</p>
+messages: WhatsApp hands over only this code, by itself or when the person taps Autofill or Copy code, or the person types it.</p>
 <h3>Information about customers</h3>
 <p>We do <strong>not</strong> collect customers' addresses or card details. If a customer wishes, the staff member may write the customer's name and
 mobile number on the bill, only to send the receipt and answer questions about the purchase. A sale record contains the books, quantities, prices, any
@@ -90,7 +93,7 @@ sale details listed above and the customer's name if it was given. It is sent on
 <h3>How we use and share information</h3>
 <p>Information is used only to run book distribution: recording sales, managing stock, closing shifts, preventing fraud, and staff incentives.
 We do not sell information or use it for advertising. We share it only with service providers who help us run the service (cloud hosting, and
-Razorpay for UPI payments, and Exotel and WhatsApp for login codes), or when required by law.</p>
+Razorpay for UPI payments, and Exotel and WhatsApp for login codes and registration messages), or when required by law.</p>
 <h3>Security and retention</h3>
 <p>All traffic between the app and the server is encrypted (HTTPS). Access is limited by role, sessions expire automatically, and the database is
 backed up daily. Sales and stock records are kept as long as required for accounting and legal purposes. Staff accounts are deactivated when

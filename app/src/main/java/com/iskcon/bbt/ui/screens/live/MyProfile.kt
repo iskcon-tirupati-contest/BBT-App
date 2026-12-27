@@ -119,7 +119,10 @@ internal fun MyProfileScreen(session: LiveSession, run: (suspend () -> Unit) -> 
             ) {
                 Box(Modifier.fillMaxWidth().clip(RoundedCornerShape(24.dp)).background(RoyalNavy)) {
                     Row(Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
-                        RingAvatar(f.fullName.ifBlank { session.username }, 60.dp)
+                        PhotoAvatar(
+                            f.fullName.ifBlank { session.username }, 84.dp, rememberStaffPhoto(d.optJSONArray("documents").toObjectList().firstOrNull { it.optString("kind") == "photo" }.clean("id"), session.token),
+                            enabled = !session.busy, locked = if (locked) "Your photo is locked. Ask the admin to unlock your profile" else null, onError = { session.message = it }
+                        ) { file -> run { uploadDoc(session, null, "photo", file); load(false); session.message = "Photo saved" } }
                         Column(Modifier.weight(1f).padding(start = 14.dp)) {
                             Text(f.fullName.ifBlank { session.username }, color = Color.White, style = MaterialTheme.typography.titleLarge, fontFamily = FontFamily.Serif, fontWeight = FontWeight.Bold, maxLines = 1)
                             Text(roleLabel(session.role) + " • @" + session.username, color = GoldSoft, style = MaterialTheme.typography.bodySmall)
@@ -139,20 +142,17 @@ internal fun MyProfileScreen(session: LiveSession, run: (suspend () -> Unit) -> 
                         RoyalField(f.fullName, { f.fullName = it }, "Name *")
                         RoyalField(f.mobile, { f.mobile = it }, "Mobile * (WhatsApp number, also for login)", keyboard = KeyboardType.Phone)
                         RoyalDateField("Date of birth (optional)", f.dob, { f.dob = it }, Modifier.fillMaxWidth(), clearable = true, maxDate = todayIst())
-                        ServerDocuments(session, null, d, run, kinds = listOf(DocKind("photo", "Photo"))) { load(false) }
                         RoyalPasswordField(newPassword, { newPassword = it }, "New password (optional, 8 or more characters)")
                         if (needsPassword) RoyalPasswordField(password, { password = it }, "Current password * (needed for this change)")
                     }
                 } else {
                     key(f) { StaffFormPanels(f, locked, mobileRequired = true) }
                     RoyalPanel("Documents", icon = Icons.Filled.Description) {
-                        ServerDocuments(session, null, d, run) { load(false) }
+                        ServerDocuments(session, null, d, run, kinds = PaperKinds) { load(false) }
                     }
                     RoyalPanel("Set by the admin", icon = Icons.Filled.Badge) {
                         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                            LockedValue("Employee code", p.clean("employee_code"))
                             LockedValue("Role", roleLabel(session.role))
-                            LockedValue("Works at", p?.optJSONArray("location_names").toStringList().joinToString(", "))
                             LockedValue("Date of joining", p.clean("date_of_joining").let { if (it.isBlank()) "" else prettyDate(it) })
                         }
                     }

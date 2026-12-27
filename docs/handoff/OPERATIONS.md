@@ -63,6 +63,17 @@ runs on the newer database. Restore a database only with the user's yes: it lose
 - Spare template that also works: `contest_otp` (Copy code only).
 - Not delivered? `pm2 logs bbt-api` shows `[otp] code not sent` with Exotel's reason.
 
+## Staff registration page
+- `https://krishnacontest.org/staff_registration` (files in `web/staff`, served by `bbt-web`; API in `backend/src/staff-registration.ts`).
+  The number is confirmed by a WhatsApp code first (same template as the login code; at most 200 such codes a day for the whole page).
+- Approvals: app and web admin, Staff, Pending approvals (super admin only). Approve = account, verified and locked. Decline = details and papers deleted.
+- Messages, both optional (without the setting everything else still works; restart `bbt-api` after a change):
+  `EXOTEL_STAFF_NEW_TEMPLATE` tells the super admins, on the mobile in their profile, about a new form (parameters: name, mobile);
+  `EXOTEL_STAFF_OK_TEMPLATE` tells the person after approval (parameters: name, username; with `EXOTEL_STAFF_OK_PARAMS=name` only the name).
+  In use: `bbt_staff_new` and `bbt_staff_update_b` (name only). `bbt_staff_update_a` has the username too: if WhatsApp approves it, use it and remove `EXOTEL_STAFF_OK_PARAMS`.
+- WhatsApp rejects wording about passwords and login codes in such messages. Not sent? `pm2 logs bbt-api` shows `[registration]` with the reason.
+- One mobile belongs to one person, also when that account is inactive (index `staff_profiles_mobile_unique`). To free a number, change it on the old profile.
+
 ## Tests
 Whole suite: `npm test` in `backend/` (about 2 minutes). Faster (about 40 seconds): build once, then run 4 parts side by side as
 explained at the top of `backend/test/run-local.sh`. Every `*.test.mjs` file must be in exactly one part.

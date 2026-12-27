@@ -1,17 +1,20 @@
 // krishnacontest.org: one server for everything public.
 //   /            the online book store (files in ../shop)
 //   /admin       the admin console (files in ./admin), same features as the Android admin
+//   /staff_registration   the form for people who want to join (files in ./staff)
 //   /api/*       the BBT API (bbt-api on 127.0.0.1:4000), path without the /api prefix
 // Runs under pm2 as `bbt-web` on 127.0.0.1:3000 behind nginx.
 'use strict';
 const http = require('node:http'), fs = require('node:fs'), path = require('node:path');
 const PORT = Number(process.env.WEB_PORT || 3000);
 const API_HOST = process.env.API_HOST || '127.0.0.1', API_PORT = Number(process.env.API_PORT || 4000);
-const SHOP_DIR = path.join(__dirname, '..', 'shop'), ADMIN_DIR = path.join(__dirname, 'admin');
+const SHOP_DIR = path.join(__dirname, '..', 'shop'), ADMIN_DIR = path.join(__dirname, 'admin'), STAFF_DIR = path.join(__dirname, 'staff');
 const TYPES = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.svg': 'image/svg+xml', '.png': 'image/png', '.jpg': 'image/jpeg', '.ico': 'image/x-icon', '.webmanifest': 'application/manifest+json', '.txt': 'text/plain; charset=utf-8', '.woff2': 'font/woff2' };
 const FONT_FILE = /^fonts\/[a-z0-9-]+\.woff2$/; // self-hosted store fonts (shop/fonts, see fetch-fonts.cjs)
 const SHOP_FILES = new Set(['index.html', 'shop.js', 'shop.css', 'logo.svg', 'robots.txt', 'manifest.webmanifest']);
 const ADMIN_FILES = new Set(['index.html', 'admin.js', 'admin.css']);
+
+const STAFF_FILES = new Set(['staff.js', 'staff.css']);
 
 const COMMON = ["frame-ancestors 'none'", "base-uri 'none'", "form-action 'self'"];
 const SHOP_CSP = ["default-src 'self'", "script-src 'self' https://checkout.razorpay.com", 'frame-src https://api.razorpay.com https://checkout.razorpay.com',
@@ -60,6 +63,11 @@ http.createServer((req, res) => {
     const name = url.pathname.slice(7);
     res.setHeader('X-Robots-Tag', 'noindex');
     return serve(req, res, ADMIN_DIR, ADMIN_FILES.has(name) ? name : 'index.html', ADMIN_CSP);
+  }
+  const staff = /^\/staff[_-]?registration(?:\/(.*))?$/i.exec(url.pathname);
+  if (staff) {
+    res.setHeader('X-Robots-Tag', 'noindex');
+    return serve(req, res, STAFF_DIR, STAFF_FILES.has(staff[1]) ? staff[1] : 'index.html', ADMIN_CSP);
   }
   const name = url.pathname.replace(/^\/+/, '');
   if (FONT_FILE.test(name)) return serve(req, res, SHOP_DIR, name, SHOP_CSP); // a missing font is a 404, never the page

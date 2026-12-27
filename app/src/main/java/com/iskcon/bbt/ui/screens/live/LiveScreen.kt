@@ -134,6 +134,7 @@ fun LiveScreen() {
         }
         val purchasing = if (admin) async { runCatching { JSONObject(request("/purchasing/summary", t)) }.getOrNull() } else null
         val restock = if (admin) async { runCatching { JSONObject(request("/restocks", t)) }.getOrNull() } else null
+        val joining = if (admin) async { runCatching { rows(request("/registrations", t)) }.getOrNull() } else null
         val locations = async { rows(request("/locations", t)) }
         val stock = async { rows(request("/stock", t)) }
         val transfers = async { rows(request("/transfers", t)) }
@@ -165,6 +166,7 @@ fun LiveScreen() {
         overview?.let { session.overview = it.await() }
         purchasing?.await()?.let { session.purchasing = it }
         restock?.await()?.let { session.restock = it }
+        joining?.await()?.let { session.registrations = it }
         me.await()?.let { session.applyMe(it) } // /me may lag behind login response fields
         // Role became known only from /me: load the admin lists now (still in parallel).
         if (session.isSuperAdmin && session.staff.isEmpty()) {

@@ -98,10 +98,14 @@ internal fun StaffDirectoryList(
     onCreate: () -> Unit,
     onOpen: (String) -> Unit,
     onRefresh: () -> Unit,
-    footer: @Composable () -> Unit
+    footer: @Composable () -> Unit,
+    onRegistration: (String) -> Unit
 ) {
     var query by remember { mutableStateOf("") }
     var filter by remember { mutableIntStateOf(0) } // 0 Active, 1 Sellers, 2 Managers, 3 Inactive, 4 All
+    // 0 Staff, 1 Pending approvals
+    var section by remember { mutableIntStateOf(if (session.showApprovals) 1 else 0) }
+    LaunchedEffect(session.showApprovals) { if (session.showApprovals) { section = 1; session.showApprovals = false } }
     var searchFocused by remember { mutableStateOf(false) }
     val focusManager = androidx.compose.ui.platform.LocalFocusManager.current
     // While searching, the bottom bar steps aside so more people fit.
@@ -112,7 +116,7 @@ internal fun StaffDirectoryList(
 
     val people = session.staff.filter { it.optString("role") != "super_admin" }
     fun matches(w: JSONObject) = query.isBlank() ||
-        listOf("full_name", "display_name", "username", "mobile", "employee_code").any { w.optString(it).contains(query.trim(), ignoreCase = true) }
+        listOf("full_name", "display_name", "username", "mobile").any { w.optString(it).contains(query.trim(), ignoreCase = true) }
     val active = people.filter { it.optBoolean("active", true) }
     val managers = active.count { it.optString("role") in setOf("stall_manager", "godown_manager") }
     val shown = when (filter) {
@@ -128,6 +132,13 @@ internal fun StaffDirectoryList(
         contentPadding = androidx.compose.foundation.layout.PaddingValues(start = 14.dp, end = 14.dp, top = 10.dp, bottom = 24.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
+        item(key = "sections") {
+            RoyalSegmented(
+                listOf("Staff", "Pending approvals" + if (session.registrations.isNotEmpty()) " (${session.registrations.size})" else ""),
+                section, { section = it; query = ""; focusManager.clearFocus() }, Modifier.fillMaxWidth()
+            )
+        }
+        if (section == 1) { approvals(session, onRegistration, onRefresh); return@LazyColumn }
         item(key = "hero") {
             MoreHero(
                 kicker = "Our sevaks", value = active.size.toLong(), unit = "active",
@@ -142,7 +153,7 @@ internal fun StaffDirectoryList(
         }
         stickyHeader(key = "filters") {
             Column(Modifier.fillMaxWidth().background(Ivory).padding(vertical = 6.dp).staggerIn(1), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                RoyalSearchPill(query, "Search name, mobile, code", { query = it }, onFocus = { searchFocused = it })
+                RoyalSearchPill(query, "Search name or mobile", { query = it }, onFocus = { searchFocused = it })
                 Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     listOf("Active", "Sellers", "Managers", "Inactive", "All").forEachIndexed { i, l -> AdminChip(l, filter == i) { filter = i } }
                 }
@@ -153,7 +164,7 @@ internal fun StaffDirectoryList(
         }
         shown.forEachIndexed { i, w ->
             item(key = w.optString("id")) {
-                DirectoryCard(w, Modifier.staggerIn(i.coerceAtMost(10) + 2, 40)) { focusManager.clearFocus(); onOpen(w.optString("id")) }
+                DirectoryCard(w, session.token, Modifier.staggerIn(i.coerceAtMost(10) + 2, 40)) { focusManager.clearFocus(); onOpen(w.optString("id")) }
             }
         }
         item(key = "footer") {
@@ -177,10 +188,9 @@ private fun roleColor(role: String): Color = when (role) {
 }
 
 @Composable
-private fun DirectoryCard(w: JSONObject, modifier: Modifier, onClick: () -> Unit) {
+private fun DirectoryCard(w: JSONObject, token: String, modifier: Modifier, onClick: () -> Unit) {
     val name = staffLabel(w)
     val active = w.optBoolean("active", true)
-    val stalls = w.optJSONArray("location_names").toStringList()
     val role = w.optString("role")
     Surface(
         shape = RoundedCornerShape(20.dp), color = Color.White, shadowElevation = 2.dp, border = BorderStroke(0.5.dp, GoldSoft),
@@ -190,7 +200,7 @@ private fun DirectoryCard(w: JSONObject, modifier: Modifier, onClick: () -> Unit
             // Role colour runs down the left edge like a book's ribbon.
             Box(Modifier.width(5.dp).height(76.dp).background(Brush.verticalGradient(listOf(roleColor(role), roleColor(role).copy(alpha = 0.4f)))))
             Row(Modifier.weight(1f).padding(horizontal = 12.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
-                RingAvatar(name, 48.dp)
+                RingAvatar(name, 48.dp, rememberStaffPhoto(w.clean("photo_id"), token))
                 Column(Modifier.weight(1f).padding(horizontal = 12.dp)) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Text(name, color = Navy, fontWeight = FontWeight.Bold, fontFamily = FontFamily.Serif, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
@@ -198,12 +208,8 @@ private fun DirectoryCard(w: JSONObject, modifier: Modifier, onClick: () -> Unit
                     }
                     Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(top = 3.dp)) {
                         RoyalTag(roleLabel(role), roleColor(role))
-                        val code = w.optString("employee_code").takeIf { it.isNotBlank() && it != "null" }
-                        if (code != null) Text("  $code", color = Muted2, style = MaterialTheme.typography.labelSmall, maxLines = 1)
-                    }
-                    if (stalls.isNotEmpty()) Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(top = 3.dp)) {
-                        Icon(Icons.Filled.Storefront, contentDescription = null, tint = Gold, modifier = Modifier.size(13.dp))
-                        Text(" " + stalls.joinToString(", "), color = Muted2, style = MaterialTheme.typography.labelSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        val mobile = w.clean("mobile")
+                        if (mobile.isNotEmpty()) Text("  $mobile", color = Muted2, style = MaterialTheme.typography.labelSmall, maxLines = 1)
                     }
                 }
                 Box(Modifier.size(28.dp).clip(CircleShape).background(GoldSoft.copy(alpha = 0.4f)), contentAlignment = Alignment.Center) {
@@ -274,11 +280,16 @@ internal fun StaffProfileScreen(
             RotatingMandala(Modifier.size(200.dp).align(Alignment.TopEnd).offset(x = 60.dp, y = (-50).dp), alpha = 0.10f)
             Column(Modifier.padding(vertical = 14.dp)) {
                 Row(Modifier.padding(horizontal = 18.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-                    RingAvatar(name.ifBlank { "?" }, 72.dp)
+                    PhotoAvatar(
+                        name.ifBlank { "?" }, 84.dp, rememberStaffPhoto(papers?.optJSONArray("documents").toObjectList().firstOrNull { it.optString("kind") == "photo" }.clean("id"), session.token),
+                        enabled = papers != null && !session.busy,
+                        locked = if (papers?.optBoolean("verified") == true) "Switch off \"Verified and locked\" below, then change the photo" else null,
+                        onError = { session.message = it }
+                    ) { file -> run { uploadDoc(session, staffId, "photo", file); loadPapers(); session.message = "Photo saved"; refreshAll() } }
                     Column(Modifier.weight(1f).padding(start = 14.dp)) {
                         Text(name, color = Color.White, style = MaterialTheme.typography.headlineSmall, fontFamily = FontFamily.Serif, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         Text(
-                            listOf(roleLabel(member?.optString("role").orEmpty()), member?.optString("employee_code")?.takeIf { it.isNotBlank() && it != "null" }).filterNotNull().joinToString(" • "),
+                            roleLabel(member?.optString("role").orEmpty()) + member.clean("username").let { if (it.isEmpty()) "" else " • @$it" },
                             color = GoldSoft, style = MaterialTheme.typography.bodyMedium
                         )
                         Spacer(Modifier.height(4.dp))
@@ -331,7 +342,7 @@ internal fun StaffProfileScreen(
                     verified
                 ) { on -> if (!session.busy) { if (on) confirmVerify = true else setVerified(false) } }
                 Spacer(Modifier.height(8.dp))
-                ServerDocuments(session, staffId, p, run) { loadPapers() }
+                ServerDocuments(session, staffId, p, run, kinds = PaperKinds) { loadPapers() }
             }
         }
         StaffPayCard(session, staffId, run, submit)
@@ -547,8 +558,8 @@ private fun PersonalDetails(m: JSONObject) {
         v("marital_status")?.let { "Marital status" to it }, v("present_address")?.let { "Address" to it },
         v("qualification")?.let { "Qualification" to (it + (v("specialization")?.let { s -> " • $s" } ?: "")) },
         v("previous_company")?.let { "Previous work" to (it + (v("previous_designation")?.let { s -> " • $s" } ?: "")) },
-        v("date_of_joining")?.let { "Joined" to prettyDate(it) },
         "Two-wheeler" to when (m.opt("two_wheeler")) { true -> "Yes"; false -> "No"; else -> "—" },
+        v("date_of_joining")?.let { "Joined" to prettyDate(it) },
     )
     ProfileCard("Personal details") {
         rows.forEach { (k, value) ->

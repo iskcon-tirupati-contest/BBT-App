@@ -26,7 +26,7 @@ const fmtDay = d => (d ? new Date(String(d).slice(0, 10) + 'T00:00:00').toLocale
 const time = d => (d ? new Date(d).toLocaleTimeString('en-IN', { hour: 'numeric', minute: '2-digit' }) : '—');
 const n0 = v => Number(v || 0).toLocaleString('en-IN');
 const uuid = () => (crypto.randomUUID ? crypto.randomUUID() : 'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g, c => { const r = (Math.random() * 16) | 0; return (c === 'x' ? r : (r & 3) | 8).toString(16); }));
-const ROLES = { super_admin: 'Super admin', godown_manager: 'Godown keeper', stall_manager: 'Stall manager', seller: 'Seller', auditor: 'Auditor' };
+const ROLES = { super_admin: 'Super admin', godown_manager: 'Godown keeper', stall_manager: 'Stall manager', seller: 'Seller', auditor: 'Auditor', bbt_admin: 'BBT admin' };
 
 let toastT;
 function toast(msg, bad) { const t = $('toast'); t.textContent = msg; t.className = 'toast show' + (bad ? ' bad' : ''); clearTimeout(toastT); toastT = setTimeout(() => (t.className = 'toast'), 3500); }
@@ -228,11 +228,12 @@ const reload = () => render();
 
 // ===================== Dashboard =====================
 route('dashboard', { label: 'Dashboard', icon: '🏠', group: 'Overview', roles: ['super_admin', 'auditor'], render: async () => {
-  const [ov, shop, today, week, review, low] = await Promise.all([
+  const [ov, shop, today, week, review, low, joining] = await Promise.all([
     api('admin/overview'), api('shop/admin/summary').catch(() => null),
     api(`reports/sales-summary?from=${istDay()}&to=${istDay()}`), api(`reports/sales-summary?from=${istDay(-6)}&to=${istDay()}`),
-    api('payments/razorpay/review').catch(() => []), api('reports/low-stock?threshold=3').catch(() => ({ rows: [] })),
+    api('payments/razorpay/review').catch(() => []), api('reports/low-stock?threshold=3').catch(() => ({ rows: [] })), isAdmin() ? api('registrations').catch(() => []) : [],
   ]);
+  if (isAdmin()) badge('staff', joining.length);
   if (shop) badge('orders', shop.to_pack + shop.needs_review);
   const t = today.totals;
   const days = Array.from({ length: 7 }, (_, i) => istDay(i - 6));
@@ -249,6 +250,7 @@ route('dashboard', { label: 'Dashboard', icon: '🏠', group: 'Overview', roles:
       kpi('Books', n0(ov.books.total), `${n0(ov.books.unpriced)} without price`, ov.books.unpriced ? 'alert' : '', () => (location.hash = '#/books?unpriced=1')),
       kpi('Shifts open', n0(ov.shiftsByStatus.open), `${n0(ov.shiftsByStatus.scheduled)} scheduled`, '', () => (location.hash = '#/shifts')),
       kpi('Staff', n0(Object.entries(ov.staffByRole).filter(([r]) => r !== 'super_admin').reduce((s, [, v]) => s + v, 0)), Object.entries(ov.staffByRole).map(([r, n]) => `${n} ${(ROLES[r] || r).toLowerCase()}`).join(' · ')),
+      joining.length ? kpi('Staff to approve', joining.length, 'New registrations', 'alert', () => (location.hash = '#/staff?tab=approvals')) : null,
       review.length ? kpi('Payments to review', review.length, 'Paid but not recorded', 'alert', () => (location.hash = '#/sales?tab=review')) : null,
       kpi('Low stock at stalls', n0(low.rows.length), 'titles at 3 or fewer', low.rows.length ? 'alert' : '', () => (location.hash = '#/stock?tab=low'))),
     h('div', { class: 'cols2' },
@@ -635,11 +637,11 @@ function countDrawer(id) {
 // ===================== Staff =====================
 // staff/update rewrites the whole profile, so every field is sent back (snake_case row → camelCase body).
 const PROFILE = [['full_name', 'fullName', 'Full name'], ['mobile', 'mobile', 'Mobile'], ['alt_mobile', 'altMobile', 'Other mobile'], ['date_of_birth', 'dateOfBirth', 'Date of birth', 'date'],
-  ['date_of_joining', 'dateOfJoining', 'Date of joining', 'date'], ['blood_group', 'bloodGroup', 'Blood group', ['A+', 'A-', 'B+', 'B-', 'AB+', 'AB-', 'O+', 'O-']], ['marital_status', 'maritalStatus', 'Marital status', ['Single', 'Married', 'Widowed', 'Divorced', 'Separated']], ['dependents_count', 'dependentsCount', 'Dependents', 'number'],
+  ['blood_group', 'bloodGroup', 'Blood group', ['A+', 'A-', 'B+', 'B-', 'AB+', 'AB-', 'O+', 'O-']], ['marital_status', 'maritalStatus', 'Marital status', ['Single', 'Married', 'Widowed', 'Divorced', 'Separated']], ['dependents_count', 'dependentsCount', 'Dependents', 'number'],
   ['present_address', 'presentAddress', 'Address', 'area'], ['qualification', 'qualification', 'Qualification'], ['year_of_passing', 'yearOfPassing', 'Year of passing', 'number'], ['university', 'university', 'University'],
   ['grade', 'grade', 'Grade'], ['percentage', 'percentage', 'Percentage', 'number'], ['specialization', 'specialization', 'Specialisation'], ['previous_company', 'previousCompany', 'Previous company'],
   ['previous_designation', 'previousDesignation', 'Previous designation'], ['work_experience', 'workExperience', 'Work experience'], ['date_of_resign', 'dateOfResign', 'Date of leaving', 'date'],
-  ['two_wheeler', 'twoWheeler', 'Has a two-wheeler', 'bool']];
+  ['two_wheeler', 'twoWheeler', 'Has a two-wheeler', 'bool'], ['date_of_joining', 'dateOfJoining', 'Date of joining', 'date']];
 // Optional everywhere except the name and mobile. A list of values is a suggestion: anything else can be typed.
 const REQUIRED = new Set(['full_name', 'mobile']);
 const star = (label, req) => label + (req ? ' *' : ' (optional)');
@@ -665,16 +667,23 @@ function profileInputs(row = {}) {
     h('div', { class: 'actions' }, PROFILE.filter(p => p[3] === 'bool').map(([snake, , label]) => h('label', { class: 'chk' }, els[snake], label))));
   return { node, values };
 }
-function locationChecks(locs, chosen = []) {
-  const boxes = locs.map(l => ({ l, b: h('input', { type: 'checkbox', checked: chosen.includes(l.id) }) }));
-  return { node: h('div', { class: 'actions' }, boxes.map(({ l, b }) => h('label', { class: 'chk' }, b, l.name))), ids: () => boxes.filter(x => x.b.checked).map(x => x.l.id) };
-}
 // Documents and the one "Verified and locked" switch per person.
-const DOC_KINDS = [['photo', 'Passport photo', true], ['aadhaar', 'Aadhaar', true], ['bank_passbook', 'Bank passbook', true], ['resume', 'Resume'], ['certificate', 'Certificates'], ['experience', 'Experience letters'], ['reference_aadhaar', 'Reference Aadhaar'], ['other', 'Other']];
+const MAX_PDF = 2e6;
+/** Round photo. With [onFile] a click chooses a new one. [src] is a path of the API or a data URL. */
+function photoCircle(name, src, onFile, small) {
+  const initials = String(name || '?').trim().split(/\s+/).slice(0, 2).map(w => w[0]?.toUpperCase() || '').join('') || '?';
+  const face = () => h('span', null, initials);
+  const pic = !src ? face() : src.startsWith('data:') ? h('img', { src, alt: 'Photo' }) : authImg(src, 'Photo');
+  if (!onFile) return h('span', { class: 'face' + (small ? ' sm' : '') }, pic);
+  const file = h('input', { type: 'file', accept: 'image/*', hidden: true });
+  file.addEventListener('change', () => { const f = file.files[0]; file.value = ''; if (f) run(null, async () => onFile(await fileToJpeg(f, 1000), f.name)); });
+  return h('span', null, h('button', { type: 'button', class: 'face', title: src ? 'Change photo' : 'Add photo', 'aria-label': src ? 'Change photo' : 'Add photo', onclick: () => file.click() }, pic, h('em', null, src ? 'Change' : 'Add photo')), file);
+}
+const DOC_KINDS = [['photo', 'Photo', true], ['aadhaar', 'Aadhaar', true], ['bank_passbook', 'Bank passbook', true], ['resume', 'Resume'], ['certificate', 'Certificates'], ['experience', 'Experience letters'], ['reference_aadhaar', 'Reference Aadhaar'], ['other', 'Other']];
 const fileToB64 = file => new Promise((ok, no) => { const r = new FileReader(); r.onload = () => ok(String(r.result)); r.onerror = () => no(new Error('Could not read the file')); r.readAsDataURL(file); });
-async function openDoc(id) {
+async function openDoc(id, base = 'staff/documents/') {
   const w = window.open('', '_blank'); // opened now, so the browser does not block it as a pop-up
-  try { const u = URL.createObjectURL(await api('staff/documents/' + id, undefined, { blob: true })); if (w) w.location = u; setTimeout(() => URL.revokeObjectURL(u), 60000); }
+  try { const u = URL.createObjectURL(await api(base + id, undefined, { blob: true })); if (w) w.location = u; setTimeout(() => URL.revokeObjectURL(u), 60000); }
   catch (e) { w?.close(); throw e; }
 }
 function docsPanel(p, staffId, after) {
@@ -696,71 +705,127 @@ function docsPanel(p, staffId, after) {
         file.addEventListener('change', async () => {
           const f = file.files[0]; if (!f) return;
           if (await run(null, async () => {
-            if (f.type === 'application/pdf' && f.size > 2e6) throw new Error('The PDF is too large (2 MB at most)');
+            if (f.type === 'application/pdf' && f.size > MAX_PDF) throw new Error('The PDF is too large (2 MB at most)');
             return mutate('staff/documents', { staffId, kind: k, name: f.name, file: f.type === 'application/pdf' ? await fileToB64(f) : await fileToJpeg(f, 1800) });
           }, 'Uploaded')) after();
         });
         return h('span', null, btn('Upload', () => file.click(), 'ghost sm'), file);
       }]]));
 }
-const roleOptions = [['seller', 'Seller'], ['stall_manager', 'Stall manager'], ['godown_manager', 'Godown keeper'], ['auditor', 'Auditor']];
-route('staff', { label: 'Staff', icon: '👥', group: 'People & stalls', roles: ['super_admin', 'auditor'], render: async () => {
+const roleOptions = [['seller', 'Seller'], ['stall_manager', 'Stall manager'], ['godown_manager', 'Godown keeper'], ['auditor', 'Auditor'], ['bbt_admin', 'BBT admin (buying)']];
+const REG_LINK = 'https://krishnacontest.org/staff_registration';
+const registrations = () => cached('registrations', 'registrations', 20000);
+route('staff', { label: 'Staff', icon: '👥', group: 'People & stalls', roles: ['super_admin', 'auditor'], render: async params => {
+  if (!isAdmin()) return staffPage();
+  const waiting = (await registrations().catch(() => [])).length;
+  badge('staff', waiting);
+  return tabbed(params, [['staff', 'Staff'], ['approvals', 'Pending approvals' + (waiting ? ` (${waiting})` : '')]], { staff: staffPage, approvals: approvalsPage });
+} });
+async function staffPage() {
   const rows = await staffList();
-  const q = inp({ placeholder: 'Search name, username, code or mobile' }), role = sel([['', 'All roles'], ...roleOptions]), act = sel([['1', 'Active'], ['0', 'Left / switched off'], ['', 'Everyone']], '1'), out = h('div');
+  const q = inp({ placeholder: 'Search name, username or mobile' }), role = sel([['', 'All roles'], ...roleOptions]), act = sel([['1', 'Active'], ['0', 'Left / switched off'], ['', 'Everyone']], '1'), out = h('div');
   const draw = () => {
     const s = q.value.trim().toLowerCase();
     const list = rows.filter(r => r.role !== 'super_admin' && r.username !== 'online_shop' && (!role.value || r.role === role.value) && (act.value === '' || String(+r.active) === act.value)
-      && (!s || [r.full_name, r.username, r.employee_code, r.mobile].some(x => String(x || '').toLowerCase().includes(s))));
-    out.replaceChildren(table(list, [['Name', r => h('b', null, r.full_name || r.username)], ['Username', r => r.username], ['Code', r => r.employee_code], ['Role', r => ROLES[r.role] || r.role],
-      ['Stalls', r => r.location_names.join(', ')], ['Mobile', r => r.mobile], ['', r => (r.active ? null : pill('switched off', 'bad'))]], { onRow: r => staffDrawer(r.id), empty: 'No staff match' }));
+      && (!s || [r.full_name, r.username, r.mobile].some(x => String(x || '').toLowerCase().includes(s))));
+    out.replaceChildren(table(list, [['', r => photoCircle(r.full_name || r.username, isAdmin() && r.photo_id ? 'staff/documents/' + r.photo_id : null, null, true)], ['Name', r => h('b', null, r.full_name || r.username)], ['Username', r => r.username], ['Role', r => ROLES[r.role] || r.role],
+      ['Mobile', r => r.mobile], ['', r => (r.active ? null : pill('switched off', 'bad'))]], { onRow: r => staffDrawer(r.id), empty: 'No staff match' }));
   };
   for (const e of [q, role, act]) e.addEventListener('input', draw);
   draw();
   return h('div', null, panel(null, h('div', { class: 'row' }, h('div', { class: 'grow' }, q), role, act, isAdmin() ? btn('+ Add staff', newStaffDrawer, 'primary') : null)), out);
-} });
+}
+async function approvalsPage() {
+  forget('registrations');
+  const rows = await registrations();
+  badge('staff', rows.length);
+  return h('div', null,
+    panel('Registration page', h('p', { class: 'muted' }, 'Send this link to people who want to join. They fill their details and papers there, and the form comes here.'),
+      h('div', { class: 'actions' }, h('a', { href: REG_LINK, target: '_blank', rel: 'noopener' }, REG_LINK.slice(8)), btn('Copy link', e => run(e.target, () => navigator.clipboard.writeText(REG_LINK), 'Link copied'), 'ghost sm'))),
+    table(rows, [['', r => photoCircle(r.full_name, r.photo_id ? 'registrations/documents/' + r.photo_id : null, null, true)], ['Name', r => h('b', null, r.full_name)], ['Mobile', r => r.mobile], ['Sent', r => fmt(r.submitted_at)]],
+      { onRow: r => registrationDrawer(r.id), empty: 'No one is waiting for approval' }));
+}
+function registrationDrawer(id) {
+  drawerLoad('Registration', async () => {
+    const d = await api('registrations/' + id), p = d.profile, photo = d.documents.find(x => x.kind === 'photo');
+    $('drawerTitle').textContent = p.full_name;
+    const username = inp({ value: d.suggestedUsername, autocomplete: 'off' }), role = sel(roleOptions), reason = inp({ placeholder: 'like: Aadhaar photo is not clear', maxlength: 300 });
+    const finish = () => { forget('registrations', 'staff'); closeDrawer(); reload(); };
+    const val = ([snake, , , type]) => { const v = p[snake]; return type === 'bool' ? (v ? 'Yes' : 'No') : v == null || v === '' ? null : type === 'date' ? fmtDay(v) : String(v); };
+    const rows = PROFILE.map(f => [f[2], val(f)]).filter(x => x[1]);
+    p.references.forEach((r, i) => rows.push([`Reference ${i + 1}`, [r.name, r.relation, r.mobile, r.profession, r.address].filter(Boolean).join(' · ')]));
+    return h('div', null,
+      h('div', { class: 'who' }, photoCircle(p.full_name, photo ? 'registrations/documents/' + photo.id : null), h('div', null, h('b', null, p.full_name), h('div', { class: 'muted' }, `${p.mobile} · sent ${fmt(d.submittedAt)}`), h('div', { class: 'small' }, 'Mobile confirmed with a WhatsApp code'))),
+      d.sameName.length ? h('p', { class: 'warnBox' }, `Check first: an account with this name already exists (${d.sameName.map(x => '@' + x.username + (x.active ? '' : ', switched off')).join('; ')}).`) : null,
+      panel('Details', table(rows, [['', r => h('span', { class: 'muted' }, r[0])], ['', r => r[1]]])),
+      panel('Papers', table(DOC_KINDS.filter(([k]) => d.documents.some(x => x.kind === k)), [['Document', x => x[1]], ['Files', ([k]) => h('div', { class: 'actions' }, d.documents.filter(x => x.kind === k).map(x => btn(x.file_name || 'Open', e => run(e.target, () => openDoc(x.id, 'registrations/documents/')), 'ghost sm')))]])),
+      panel('Approve', h('div', { class: 'cols3' }, field('Username *', username), field('Role *', role)), h('p', { class: 'muted small' }, 'They log in with this username and the password they chose, or with a WhatsApp code. The details are saved as verified and locked.'),
+        h('div', { class: 'actions' }, btn('Approve and create account', async e => {
+          const r = await run(e.target, () => mutate('registrations/approve', { registrationId: id, username: username.value.trim(), role: role.value }));
+          if (!r) return;
+          toast(r.messageSent ? `${r.name} (username ${r.username}) is approved and was told on WhatsApp` : `${r.name} is approved, but the WhatsApp message was not sent. Please tell them: username ${r.username}`, !r.messageSent);
+          finish();
+        }, 'primary'))),
+      panel('Or decline', h('p', { class: 'muted small' }, 'Their details and papers are deleted. They see your reason if they open the page again, and can send a new form. No WhatsApp message goes out.'),
+        h('div', { class: 'row' }, h('div', { class: 'grow' }, field('Reason (optional)', reason)), btn('Decline', async e => {
+          if (!confirm(`Decline ${p.full_name}? Their details and papers are deleted.`)) return;
+          if (await run(e.target, () => mutate('registrations/decline', { registrationId: id, reason: reason.value.trim() || undefined }), 'Declined')) finish();
+        }, 'danger'))));
+  });
+}
 async function newStaffDrawer() {
-  const locs = await locations();
-  const f = { username: inp({ autocomplete: 'off' }), password: inp({ type: 'password', autocomplete: 'new-password', placeholder: '8 or more characters' }), role: sel(roleOptions), code: inp(), rate: inp({ inputmode: 'decimal', placeholder: 'blank = default' }), salary: inp({ inputmode: 'decimal', placeholder: 'blank = default' }) };
-  const prof = profileInputs(), lc = locationChecks(locs);
-  openDrawer('Add staff', panel('Login', h('div', { class: 'cols3' }, field('Username *', f.username), field('Password *', f.password), field('Role *', f.role), field('Employee code (optional)', f.code), field('Incentive % (optional)', f.rate), field('Monthly salary ₹ (optional)', f.salary))),
-    panel('Stalls / godown they work at (optional)', lc.node), panel('Profile', prof.node),
+  const f = { username: inp({ autocomplete: 'off' }), password: inp({ type: 'password', autocomplete: 'new-password', placeholder: '8 or more characters' }), role: sel(roleOptions), rate: inp({ inputmode: 'decimal', placeholder: 'blank = default' }), salary: inp({ inputmode: 'decimal', placeholder: 'blank = default' }) };
+  const prof = profileInputs(), face = h('div', { class: 'center' });
+  let photo = null;
+  const drawFace = () => face.replaceChildren(photoCircle('+', photo?.file, (file, name) => { photo = { file, name }; drawFace(); }));
+  drawFace();
+  openDrawer('Add staff', face, panel('Login', h('div', { class: 'cols3' }, field('Username *', f.username), field('Password *', f.password), field('Role *', f.role))),
+    panel('Details', prof.node), panel('Pay (optional)', h('div', { class: 'cols3' }, field('Monthly salary ₹', f.salary), field('Incentive %', f.rate))),
     h('div', { class: 'actions' }, btn('Create staff', async e => {
+      let photoFailed = false;
       const r = await run(e.target, async () => {
-        const body = { username: f.username.value.trim(), password: f.password.value, role: f.role.value, employeeCode: f.code.value.trim() || undefined, locationIds: lc.ids(),
-          incentiveRateBps: f.rate.value.trim() ? Math.round(Number(f.rate.value) * 100) : undefined, ...prof.values() };
-        const s = await api('staff', body);
+        const p = prof.values();
+        if (!f.username.value.trim()) throw new Error('Username is required');
+        if (f.password.value.length < 8) throw new Error('Password must be 8 or more characters');
+        if (!p.fullName) throw new Error('Full name is required');
+        if (!p.mobile) throw new Error('Mobile number is required');
+        const s = await api('staff', { username: f.username.value.trim(), password: f.password.value, role: f.role.value, locationIds: [], incentiveRateBps: f.rate.value.trim() ? Math.round(Number(f.rate.value) * 100) : undefined, ...p });
+        // The account exists from here on: a failed photo must not send the admin back to create it again.
+        if (photo) await mutate('staff/documents', { staffId: s.id, kind: 'photo', ...photo }).catch(() => { photoFailed = true; });
         if (f.salary.value.trim()) await mutate('staff/pay', { staffId: s.id, monthlySalaryPaise: toPaise(f.salary.value) });
         return s;
-      }, 'Staff created');
+      }, () => (photoFailed ? 'Staff created, but the photo was not uploaded' : 'Staff created'));
       if (r) { forget('staff'); staffDrawer(r.id); reload(); }
     }, 'primary')));
 }
 function staffDrawer(id) {
   drawerLoad('Staff', async () => {
     forget('staff');
-    const [rows, locs, hist, pay, papers] = await Promise.all([staffList(), locations(), api(`staff/${id}/history?days=30`), api(`payroll/staff/${id}`).catch(() => null), isAdmin() ? api(`staff/${id}/profile`) : null]);
+    const [rows, hist, pay, papers] = await Promise.all([staffList(), api(`staff/${id}/history?days=30`), api(`payroll/staff/${id}`).catch(() => null), isAdmin() ? api(`staff/${id}/profile`) : null]);
     const r = rows.find(x => x.id === id);
     if (!r) throw new Error('Unknown staff');
     $('drawerTitle').textContent = r.full_name || r.username;
     const after = () => { forget('staff'); staffDrawer(id); reload(); };
     const a = hist.attendance, inc = hist.incentives;
     const admin = isAdmin();
-    const f = { role: sel(roleOptions, r.role), code: inp({ value: r.employee_code || '' }), password: inp({ type: 'password', autocomplete: 'new-password', placeholder: 'leave blank to keep' }) };
-    const prof = profileInputs(r), lc = locationChecks(locs, r.location_ids);
+    const f = { role: sel(roleOptions, r.role), password: inp({ type: 'password', autocomplete: 'new-password', placeholder: 'leave blank to keep' }) };
+    const prof = profileInputs(r), photo = papers?.documents.find(d => d.kind === 'photo');
+    const setPhoto = async (file, name) => { if (papers.verified) throw new Error('Switch off "Verified and locked" first, then change the photo'); await mutate('staff/documents', { staffId: id, kind: 'photo', name, file }); toast('Photo saved'); after(); };
     const salary = inp({ inputmode: 'decimal', value: pay?.salaryCustom ? pay.salaryPaise / 100 : '', placeholder: pay ? `default ${rs(pay.salaryPaise)}` : '' });
     const rate = inp({ inputmode: 'decimal', value: r.incentive_rate_bps != null ? r.incentive_rate_bps / 100 : '', placeholder: 'blank = default' });
     return h('div', null,
-      h('p', null, pill(ROLES[r.role] || r.role, 'gold'), ' ', r.active ? pill('active', 'ok') : pill('switched off', 'bad'), ' ', h('span', { class: 'muted' }, `@${r.username}`, r.mobile ? ` · ${r.mobile}` : '')),
+      h('div', { class: 'who' }, photoCircle(r.full_name || r.username, photo ? 'staff/documents/' + photo.id : null, admin ? setPhoto : null),
+        h('div', null, h('b', null, r.full_name || r.username), h('div', { class: 'muted' }, `@${r.username}`, r.mobile ? ` · ${r.mobile}` : ''), pill(ROLES[r.role] || r.role, 'gold'), ' ', r.active ? pill('active', 'ok') : pill('switched off', 'bad'))),
       h('div', { class: 'kpis' }, kpi('Days worked', a.daysWorked, `${a.shiftsAttended} shifts`), kpi('Attendance', a.attendancePct == null ? '—' : a.attendancePct + '%', `${a.shiftsNotOpened} missed`, a.shiftsNotOpened ? 'alert' : ''),
         kpi('Hours', a.hoursWorked), kpi('Sales (all time)', rs(hist.sales.netPaise), `${hist.sales.count} bills · ${hist.sales.books} books`, 'good'), kpi('Incentive earned', rs(inc.earnedPaise), `${rs(inc.pendingPaise)} not approved`),
         pay ? kpi('This month', rs(pay.totalPaise), `salary ${rs(pay.salaryPaise)} + incentive ${rs(pay.incentivePaise)}`) : null),
       panel('Recent shifts', table(hist.recentShifts, [['Day', s => fmtDay(s.day)], ['Stall', s => s.locationName], ['Status', s => statusPill(s.status)], ['In', s => time(s.checkinAt)], ['Out', s => time(s.checkoutAt)],
         ['Attended', s => (s.attended ? '✓' : s.autoClosed ? pill('not closed', 'warn') : '')], ['Incentive', s => (s.incentivePaise == null ? '' : rs(s.incentivePaise)), 'num']], { empty: 'No shifts yet' })),
-      admin ? panel('Login and role', h('div', { class: 'cols3' }, field('Role', f.role), field('Employee code', f.code), field('New password', f.password)), h('h3', null, 'Works at'), lc.node) : null,
+      admin ? panel('Login and role', h('div', { class: 'cols3' }, field('Role', f.role), field('New password', f.password))) : null,
       admin ? docsPanel(papers, id, after) : null,
       admin ? panel('Profile', prof.node, h('div', { class: 'actions' }, btn('Save staff', async e => {
         if (f.password.value && f.password.value.length < 8) return toast('Password must be 8 or more characters', true);
-        if (await run(e.target, () => mutate('staff/update', { staffId: id, role: f.role.value, employeeCode: f.code.value.trim() || null, password: f.password.value || undefined, locationIds: lc.ids(), references: r.references, ...prof.values() }), 'Staff saved')) after();
+        if (await run(e.target, () => mutate('staff/update', { staffId: id, role: f.role.value, employeeCode: r.employee_code || null, password: f.password.value || undefined, locationIds: r.location_ids, references: r.references, ...prof.values() }), 'Staff saved')) after();
       }, 'primary'))) : null,
       admin ? panel('Pay', h('div', { class: 'row' }, field('Monthly salary (₹)', salary), field('Incentive % (blank = default)', rate), btn('Save pay', async e => {
         if (await run(e.target, () => mutate('staff/pay', { staffId: id, monthlySalaryPaise: salary.value.trim() ? toPaise(salary.value) : null, incentiveRateBps: rate.value.trim() ? Math.round(Number(rate.value) * 100) : null }), 'Pay saved')) after();
@@ -931,7 +996,11 @@ async function start() {
   buildNav();
   render();
   api('shop/admin/summary').then(s => badge('orders', s.to_pack + s.needs_review)).catch(() => {});
+  // New registrations show in the menu within two minutes, on any page.
+  const joining = () => { if (S.token && isAdmin()) api('registrations').then(r => badge('staff', r.length)).catch(() => {}); };
+  joining(); clearInterval(joiningTimer); joiningTimer = setInterval(joining, 120000);
 }
+let joiningTimer;
 $('loginForm').addEventListener('submit', async e => {
   e.preventDefault();
   const f = new FormData(e.target), b = e.target.querySelector('button');

@@ -186,14 +186,16 @@ fun AdminHomeTab(
                     "Missing or damaged books at " + tickets.map { it.optString("locationName") }.distinct().joinToString(", ")
                 ) { session.showRestock = true; onOpen(AdminTab.Shifts) }
             }
+            val joining = session.registrations.size
             val alerts = buildList {
+                if (joining > 0) add(Triple("$joining new staff registration${if (joining == 1) "" else "s"}", "Check the details and approve: " + session.registrations.joinToString(", ") { it.optString("full_name") }, AdminTab.Staff))
                 if (toApprove > 0) add(Triple("$toApprove purchase order${if (toApprove == 1) "" else "s"} waiting for your approval", "The BBT admin can't send it to the supplier until you approve.", AdminTab.Purchases))
                 if (booksUnpriced > 0) add(Triple("$booksUnpriced books have no price", "Sellers can't sell them. Set prices.", AdminTab.Books))
                 if (openShifts == 0 && stallCount > 0) add(Triple("No shift is open", "Sellers can't sell until a shift is opened.", AdminTab.Shifts))
             }
             if (alerts.isNotEmpty()) Column(Modifier.staggerIn(3), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 SectionHeader("Needs attention")
-                alerts.forEach { (title, sub, tab) -> AlertCard(title, sub) { onOpen(tab) } }
+                alerts.forEach { (title, sub, tab) -> AlertCard(title, sub) { if (tab == AdminTab.Staff) session.showApprovals = true; onOpen(tab) } }
             }
 
             // Shortcuts
@@ -209,7 +211,7 @@ fun AdminHomeTab(
                             4,
                             listOf<@Composable (Modifier) -> Unit>(
                                 { m -> QuickAction(Icons.Filled.Inventory, "Inventory", NavyTile, m) { onOpen(AdminTab.Stock) } },
-                                { m -> QuickAction(Icons.Filled.Groups, "Staff", GoldTile, m) { onOpen(AdminTab.Staff) } },
+                                { m -> QuickAction(Icons.Filled.Groups, "Staff", GoldTile, m, badge = if (joining > 0) "$joining" else null) { onOpen(AdminTab.Staff) } },
                                 { m -> QuickAction(Icons.Filled.Schedule, "Allocate", GreenTile, m) { onOpen(AdminTab.Shifts) } },
                                 { m -> QuickAction(Icons.Filled.Assessment, "Reports", SaffronTile, m) { onOpen(AdminTab.Reports) } },
                                 { m ->
@@ -485,7 +487,7 @@ fun AdminProfileTab(
                     Row(Modifier.background(Gold.copy(alpha = 0.16f)).padding(horizontal = 14.dp, vertical = 5.dp), verticalAlignment = Alignment.CenterVertically) {
                         PulseDot(Success, 7.dp)
                         Text(
-                            "  " + roleLabel(session.role) + (session.employeeCode.takeIf { it.isNotBlank() }?.let { " • $it" } ?: ""),
+                            "  " + roleLabel(session.role),
                             color = Color(0xFFFFE08A), style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold
                         )
                     }
@@ -503,7 +505,6 @@ fun AdminProfileTab(
             KeyValue("Name", session.displayName.ifBlank { "—" })
             KeyValue("Username", session.username.ifBlank { "—" })
             KeyValue("Role", roleLabel(session.role))
-            if (session.employeeCode.isNotBlank()) KeyValue("Employee code", session.employeeCode)
             ProfileAction(Icons.Filled.Person, "My details", "Name, mobile, date of birth, photo, password", Navy, enabled = !session.busy) { session.message = ""; session.showMyProfile = true }
         }
 

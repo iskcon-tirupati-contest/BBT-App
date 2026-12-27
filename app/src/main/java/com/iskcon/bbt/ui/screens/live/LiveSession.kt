@@ -190,6 +190,10 @@ class LiveSession {
 
     /** /restocks (admin): stalls to pack for the next day, tickets from sellers, packed lately. */
     var restock by mutableStateOf<JSONObject?>(null)
+    /** /registrations (admin): people who filled the registration page and wait for approval. */
+    var registrations by mutableStateOf(emptyList<JSONObject>())
+    /** Home asked for Staff to open on its approvals. */
+    var showApprovals by mutableStateOf(false)
     /** Home asked for Allocate to open on its Restock view. */
     var showRestock by mutableStateOf(false)
     /** My profile covers the whole screen, for every role. */
@@ -269,6 +273,9 @@ class LiveSession {
         countDetail = null
         ledger = null
         restock = null
+        registrations = emptyList()
+        showApprovals = false
+        clearStaffPhotos()
         showRestock = false
         showMyProfile = false
         inventorySection = InventorySection.Stock

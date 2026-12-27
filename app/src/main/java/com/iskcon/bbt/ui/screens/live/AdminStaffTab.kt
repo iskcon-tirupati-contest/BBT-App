@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.filled.CalendarMonth
 import androidx.compose.material.icons.filled.Description
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.ui.draw.clip
@@ -53,9 +54,9 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.util.UUID
 
-private data class RoleOption(val label: String, val apiRole: String)
+internal data class RoleOption(val label: String, val apiRole: String)
 
-private val createRoles = listOf(
+internal val createRoles = listOf(
     RoleOption("Staff (seller)", "seller"),
     RoleOption("Stall manager", "stall_manager"),
     RoleOption("Godown manager", "godown_manager"),
@@ -64,7 +65,7 @@ private val createRoles = listOf(
 )
 
 /** Where the admin is in the directory. The page carries its own person, so a page that is sliding away still knows who it shows. */
-private data class StaffPage(val depth: Int, val staffId: String? = null)
+private data class StaffPage(val depth: Int, val staffId: String? = null, val registrationId: String? = null)
 
 /** Staff Directory: list → profile (history, documents, lock) → edit details. Shifts are assigned in Allocate. */
 @Composable
@@ -85,6 +86,10 @@ fun AdminStaffTab(
     ) { page ->
         val id = page.staffId
         when {
+            page.registrationId != null -> RegistrationScreen(
+                session = session, id = page.registrationId, run = run, submit = submit, refreshAll = refreshAll,
+                onBack = { session.showApprovals = true; current = StaffPage(0) } // back to the approvals, not to the staff list
+            )
             page.depth == 2 -> StaffEditor(
                 session = session,
                 staffId = id,
@@ -108,7 +113,8 @@ fun AdminStaffTab(
                 onCreate = { current = StaffPage(2) },
                 onOpen = { current = StaffPage(1, it) },
                 onRefresh = { run { refreshAll() } },
-                footer = { StaffBulkImport(session = session, run = run, submit = submit, refreshAll = refreshAll) }
+                footer = { StaffBulkImport(session = session, run = run, submit = submit, refreshAll = refreshAll) },
+                onRegistration = { current = StaffPage(1, registrationId = it) }
             )
         }
     }
@@ -126,18 +132,19 @@ private fun StaffEditor(
 ) {
     val creating = staffId == null
     androidx.activity.compose.BackHandler { if (!session.busy) onBack() }
-    val places = session.locations.filter { it.optString("kind") == "stall" || it.optString("kind") == "godown" }
 
     val form = remember { StaffForm(existing) }
     var username by remember { mutableStateOf(existing.clean("username")) }
     var password by remember { mutableStateOf("") }
     var roleIdx by remember { mutableStateOf(createRoles.indexOfFirst { it.apiRole == existing?.optString("role") }.coerceAtLeast(0)) }
-    var locationIds by remember { mutableStateOf(existing?.optJSONArray("location_ids").toStringList().toSet()) }
+    // Employee code and places are hidden for now: an edit sends them back unchanged. Allocate adds the stall.
+    val locationIds = remember { existing?.optJSONArray("location_ids").toStringList() }
+    val employeeCode = remember { existing.clean("employee_code") }
     var dateJoining by remember { mutableStateOf(existing.clean("date_of_joining").take(10)) }
-    var employeeCode by remember { mutableStateOf(existing.clean("employee_code")) }
     // A new person has no account yet: their files wait here and go up right after "Create staff".
     var waiting by remember { mutableStateOf(emptyList<DocItem>()) }
     var viewing by remember { mutableStateOf<DocItem?>(null) }
+    var photoId by remember { mutableStateOf(existing.clean("photo_id")) }
 
     val problem = when {
         creating && username.isBlank() -> "Username is required"
@@ -149,9 +156,9 @@ private fun StaffEditor(
     fun save() = run {
         val body = form.putInto(JSONObject(), locked = false)
             .put("role", createRoles[roleIdx].apiRole)
-            .put("locationIds", JSONArray(locationIds.toList()))
+            .put("locationIds", JSONArray(locationIds))
             .put("dateOfJoining", dateJoining)
-            .put("employeeCode", employeeCode.trim())
+            .put("employeeCode", employeeCode)
         if (creating) {
             body.put("username", username.trim()).put("password", password)
             val id = JSONObject(request("/staff", session.token, body)).getString("id")
@@ -185,12 +192,24 @@ private fun StaffEditor(
             // Name card: live avatar and role as you type.
             Box(Modifier.fillMaxWidth().staggerIn(0).clip(RoundedCornerShape(24.dp)).background(RoyalNavy).shine(periodMs = 5600, alpha = 0.10f)) {
                 RotatingMandala(Modifier.size(170.dp).align(Alignment.CenterEnd).offset(x = 50.dp), alpha = 0.10f)
-                Row(Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
-                    RingAvatar(form.fullName.ifBlank { username.ifBlank { "?" } }, 60.dp)
+                Row(Modifier.align(Alignment.CenterStart).padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
+                    val waitingPhoto = waiting.firstOrNull { it.kind == "photo" }?.file
+                    PhotoAvatar(
+                        form.fullName.ifBlank { username.ifBlank { "?" } }, 84.dp, rememberPicked(waitingPhoto) ?: rememberStaffPhoto(photoId, session.token), enabled = !session.busy,
+                        locked = if (existing?.optBoolean("verified") == true) "Unlock the profile first, then change the photo" else null, onError = { session.message = it }
+                    ) { file ->
+                        if (creating) waiting = waiting.filter { it.kind != "photo" } + DocItem("photo", file.name, file = file)
+                        else run {
+                            uploadDoc(session, staffId, "photo", file)
+                            session.message = "Photo saved"
+                            refreshAll()
+                            photoId = session.staff.firstOrNull { it.optString("id") == staffId }.clean("photo_id")
+                        }
+                    }
                     Column(Modifier.weight(1f).padding(start = 14.dp)) {
                         Text(if (creating) "NEW SEVAK" else "EDITING", color = GoldSoft, style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold)
                         Text(form.fullName.ifBlank { "Full name" }, color = Color.White, style = MaterialTheme.typography.titleLarge, fontFamily = FontFamily.Serif, fontWeight = FontWeight.Bold, maxLines = 1)
-                        Text(createRoles[roleIdx].label + if (employeeCode.isNotBlank()) " • $employeeCode" else "", color = GoldSoft, style = MaterialTheme.typography.bodySmall)
+                        Text(createRoles[roleIdx].label, color = GoldSoft, style = MaterialTheme.typography.bodySmall)
                     }
                 }
             }
@@ -200,19 +219,10 @@ private fun StaffEditor(
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     if (creating) RoyalField(username, { username = it }, "Username *") else KeyValue("Username", username)
                     RoyalPasswordField(password, { password = it }, if (creating) "Password * (8 or more characters)" else "New password (optional)")
-                    RoyalField(employeeCode, { employeeCode = it }, "Employee code (optional)")
                     Text("Role *", color = Muted2, style = MaterialTheme.typography.labelMedium)
                     Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         createRoles.forEachIndexed { i, opt -> RoyalToggle(opt.label, roleIdx == i) { roleIdx = i } }
                     }
-                    Text("Works at (optional: Allocate adds the stall later)", color = Muted2, style = MaterialTheme.typography.labelMedium)
-                    Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        places.forEach { loc ->
-                            val id = loc.optString("id")
-                            RoyalToggle(loc.optString("name"), id in locationIds) { locationIds = if (id in locationIds) locationIds - id else locationIds + id }
-                        }
-                    }
-                    RoyalDateField("Date of joining (optional)", dateJoining, { dateJoining = it }, Modifier.fillMaxWidth(), clearable = true)
                 }
             }
 
@@ -220,13 +230,16 @@ private fun StaffEditor(
 
             RoyalPanel("Documents", icon = Icons.Filled.Description) {
                 if (creating) DocumentRows(
-                    waiting, canChange = true, busy = session.busy,
+                    waiting, canChange = true, busy = session.busy, kinds = PaperKinds,
                     onPicked = { kind, file ->
                         val item = DocItem(kind.id, file.name, file = file)
                         waiting = (if (kind.many) waiting else waiting.filter { it.kind != kind.id }) + item
                     },
                     onOpen = { viewing = it }, onRemove = { d -> waiting = waiting.filter { it !== d } }, onError = { session.message = it }
                 ) else Text("Go back to the profile to upload documents and to verify and lock them.", color = Muted2)
+            }
+            RoyalPanel("Joining (optional)", icon = Icons.Filled.CalendarMonth) {
+                RoyalDateField("Date of joining", dateJoining, { dateJoining = it }, Modifier.fillMaxWidth(), clearable = true)
             }
             Spacer(Modifier.height(8.dp))
         }

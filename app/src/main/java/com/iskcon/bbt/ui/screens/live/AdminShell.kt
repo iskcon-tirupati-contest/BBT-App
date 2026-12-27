@@ -151,6 +151,11 @@ fun AdminShell(
             delay(60_000)
             // Not while a request runs or a pack is being edited.
             if (session.busy || session.adminFullScreen) continue
+            runCatching { rows(request("/registrations", session.token)) }.getOrNull()?.let { list ->
+                val known = session.registrations.map { it.optString("id") }.toSet()
+                session.registrations = list
+                list.firstOrNull { it.optString("id") !in known }?.let { session.message = "New staff registration: ${it.optString("full_name")}. See Staff, Pending approvals" }
+            }
             val fresh = runCatching { JSONObject(request("/restocks", session.token)) }.getOrNull() ?: continue
             val had = session.restock?.let { keys(it).toSet() }
             session.restock = fresh
@@ -188,6 +193,7 @@ fun AdminShell(
                         else -> 4
                     },
                     waiting = session.restockList("pending").size + session.openTickets.size,
+                    joining = session.registrations.size,
                     onSelect = { i ->
                         session.adminTab = when (i) {
                             0 -> AdminTab.Home
@@ -210,7 +216,7 @@ fun AdminShell(
             ) {
                 AdminTopBar(adminTitle(session.adminTab), adminSubtitle(session.adminTab), !session.busy, onBack = { session.adminTab = AdminTab.Home }, onLogout = onLogout)
             }
-            if (moreSelected) MoreTabsBar(session.adminTab) { t ->
+            if (moreSelected) MoreTabsBar(session.adminTab, session.registrations.size) { t ->
                 moreDir = if (moreTabList.indexOf(t) >= moreTabList.indexOf(session.adminTab)) 1 else -1
                 session.adminTab = t
             }
@@ -288,7 +294,7 @@ private fun AnimatedContentTransitionScope<AdminTab>.moreTransition(dir: Int): C
  * that springs up, and the bar scrolls itself so the chosen tab stays in view.
  */
 @Composable
-private fun MoreTabsBar(selected: AdminTab, onSelect: (AdminTab) -> Unit) {
+private fun MoreTabsBar(selected: AdminTab, joining: Int, onSelect: (AdminTab) -> Unit) {
     val listState = rememberLazyListState()
     LaunchedEffect(selected) {
         val i = moreTabList.indexOf(selected)
@@ -301,7 +307,7 @@ private fun MoreTabsBar(selected: AdminTab, onSelect: (AdminTab) -> Unit) {
                 contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 12.dp, vertical = 8.dp),
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                items(moreTabList, key = { it.name }) { t -> MoreTabChip(adminTitle(t).substringBefore(" &").removeSuffix(" Directory"), t == selected) { onSelect(t) } }
+                items(moreTabList, key = { it.name }) { t -> MoreTabChip(adminTitle(t).substringBefore(" &").removeSuffix(" Directory") + if (t == AdminTab.Staff && joining > 0) " ($joining)" else "", t == selected) { onSelect(t) } }
             }
             Box(Modifier.fillMaxWidth().height(1.dp).background(Brush.horizontalGradient(listOf(Color.Transparent, Gold.copy(alpha = 0.7f), Color.Transparent))))
         }
@@ -387,7 +393,7 @@ private const val CENTER = 2
  * (ringed in the page colour, so it looks cut into the bar); a gold dash slides under the other items.
  */
 @Composable
-private fun AdminNavBar(selectedIndex: Int, waiting: Int, onSelect: (Int) -> Unit) {
+private fun AdminNavBar(selectedIndex: Int, waiting: Int, joining: Int, onSelect: (Int) -> Unit) {
     val lift = 26.dp
     Box(Modifier.fillMaxWidth()) {
         Surface(
@@ -418,7 +424,12 @@ private fun AdminNavBar(selectedIndex: Int, waiting: Int, onSelect: (Int) -> Uni
                                 horizontalAlignment = Alignment.CenterHorizontally,
                                 verticalArrangement = Arrangement.Center
                             ) {
-                                Icon(item.icon, contentDescription = item.label, tint = tint, modifier = Modifier.size(24.dp).graphicsLayer { scaleX = scale; scaleY = scale })
+                                Box {
+                                    Icon(item.icon, contentDescription = item.label, tint = tint, modifier = Modifier.size(24.dp).graphicsLayer { scaleX = scale; scaleY = scale })
+                                    if (joining > 0 && item === adminNavItems.last()) Box(
+                                        Modifier.align(Alignment.TopEnd).offset(x = 10.dp, y = (-5).dp).size(17.dp).clip(CircleShape).background(com.iskcon.bbt.ui.theme.Danger), contentAlignment = Alignment.Center
+                                    ) { Text("$joining", color = Color.White, style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold) }
+                                }
                                 Text(item.label, color = tint, style = MaterialTheme.typography.labelSmall, fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal, maxLines = 1)
                             }
                         }

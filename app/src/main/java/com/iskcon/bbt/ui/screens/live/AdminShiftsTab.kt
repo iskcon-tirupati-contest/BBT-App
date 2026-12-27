@@ -1003,7 +1003,7 @@ private fun PersonRow(w: JSONObject, modifier: Modifier, onClick: (() -> Unit)?,
                 Text(name, color = Navy, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text(
-                        listOf(w.optString("employee_code").takeIf { it.isNotBlank() && it != "null" }, roleLabel(w.optString("role"))).filterNotNull().joinToString(" • "),
+                        listOf(roleLabel(w.optString("role"))).joinToString(" • "),
                         color = Muted2, style = MaterialTheme.typography.bodySmall
                     )
                     if (tag != null) { Spacer(Modifier.width(6.dp)); RoyalTag(tag, Success) }

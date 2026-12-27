@@ -363,11 +363,15 @@ internal fun RoyalDialog(
     }
 }
 
-/** Avatar with a gold ring: initials on a navy disc. */
+/** Avatar with a gold ring: the person's photo, or initials on a navy disc. */
 @Composable
-internal fun RingAvatar(name: String, size: androidx.compose.ui.unit.Dp) {
+internal fun RingAvatar(name: String, size: androidx.compose.ui.unit.Dp, photo: androidx.compose.ui.graphics.ImageBitmap? = null) {
     Box(Modifier.size(size).clip(CircleShape).background(RoyalGold).padding(2.dp), contentAlignment = Alignment.Center) {
         Box(Modifier.fillMaxSize().clip(CircleShape).background(Brush.linearGradient(listOf(Navy, NavyDeep))), contentAlignment = Alignment.Center) {
+            if (photo != null) {
+                androidx.compose.foundation.Image(photo, contentDescription = "Photo of $name", contentScale = androidx.compose.ui.layout.ContentScale.Crop, modifier = Modifier.fillMaxSize())
+                return@Box
+            }
             val initials = name.trim().split(' ').filter { it.isNotBlank() }.take(2).joinToString("") { it.first().uppercase() }.ifBlank { "?" }
             Text(initials, color = GoldSoft, fontFamily = FontFamily.Serif, fontWeight = FontWeight.Bold, fontSize = (size.value * 0.36f).sp, textAlign = TextAlign.Center)
         }

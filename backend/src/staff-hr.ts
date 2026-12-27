@@ -168,6 +168,17 @@ export function mapStaffRow(r: any) {
     doc_aadhar: !!r.doc_aadhar,
     doc_reference_aadhar: !!r.doc_reference_aadhar,
     verified: !!r.verified_at,
+    photo_id: r.photo_id ?? null,
     date_of_joining: r.date_of_joining ? String(r.date_of_joining).slice(0, 10) : '',
   };
+}
+
+/** The same fields as [mapStaffRow], from a parsed profile that has no account yet. */
+export function profileRow(p: StaffProfile) {
+  return mapStaffRow({
+    full_name: p.fullName, marital_status: p.maritalStatus, dependents_count: p.dependentsCount, present_address: p.presentAddress, date_of_birth: p.dateOfBirth,
+    mobile: p.mobile, alt_mobile: p.altMobile, blood_group: p.bloodGroup, two_wheeler: p.twoWheeler, qualification: p.qualification, year_of_passing: p.yearOfPassing,
+    university: p.university, grade: p.grade, percentage: p.percentage, specialization: p.specialization, previous_company: p.previousCompany,
+    previous_designation: p.previousDesignation, work_experience: p.workExperience, date_of_resign: p.dateOfResign, references_json: p.references,
+  });
 }

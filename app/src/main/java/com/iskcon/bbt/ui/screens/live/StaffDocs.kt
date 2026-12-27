@@ -91,7 +91,7 @@ import java.io.File
 internal data class DocKind(val id: String, val label: String, val required: Boolean = false, val many: Boolean = false)
 
 internal val DocKinds = listOf(
-    DocKind("photo", "Passport photo", required = true),
+    DocKind("photo", "Photo", required = true),
     DocKind("aadhaar", "Aadhaar", required = true),
     DocKind("bank_passbook", "Bank passbook", required = true),
     DocKind("resume", "Resume"),
@@ -101,12 +101,16 @@ internal val DocKinds = listOf(
     DocKind("other", "Other papers", many = true)
 )
 
+/** Everything except the photo, which is changed by tapping the round picture. */
+internal val PaperKinds = DocKinds.filter { it.id != "photo" }
+
 /** A picked file, ready to upload. */
 internal class DocFile(val bytes: ByteArray, val name: String)
 
 /** One file in the list: on the server ([id]) or still waiting for "Create staff" ([file]). */
 internal class DocItem(val kind: String, val name: String, val id: String? = null, val file: DocFile? = null)
 
+internal const val STAFF_DOCS = "/staff/documents/"
 private const val MAX_BYTES = 2_000_000
 
 private fun docsDir(context: Context) = File(context.cacheDir, "docs").apply { mkdirs() }
@@ -215,6 +219,58 @@ internal fun rememberDocPicker(onPicked: (DocFile) -> Unit, onError: (String) ->
     )
 }
 
+/** Photos of people seen in this session, by path. Kept only in memory and cleared at logout. */
+private val staffPhotos = androidx.compose.runtime.mutableStateMapOf<String, androidx.compose.ui.graphics.ImageBitmap>()
+internal fun clearStaffPhotos() = staffPhotos.clear()
+
+/** The photo with document id [id]; null while loading or when there is none. */
+@Composable
+internal fun rememberStaffPhoto(id: String?, token: String, base: String = STAFF_DOCS): androidx.compose.ui.graphics.ImageBitmap? {
+    if (id.isNullOrBlank() || id == "null") return null
+    LaunchedEffect(id) {
+        if (staffPhotos[id] != null) return@LaunchedEffect
+        try {
+            val bytes = requestBytes(base + id, token)
+            withContext(Dispatchers.Default) { smallPhoto(bytes) }?.let { staffPhotos[id] = it }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) { } // initials stay
+    }
+    return staffPhotos[id]
+}
+
+private fun smallPhoto(bytes: ByteArray): androidx.compose.ui.graphics.ImageBitmap? {
+    val o = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+    BitmapFactory.decodeByteArray(bytes, 0, bytes.size, o)
+    var sample = 1
+    while (minOf(o.outWidth, o.outHeight) / (sample * 2) >= 320) sample *= 2
+    return BitmapFactory.decodeByteArray(bytes, 0, bytes.size, BitmapFactory.Options().apply { inSampleSize = sample })?.asImageBitmap()
+}
+
+/** Round photo that is changed by tapping it. [locked] = a tap only tells why it cannot change. */
+@Composable
+internal fun PhotoAvatar(
+    name: String, size: androidx.compose.ui.unit.Dp, photo: androidx.compose.ui.graphics.ImageBitmap?, enabled: Boolean,
+    locked: String? = null, onError: (String) -> Unit, onPicked: (DocFile) -> Unit
+) {
+    var choosing by remember { mutableStateOf(false) }
+    val picker = rememberDocPicker(onPicked = onPicked, onError = onError)
+    Box(Modifier.bouncyClick(enabled = enabled) { if (locked != null) onError(locked) else choosing = true }) {
+        RingAvatar(name, size, photo)
+        if (locked == null) Box(
+            Modifier.align(Alignment.BottomEnd).size(26.dp).clip(androidx.compose.foundation.shape.CircleShape).background(RoyalGold), contentAlignment = Alignment.Center
+        ) { Icon(Icons.Filled.CameraAlt, contentDescription = if (photo == null) "Add photo" else "Change photo", tint = NavyDeep, modifier = Modifier.size(15.dp)) }
+    }
+    if (choosing) RoyalDialog(kicker = "Photo", title = if (photo == null) "Add a photo" else "Change the photo", onDismiss = { choosing = false }) {
+        CoverOption(Icons.Filled.CameraAlt, "Take a photo", "Face in the middle, in good light", Navy) { choosing = false; picker.camera() }
+        CoverOption(Icons.Filled.PhotoLibrary, "Choose from gallery", "A picture saved on this phone", Navy) { choosing = false; picker.gallery() }
+    }
+}
+
+/** A photo that waits for "Create staff". */
+@Composable
+internal fun rememberPicked(file: DocFile?): androidx.compose.ui.graphics.ImageBitmap? = remember(file) { file?.let { smallPhoto(it.bytes) } }
+
 /** The list of document kinds with their files. [canChange] false = locked: files can only be opened. */
 @Composable
 internal fun DocumentRows(
@@ -307,13 +363,13 @@ internal fun ServerDocuments(
 
 /** Full-screen view of a photo (pinch to zoom) or the pages of a PDF. */
 @Composable
-internal fun DocViewer(doc: DocItem, token: String, onClose: () -> Unit) {
+internal fun DocViewer(doc: DocItem, token: String, base: String = STAFF_DOCS, onClose: () -> Unit) {
     val context = LocalContext.current
     var pages by remember { mutableStateOf<List<Bitmap>?>(null) }
     var error by remember { mutableStateOf("") }
     LaunchedEffect(doc) {
         try {
-            val bytes = doc.file?.bytes ?: requestBytes("/staff/documents/${doc.id}", token)
+            val bytes = doc.file?.bytes ?: requestBytes(base + doc.id, token)
             pages = withContext(Dispatchers.IO) {
                 if (bytes.size > 5 && String(bytes, 0, 5, Charsets.ISO_8859_1) == "%PDF-") renderPdf(context, bytes)
                 else listOfNotNull(BitmapFactory.decodeByteArray(bytes, 0, bytes.size))

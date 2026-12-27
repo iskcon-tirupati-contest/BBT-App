@@ -291,7 +291,7 @@ private fun AccountCard(session: LiveSession, onLogout: () -> Unit) {
             Column(Modifier.weight(1f)) {
                 Text(session.displayName.ifBlank { session.username }, style = MaterialTheme.typography.titleMedium, color = Navy)
                 Muted(
-                    listOf(roleLabel(session.role), session.employeeCode.takeIf { it.isNotBlank() }?.let { "Code $it" })
+                    listOf(roleLabel(session.role))
                         .filterNotNull().joinToString(" • ")
                 )
             }

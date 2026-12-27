@@ -87,6 +87,7 @@ export async function goLiveReset(databaseUrl: string, confirm: boolean, photoDi
         await c.query('ROLLBACK TO SAVEPOINT s');
         await c.query("UPDATE staff SET active = false, username = username || '_removed_' || substr(md5(random()::text), 1, 6) WHERE id = $1", [s.id]);
         await c.query('DELETE FROM sessions WHERE staff_id = $1', [s.id]);
+        await c.query('UPDATE staff_profiles SET mobile = NULL WHERE staff_id = $1', [s.id]); // free for the real person
       }
     }
 

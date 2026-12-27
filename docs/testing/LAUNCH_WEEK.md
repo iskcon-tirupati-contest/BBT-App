@@ -78,6 +78,20 @@ Run these after the release that contains migration 022, then continue with 1.5.
 | 1.30 | Staff | Same, but tap Copy code and go back to the app | The code is filled and logs in |
 | 1.31 | Staff | Type a wrong code | "Wrong code. 4 tries left" |
 
+## Staff form and registration page (27 Dec, migration 023)
+
+| # | Who | Do this | Must happen |
+|---|---|---|---|
+| 1.32 | Admin | Add staff: only username, password, role, full name, mobile | Created. No employee code and no "Works at" anywhere; date of joining is last and optional |
+| 1.33 | Admin | Add another person with the same mobile | Refused, with the name of the person who has it. Also when that account is inactive |
+| 1.34 | Staff | My profile: change the mobile to a number someone else has | "Another staff member already uses this mobile number" |
+| 1.35 | Admin, staff | Tap the round photo in Add staff, the staff profile and My profile | Camera or gallery opens, and the photo shows in the circle and in the staff list |
+| 1.36 | New person | Open krishnacontest.org/staff_registration, confirm the number, fill the form, send | "Your form is sent" |
+| 1.37 | Admin | Wait up to a minute in the app | WhatsApp message, a message in the app, a red number on More and a card on Home |
+| 1.38 | Admin | Staff, Pending approvals: open the person, check papers, choose a role, Approve | Account made, person gets a WhatsApp message |
+| 1.39 | New person | Log in with the username and their own password, then by Mobile number | Both work, and the profile is verified and locked |
+| 1.40 | Admin | Decline another registration with a reason | It leaves the list; the person sees the reason on the page and can send again |
+
 ## Before Friday (do not forget)
 - [ ] Turn the stall distance check back on (`checkFence` in `backend/src/attendance.ts`) and pin every real stall.
 - [ ] Every real seller has a login and the final build. Add their Gmail addresses to Play internal testing: production review can take days.
@@ -85,8 +99,8 @@ Run these after the release that contains migration 022, then continue with 1.5.
 - [ ] Database backup, go-live reset (dry run first), then count the opening stock at real stalls.
 - [ ] Real shifts allocated for Friday.
 - [x] Mobile login: codes by WhatsApp through Exotel.
-- [ ] Every real staff member has a 10-digit mobile number of their own (one number on two active accounts gets no code).
-- [ ] Play Console, Data safety: declare staff photos, ID documents and mobile number (login code by WhatsApp) before the next upload.
+- [ ] Every real staff member has a 10-digit mobile number of their own (the app refuses a number that is already used).
+- [ ] Play Console, Data safety: declare staff photos, ID documents, mobile number (login code by WhatsApp) and the registration page before the next upload.
 - [x] Staff documents folder is part of the server backup.
 - [x] A daily copy of the backup outside the server (this computer).
 - [ ] Copy `/home/radha/bbt-backups` and other important files to a USB disk before changing the Windows partitions.

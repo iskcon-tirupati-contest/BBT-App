@@ -8,17 +8,17 @@ import { join } from 'node:path';
 import type { PoolClient } from 'pg';
 import { admin, auth, operation, pool, str, uuid, verify, hash, password } from './core';
 import { STAFF_PROFILE_COLS, StaffProfile, mapStaffRow, parseStaffProfile, upsertStaffProfile } from './staff-hr';
-import { MOBILE_SQL, mobile10 } from './login-otp';
+import { freeMobile } from './login-otp';
 
 /** Private folder, beside the shift photos so a deploy never touches it. */
 export const DOC_DIR = process.env.DOC_DIR || (process.env.PHOTO_DIR ? process.env.PHOTO_DIR.replace(/\/+$/, '') + '-documents' : join(process.cwd(), 'uploads', 'documents'));
 const MAX_DOC = 2_000_000;
 /** Kinds that may have several files; the others keep one, and a new upload replaces it. */
-const MANY = new Set(['certificate', 'experience', 'reference_aadhaar', 'other']);
-const MAX_MANY = 6;
+export const MANY = new Set(['certificate', 'experience', 'reference_aadhaar', 'other']);
+export const MAX_MANY = 6;
 const KINDS = ['photo', 'aadhaar', 'bank_passbook', 'resume', 'certificate', 'experience', 'reference_aadhaar', 'other'];
 /** The old "paper received" ticks that follow the uploaded file. */
-const TICK: Record<string, string> = { photo: 'has_passport_photo', aadhaar: 'doc_aadhar', bank_passbook: 'doc_bank_passbook', resume: 'doc_resume', reference_aadhaar: 'doc_reference_aadhar' };
+export const TICK: Record<string, string> = { photo: 'has_passport_photo', aadhaar: 'doc_aadhar', bank_passbook: 'doc_bank_passbook', resume: 'doc_resume', reference_aadhaar: 'doc_reference_aadhar' };
 
 /** What a person may change about themselves. Role, workplace, employee code, joining date and pay stay with the admin. */
 const OPEN: (keyof StaffProfile)[] = ['maritalStatus', 'dependentsCount', 'presentAddress', 'altMobile', 'bloodGroup', 'twoWheeler'];
@@ -31,6 +31,30 @@ function sniff(buf: Buffer): string | null {
   if (buf.subarray(0, 8).equals(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]))) return 'image/png';
   if (buf.subarray(0, 5).toString('latin1') === '%PDF-') return 'application/pdf';
   return null;
+}
+/** Checks an uploaded file {kind, file: base64, name?}. */
+export function readUpload(b: any): { buf: Buffer; mime: string; name: string | null } {
+  if (!KINDS.includes(b?.kind)) throw new BadRequestException('Unknown kind of document');
+  if (typeof b.file !== 'string' || !b.file) throw new BadRequestException('Choose a file');
+  const buf = Buffer.from(b.file.replace(/^data:[\w/+.-]+;base64,/, ''), 'base64');
+  if (buf.length > MAX_DOC) throw new BadRequestException('The file is too large (2 MB at most)');
+  const mime = sniff(buf);
+  if (!mime) throw new BadRequestException('Only photos (JPG, PNG) and PDF files can be uploaded');
+  if (b.kind === 'photo' && mime === 'application/pdf') throw new BadRequestException('The passport photo must be a picture');
+  return { buf, mime, name: b.name ? str(String(b.name).replace(/[\\/\x00-\x1f]/g, ' ').slice(-120), 120) : null };
+}
+export function saveDocFile(id: string, buf: Buffer) {
+  mkdirSync(DOC_DIR, { recursive: true, mode: 0o700 });
+  writeFileSync(join(DOC_DIR, id), buf, { mode: 0o600 });
+}
+/** Sends the file to a reader who was already checked. */
+export function sendDocFile(res: any, id: string, mime: string) {
+  const f = join(DOC_DIR, id);
+  if (!existsSync(f)) throw new NotFoundException('File missing');
+  res.setHeader('Content-Type', mime);
+  res.setHeader('Cache-Control', 'private, no-store');
+  res.setHeader('X-Content-Type-Options', 'nosniff');
+  res.send(readFileSync(f));
 }
 export function removeDocFile(id: string, dir = DOC_DIR) {
   const f = join(dir, id);
@@ -97,11 +121,7 @@ export class StaffSelfApi {
       }
       if (!next.fullName) throw new BadRequestException('Full name is required');
       if (next.mobile !== cur.mobile) {
-        const mobile = mobile10(next.mobile);
-        if (!mobile) throw new BadRequestException('Enter a 10-digit mobile number');
-        const taken = await c.query(`SELECT 1 FROM staff s JOIN staff_profiles p ON p.staff_id=s.id WHERE s.active AND s.id<>$1 AND ${MOBILE_SQL}=$2`, [a.id, mobile]);
-        if (taken.rowCount) throw new ConflictException('Another staff member already uses this mobile number');
-        next.mobile = mobile;
+        next.mobile = await freeMobile(c, next.mobile, a.id, a.role === 'super_admin');
       }
       // Both can be used to log in, so an unlocked phone must not be enough to take over the admin account.
       if (a.role === 'super_admin' && (next.mobile !== cur.mobile || newPassword !== undefined)) {
@@ -145,14 +165,7 @@ export class StaffSelfApi {
     const a = await auth(h);
     const staffId = b.staffId ? uuid(b.staffId) : a.id;
     if (staffId !== a.id) admin(a);
-    if (!KINDS.includes(b.kind)) throw new BadRequestException('Unknown kind of document');
-    if (typeof b.file !== 'string' || !b.file) throw new BadRequestException('Choose a file');
-    const buf = Buffer.from(b.file.replace(/^data:[\w/+.-]+;base64,/, ''), 'base64');
-    if (buf.length > MAX_DOC) throw new BadRequestException('The file is too large (2 MB at most)');
-    const mime = sniff(buf);
-    if (!mime) throw new BadRequestException('Only photos (JPG, PNG) and PDF files can be uploaded');
-    if (b.kind === 'photo' && mime === 'application/pdf') throw new BadRequestException('The passport photo must be a picture');
-    const name = b.name ? str(String(b.name).replace(/[\\/\x00-\x1f]/g, ' ').slice(-120), 120) : null;
+    const { buf, mime, name } = readUpload(b);
     const body = { ...b, file: undefined, fileLen: b.file.length };
     const docId = randomUUID();
     let replaced: string[] = [], wrote = false;
@@ -166,9 +179,8 @@ export class StaffSelfApi {
         } else replaced = (await c.query('DELETE FROM staff_documents WHERE staff_id=$1 AND kind=$2 RETURNING id', [staffId, b.kind])).rows.map(x => x.id);
         await c.query('INSERT INTO staff_documents(id,staff_id,kind,mime,size_bytes,file_name,uploaded_by) VALUES($1,$2,$3,$4,$5,$6,$7)', [docId, staffId, b.kind, mime, buf.length, name, a.id]);
         if (TICK[b.kind]) await c.query(`UPDATE staff_profiles SET ${TICK[b.kind]}=true WHERE staff_id=$1`, [staffId]);
-        mkdirSync(DOC_DIR, { recursive: true, mode: 0o700 });
         wrote = true;
-        writeFileSync(join(DOC_DIR, docId), buf, { mode: 0o600 });
+        saveDocFile(docId, buf);
         return { id, documentId: docId };
       });
       for (const old of replaced) removeDocFile(old);
@@ -203,11 +215,6 @@ export class StaffSelfApi {
     const d = (await pool.query('SELECT staff_id, mime FROM staff_documents WHERE id=$1', [id])).rows[0];
     if (!d) throw new NotFoundException('Unknown document');
     if (d.staff_id !== a.id && a.role !== 'super_admin') throw new ForbiddenException();
-    const f = join(DOC_DIR, id);
-    if (!existsSync(f)) throw new NotFoundException('File missing');
-    res.setHeader('Content-Type', d.mime);
-    res.setHeader('Cache-Control', 'private, no-store');
-    res.setHeader('X-Content-Type-Options', 'nosniff');
-    res.send(readFileSync(f));
+    sendDocFile(res, id, d.mime);
   }
 }

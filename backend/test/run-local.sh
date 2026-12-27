@@ -43,7 +43,7 @@ export SMS_PORT="${SMS_PORT:-4298}"
 # EMI floor is ₹3,000 in production; tests use ₹100 so a single SSR line qualifies.
 RAZORPAY_KEY_ID="rzp_test_fake" RAZORPAY_KEY_SECRET="fake_secret" RAZORPAY_API_URL="http://127.0.0.1:$RZP_PORT" \
 EXOTEL_API_BASE_URL="http://127.0.0.1:$SMS_PORT" EXOTEL_ACCOUNT_SID="acc" EXOTEL_API_KEY="key" EXOTEL_API_TOKEN="fake_token" \
-EXOTEL_WA_FROM="+910000000000" EXOTEL_OTP_TEMPLATE="bbt_login_code" \
+EXOTEL_WA_FROM="+910000000000" EXOTEL_OTP_TEMPLATE="bbt_login_code" EXOTEL_STAFF_NEW_TEMPLATE="bbt_staff_new" EXOTEL_STAFF_OK_TEMPLATE="bbt_staff_approved" \
 EMI_MIN_PAISE=10000 ATTENDANCE_SWEEP=off PHOTO_DIR="$WORK/photos" BBT_TEST=1 \
 PORT="$API_PORT" node dist/main.js >"$WORK/api.log" 2>&1 &
 API_PID=$!
