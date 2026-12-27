@@ -83,6 +83,11 @@ Razorpay and the customer's bank under their own privacy policies; we never see 
 <p>The camera is used to scan book barcodes (read on the phone, never stored or sent), to photograph a document the staff member chooses to upload and, for staff, to take one photo when opening and one when closing a shift. Those shift photos carry the date, time, stall and GPS position, are stored on our server and are visible only to the temple administration, auditors and the stall manager, to confirm attendance at the stall.</p>
 <h3>Location</h3>
 <p>Staff phones share their GPS position only at the moment of opening or closing a shift, to confirm they are at the stall. The app does not track location in the background or at any other time.</p>
+<h3>Notifications</h3>
+<p>If a staff member allows notifications, the app sends short work messages to their phone, such as a new shift, a reminder, books sent to the stall or a request
+waiting for approval. They are delivered through Google's Firebase Cloud Messaging. For this we store an identifier of the app on that phone, linked to the login;
+it is removed when the person logs out. A message can contain the names of stalls and staff members, but no customer data, password or document. Notifications can be
+turned off at any time in the phone settings. The same messages stay in the app for 60 days.</p>
 <h3>Crash reports</h3>
 <p>If the app crashes or hits an unexpected error, it sends a technical report (the error, the screen, app version, phone model and Android version, and the signed-in staff account) so we can fix the problem. It contains no customer data.</p>
 <h3>Receipts</h3>
@@ -93,7 +98,7 @@ sale details listed above and the customer's name if it was given. It is sent on
 <h3>How we use and share information</h3>
 <p>Information is used only to run book distribution: recording sales, managing stock, closing shifts, preventing fraud, and staff incentives.
 We do not sell information or use it for advertising. We share it only with service providers who help us run the service (cloud hosting, and
-Razorpay for UPI payments, and Exotel and WhatsApp for login codes and registration messages), or when required by law.</p>
+Razorpay for UPI payments, Exotel and WhatsApp for login codes and registration messages, and Google Firebase for notifications), or when required by law.</p>
 <h3>Security and retention</h3>
 <p>All traffic between the app and the server is encrypted (HTTPS). Access is limited by role, sessions expire automatically, and the database is
 backed up daily. Sales and stock records are kept as long as required for accounting and legal purposes. Staff accounts are deactivated when

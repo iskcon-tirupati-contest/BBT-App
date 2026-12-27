@@ -11,6 +11,7 @@ import { createHmac, timingSafeEqual } from 'node:crypto';
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { pool, uuid, str, auth, admin, operation, move, tx, num } from './core';
+import { onlineOrderPaid } from './notifications';
 import type { Actor, PoolClient } from './core';
 import { rzp, rzpKey, rzpSecret, razorpayEnabled, razorpayMode } from './checkout';
 
@@ -120,6 +121,7 @@ export async function settleShopByRazorpayOrder(rzpOrderId: string, pay: { id: s
     const o = (await c.query('SELECT * FROM shop_orders WHERE razorpay_order_id=$1 FOR UPDATE', [rzpOrderId])).rows[0];
     if (!o) return false;
     await settle(c, o, pay);
+    if (o.status !== 'needs_review' && !o.stock_taken && !o.paid_at) await onlineOrderPaid(c, o.id);
     return true;
   });
 }

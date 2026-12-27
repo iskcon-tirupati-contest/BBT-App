@@ -23,10 +23,11 @@ import { ClientErrorsApi } from './client-errors';
 import { BooksApi } from './books';
 import { ShopApi } from './shop';
 import { PurchasingApi } from './purchasing';
+import { NotificationsApi, startNotifier } from './notifications';
 import { pool, hash, uuid, str, qty, day, password, verify, auth, admin, access, assertLocationAccess, tx, operation, location, move, money, lockedShift, equalCredit, num } from './core';
 import type { Actor } from './core';
 // Route order matters: OnboardingApi (barcodes/coverage) must come before CheckoutApi (barcodes/:code).
-@Module({controllers:[CoreApi,SellingApi,ImportsApi,InventoryApi,RestockApi,SalesApi,AfterSalesApi,OnboardingApi,CheckoutApi,PoliciesApi,LoginOtpApi,StaffSelfApi,StaffRegistrationApi,StaffInsightsApi,AttendanceApi,PayrollApi,ClientErrorsApi,BooksApi,ShopApi,PurchasingApi]}) class AppModule{}
+@Module({controllers:[CoreApi,SellingApi,ImportsApi,InventoryApi,RestockApi,SalesApi,AfterSalesApi,OnboardingApi,CheckoutApi,PoliciesApi,LoginOtpApi,StaffSelfApi,StaffRegistrationApi,StaffInsightsApi,AttendanceApi,PayrollApi,ClientErrorsApi,BooksApi,ShopApi,PurchasingApi,NotificationsApi]}) class AppModule{}
 const loginLimits=new Map<string,{count:number,until:number}>();
 const LOGIN_LIMIT_MAX_KEYS=5000;
 function clientIp(req:any):string{
@@ -53,7 +54,7 @@ function touchLoginLimit(key:string,now:number){
 async function bootstrap(){if(!process.env.DATABASE_URL)throw new Error('DATABASE_URL required');const app=await NestFactory.create(AppModule,{rawBody:true});(app as any).useBodyParser('json',{limit:'3mb'});app.use((req:any,res:any,next:any)=>{if(['/auth/login','/auth/otp/send','/auth/otp/verify'].includes(req.path)&&req.method==='POST'&&process.env.BBT_TEST!=='1'){const now=Date.now();const state=touchLoginLimit(clientIp(req),now);if(state.count>30){res.status(429).json({message:'Too many login attempts; retry in one minute'});return;}}next();});
   // The registration page is public: 40 requests a minute per address, counted apart from logins.
   app.use('/registration',(req:any,res:any,next:any)=>{if(process.env.BBT_TEST!=='1'&&touchLoginLimit('reg:'+clientIp(req),Date.now()).count>40){res.status(429).json({message:'Too many tries. Please wait one minute'});return;}next();});
-  app.enableShutdownHooks();await app.listen(Number(process.env.PORT||4000),'127.0.0.1');startAttendanceSweeper();startPayrollScheduler();
+  app.enableShutdownHooks();await app.listen(Number(process.env.PORT||4000),'127.0.0.1');startAttendanceSweeper();startPayrollScheduler();startNotifier();
   // Go-live guard: say loudly which payment mode the server is in, and why if Razorpay is off.
   const mode=razorpayMode(),key=process.env.RAZORPAY_KEY_ID||'';
   if(mode==='off'&&key.startsWith('rzp_test_'))console.warn('[payments] Razorpay OFF: test keys on a production server. Set live keys, or RAZORPAY_ALLOW_TEST=true for a trial.');

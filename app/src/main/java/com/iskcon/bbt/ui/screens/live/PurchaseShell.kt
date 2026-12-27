@@ -69,7 +69,7 @@ fun PurchaseShell(
                         Text(salutation(session.displayName.ifBlank { session.username }), color = Color.White, style = MaterialTheme.typography.titleLarge, fontFamily = FontFamily.Serif, fontWeight = FontWeight.SemiBold, maxLines = 1)
                         Text("BBT admin • buying books", color = GoldSoft, style = MaterialTheme.typography.bodySmall, maxLines = 1)
                     }
-                    LotusEmblem(Modifier.size(24.dp))
+                    NotificationBell(session)
                     IconButton(enabled = !session.busy, onClick = { session.message = ""; session.showMyProfile = true }) {
                         Icon(Icons.Filled.Person, contentDescription = "My profile", tint = GoldSoft)
                     }

@@ -7,6 +7,7 @@ import { existsSync, mkdirSync, readFileSync, unlinkSync, writeFileSync } from '
 import { join } from 'node:path';
 import type { PoolClient } from 'pg';
 import { admin, auth, operation, pool, str, uuid, verify, hash, password } from './core';
+import { profileLockChanged } from './notifications';
 import { STAFF_PROFILE_COLS, StaffProfile, mapStaffRow, parseStaffProfile, upsertStaffProfile } from './staff-hr';
 import { freeMobile } from './login-otp';
 
@@ -155,6 +156,7 @@ export class StaffSelfApi {
       if (!(await c.query("SELECT 1 FROM staff WHERE id=$1 AND role<>'super_admin'", [staffId])).rowCount) throw new BadRequestException('Invalid employee');
       await lockProfile(c, staffId);
       await c.query('UPDATE staff_profiles SET verified_at=CASE WHEN $2 THEN now() END, verified_by=CASE WHEN $2 THEN $3::uuid END WHERE staff_id=$1', [staffId, b.verified, a.id]);
+      await profileLockChanged(c, a.id, staffId, b.verified);
       return { id, staffId, verified: b.verified };
     });
   }

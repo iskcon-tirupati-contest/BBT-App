@@ -1,4 +1,5 @@
 // Accounts, locations, catalogue, staff, stock, transfers, shifts and QR codes (moved from main.ts).
+import { shiftMembersChanged, transferSent } from './notifications';
 import { Body, Controller, Get, Post, Headers, HttpException, BadRequestException, UnauthorizedException, ForbiddenException, ConflictException, ServiceUnavailableException, Query, Param, NotFoundException } from '@nestjs/common';
 import { pool, hash, uuid, str, qty, day, password, verify, auth, admin, access, assertLocationAccess, tx, operation, location, move, money, lockedShift, equalCredit, num } from './core';
 import type { Actor, PoolClient } from './core';
@@ -16,7 +17,8 @@ async function freeCode(c: PoolClient, code: string | null) {
 function istToday(): string { return new Date(Date.now() + 19800000).toISOString().slice(0, 10); }
 const PAST_LOCKED = 'Past dates are locked: allocation can only be changed for today or later';
 
-async function replaceShiftMembers(c: PoolClient, shift: { id: string; status: string; rate_bps?: number | null }, staffIds: string[]) {
+async function replaceShiftMembers(c: PoolClient, shift: { id: string; status: string; rate_bps?: number | null }, staffIds: string[], by: string) {
+  const before = (await c.query('SELECT staff_id FROM shift_members WHERE shift_id=$1', [shift.id])).rows.map(r => r.staff_id);
   const removed = (await c.query('SELECT staff_id FROM shift_members WHERE shift_id=$1 AND NOT (staff_id = ANY($2::uuid[]))', [shift.id, staffIds])).rows.map(r => r.staff_id);
   if (removed.length && (await c.query('SELECT 1 FROM shift_attendance WHERE shift_id=$1 AND staff_id = ANY($2::uuid[])', [shift.id, removed])).rowCount)
     throw new ConflictException('Someone you removed has already opened this shift; they can\'t be taken off it');
@@ -34,6 +36,7 @@ async function replaceShiftMembers(c: PoolClient, shift: { id: string; status: s
       [shift.id, fallback]
     );
   }
+  await shiftMembersChanged(c, by, shift.id, before, staffIds);
 }
 
 @Controller()
@@ -86,7 +89,7 @@ export class CoreApi {
       FROM stock s JOIN books b ON b.id=s.book_id
       WHERE $2 IN ('super_admin','auditor') OR EXISTS(SELECT 1 FROM staff_locations x WHERE x.location_id=s.location_id AND x.staff_id=$1)`,[a.id,a.role])).rows;}
  @Post('receipts') async receipt(@Headers('authorization') h:string,@Body() b:any){const a=await auth(h),l=uuid(b.locationId),book=uuid(b.bookId),q=qty(b.quantity);return operation(a,b,'receipt',async(c,id)=>{await access(c,a,l,['godown_manager']);await location(c,l,'godown');await move(c,a,l,book,q,'receipt',id);return {id};});}
- @Post('transfers') async dispatch(@Headers('authorization') h:string,@Body() b:any){const a=await auth(h),s=uuid(b.sourceId),d=uuid(b.destinationId),book=uuid(b.bookId),q=qty(b.quantity);return operation(a,b,'dispatch',async(c,id)=>{await access(c,a,s,['godown_manager']);await location(c,s,'godown');await location(c,d,'stall');await c.query('INSERT INTO transfers(id,source_id,destination_id,created_by) VALUES($1,$2,$3,$4)',[id,s,d,a.id]);await c.query('INSERT INTO transfer_lines(transfer_id,book_id,dispatched) VALUES($1,$2,$3)',[id,book,q]);await move(c,a,s,book,-q,'dispatch',id);return {id};});}
+ @Post('transfers') async dispatch(@Headers('authorization') h:string,@Body() b:any){const a=await auth(h),s=uuid(b.sourceId),d=uuid(b.destinationId),book=uuid(b.bookId),q=qty(b.quantity);return operation(a,b,'dispatch',async(c,id)=>{await access(c,a,s,['godown_manager']);await location(c,s,'godown');await location(c,d,'stall');await c.query('INSERT INTO transfers(id,source_id,destination_id,created_by) VALUES($1,$2,$3,$4)',[id,s,d,a.id]);await c.query('INSERT INTO transfer_lines(transfer_id,book_id,dispatched) VALUES($1,$2,$3)',[id,book,q]);await move(c,a,s,book,-q,'dispatch',id);await transferSent(c,a.id,id);return {id};});}
  @Get('staff') async listStaff(@Headers('authorization') h:string){const a=await auth(h);if(!['super_admin','stall_manager','auditor'].includes(a.role))throw new ForbiddenException();const rows=(await pool.query(`SELECT s.id,s.username,s.display_name,s.employee_code,s.role,s.active,
       CASE WHEN $2 IN ('super_admin','auditor') THEN s.incentive_rate_bps ELSE NULL END AS incentive_rate_bps,
       ARRAY(SELECT location_id FROM staff_locations WHERE staff_id=s.id) AS location_ids,
@@ -106,7 +109,7 @@ export class CoreApi {
     ORDER BY starts_at DESC LIMIT 500`,[a.id,a.role])).rows;}
  @Post('shifts') async schedule(@Headers('authorization') h:string,@Body() b:any){const a=await auth(h),l=uuid(b.locationId);const start=str(b.startsAt),end=str(b.endsAt),day=str(b.businessDate);if(!/^\d{4}-\d{2}-\d{2}$/.test(day)||!Number.isFinite(Date.parse(start))||!Number.isFinite(Date.parse(end))||Date.parse(end)<=Date.parse(start)||!/(Z|[+-]\d\d:\d\d)$/.test(start)||!/(Z|[+-]\d\d:\d\d)$/.test(end))throw new BadRequestException('Invalid shift times');return operation(a,b,'schedule',async(c,id)=>{await access(c,a,l,['stall_manager']);await location(c,l,'stall');await c.query('SELECT id FROM locations WHERE id=$1 FOR UPDATE',[l]);if((await c.query('SELECT 1 FROM daily_closings WHERE location_id=$1 AND business_date=$2',[l,day])).rowCount)throw new ConflictException('Day closed');if((await c.query("SELECT 1 FROM shifts WHERE location_id=$1 AND status<>'cancelled' AND starts_at<$3 AND ends_at>$2",[l,start,end])).rowCount)throw new ConflictException('Overlapping shift');await c.query('INSERT INTO shifts(id,location_id,business_date,starts_at,ends_at) VALUES($1,$2,$3,$4,$5)',[id,l,day,start,end]);return {id};});}
  /** Replace shift members; allowed on scheduled and open shifts for emergency reassignment. */
- @Post('shifts/members') async members(@Headers('authorization') h:string,@Body() b:any){const a=await auth(h),sid=uuid(b.shiftId);if(!Array.isArray(b.staffIds)||b.staffIds.length>100)throw new BadRequestException();const ids=[...new Set<string>((b.staffIds as any[]).map(uuid))];return operation(a,b,'members',async(c,id)=>{const s=await lockedShift(c,a,sid);if(s.status!=='scheduled'&&s.status!=='open')throw new ConflictException('Membership locked');if((await c.query("SELECT 1 FROM shifts WHERE id=$1 AND business_date<(now() AT TIME ZONE 'Asia/Kolkata')::date",[sid])).rowCount)throw new ConflictException(PAST_LOCKED);await replaceShiftMembers(c,s,ids);return {id,shiftId:sid,staffIds:ids};});}
+ @Post('shifts/members') async members(@Headers('authorization') h:string,@Body() b:any){const a=await auth(h),sid=uuid(b.shiftId);if(!Array.isArray(b.staffIds)||b.staffIds.length>100)throw new BadRequestException();const ids=[...new Set<string>((b.staffIds as any[]).map(uuid))];return operation(a,b,'members',async(c,id)=>{const s=await lockedShift(c,a,sid);if(s.status!=='scheduled'&&s.status!=='open')throw new ConflictException('Membership locked');if((await c.query("SELECT 1 FROM shifts WHERE id=$1 AND business_date<(now() AT TIME ZONE 'Asia/Kolkata')::date",[sid])).rowCount)throw new ConflictException(PAST_LOCKED);await replaceShiftMembers(c,s,ids,a.id);return {id,shiftId:sid,staffIds:ids};});}
  /** One-shot allocate: grant stall ACL, create shift if needed, set members. */
  @Post('shifts/allocate') async allocate(@Headers('authorization') h:string,@Body() b:any){
    const a=await auth(h),l=uuid(b.locationId);
@@ -149,7 +152,7 @@ export class CoreApi {
        )).rows;
        if(clash.length)throw new ConflictException(`Already allocated: ${clash.map((r:any)=>r.username).join(', ')}`);
      }
-     await replaceShiftMembers(c,shift,ids);
+     await replaceShiftMembers(c,shift,ids,a.id);
      const members=(await c.query(
        `SELECT ARRAY(SELECT staff_id FROM shift_members WHERE shift_id=$1) AS member_ids,
                ARRAY(SELECT COALESCE(p.full_name,w.display_name,w.username) FROM shift_members m JOIN staff w ON w.id=m.staff_id LEFT JOIN staff_profiles p ON p.staff_id=w.id WHERE m.shift_id=$1 ORDER BY COALESCE(p.full_name,w.display_name,w.username)) AS member_names,

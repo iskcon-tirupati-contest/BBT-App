@@ -198,10 +198,10 @@ fun AdminShiftsTab(
     var packing by remember { mutableStateOf<String?>(null) }
     var lastPacking by remember { mutableStateOf<String?>(null) }
     if (packing != null) lastPacking = packing
-    LaunchedEffect(session.showRestock) { if (session.showRestock) { view = AllocView.Restock; session.showRestock = false } }
     var showPicker by remember { mutableStateOf(false) }
     var detailStallId by remember { mutableStateOf<String?>(null) }
     var plan by remember { mutableStateOf<Pair<String, List<PlanItem>>?>(null) }
+    LaunchedEffect(session.showRestock) { if (session.showRestock) { view = AllocView.Restock; detailStallId = null; session.showRestock = false } }
     var celebrate by remember { mutableStateOf(false) }
     /** Keeps the stall shown while the detail screen slides out. */
     var lastDetail by remember { mutableStateOf<String?>(null) }

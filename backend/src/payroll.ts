@@ -11,6 +11,7 @@
 //              midnight on the 1st), or by the admin. Regenerating keeps payslips already marked paid.
 import { Body, Controller, Get, Post, Headers, Param, Query, BadRequestException, ConflictException, ForbiddenException, NotFoundException } from '@nestjs/common';
 import { pool, auth, admin, uuid, operation, num } from './core';
+import { salaryPaid } from './notifications';
 import type { Actor, PoolClient } from './core';
 import { SHIFT_MONEY_SQL } from './shared';
 
@@ -289,8 +290,9 @@ export class PayrollApi {
       const run = (await c.query("SELECT id FROM payroll_runs WHERE month = to_date($1, 'YYYY-MM')", [month])).rows[0];
       if (!run) throw new ConflictException('Generate payslips first');
       const r = pay
-        ? await c.query('UPDATE payslips SET paid_at=now(), paid_by=$3 WHERE run_id=$1 AND staff_id = ANY($2::uuid[]) AND paid_at IS NULL', [run.id, ids, a.id])
+        ? await c.query('UPDATE payslips SET paid_at=now(), paid_by=$3 WHERE run_id=$1 AND staff_id = ANY($2::uuid[]) AND paid_at IS NULL RETURNING staff_id', [run.id, ids, a.id])
         : await c.query('UPDATE payslips SET paid_at=NULL, paid_by=NULL WHERE run_id=$1 AND staff_id = ANY($2::uuid[])', [run.id, ids]);
+      if (pay) await salaryPaid(c, a.id, r.rows.map(x => x.staff_id), month);
       return { id, updated: r.rowCount };
     });
   }

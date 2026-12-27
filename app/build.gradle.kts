@@ -1,3 +1,4 @@
+import groovy.json.JsonSlurper
 import java.util.Properties
 
 plugins {
@@ -33,6 +34,17 @@ android {
             resValue("string", "app_name", "BBT Application")
             buildConfigField("String", "API_BASE", "\"https://api.krishnacontest.org\"")
             buildConfigField("String", "ENV", "\"prod\"")
+            // Phone notifications: the values Firebase reads at start. Without the file the app works, only without them.
+            val firebase = file("google-services.json")
+            if (firebase.exists()) {
+                val json = JsonSlurper().parse(firebase) as Map<*, *>
+                val project = json["project_info"] as Map<*, *>
+                val client = (json["client"] as List<*>).first() as Map<*, *>
+                resValue("string", "project_id", project["project_id"] as String)
+                resValue("string", "gcm_defaultSenderId", project["project_number"] as String)
+                resValue("string", "google_app_id", (client["client_info"] as Map<*, *>)["mobilesdk_app_id"] as String)
+                resValue("string", "google_api_key", ((client["api_key"] as List<*>).first() as Map<*, *>)["current_key"] as String)
+            } else logger.warn("app/google-services.json is missing: this build has no phone notifications")
         }
         create("staging") {
             dimension = "env"
@@ -110,6 +122,9 @@ dependencies {
     implementation("androidx.camera:camera-lifecycle:1.4.1")
     implementation("androidx.camera:camera-view:1.4.1")
     implementation("com.google.android.gms:play-services-mlkit-barcode-scanning:18.3.1")
+
+    // Phone notifications (Push.kt).
+    implementation("com.google.firebase:firebase-messaging:24.1.2")
 
     testImplementation(libs.junit)
     androidTestImplementation(libs.androidx.junit)

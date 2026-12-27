@@ -6,6 +6,7 @@
 import { Body, Controller, Get, Post, Headers, BadRequestException, ConflictException, ForbiddenException, NotFoundException } from '@nestjs/common';
 import { pool, uuid, str, qty, auth, admin, access, location, operation, move, num } from './core';
 import type { PoolClient } from './core';
+import { ticketResolved, transferDone, transferSent } from './notifications';
 
 /** Net copies that left the stall by selling: sales (with free items), minus voids and returned books. */
 const SOLD_KINDS = "('sale','sale_void','sale_return')";
@@ -87,6 +88,7 @@ export class RestockApi {
         await move(c, a, src, l.book, -l.q, 'dispatch', id);
       }
       await c.query("UPDATE restocks SET status='packed', transfer_id=$2, finished_by=$3, finished_at=now(), updated_at=now() WHERE id=$1", [rid, id, a.id]);
+      await transferSent(c, a.id, id);
       return { id, restockId: rid, challanNo: num(t.challan_no), units: lines.reduce((n: number, l: any) => n + l.q, 0) };
     });
   }
@@ -132,6 +134,7 @@ export class RestockApi {
       const problem = missing + damaged > 0;
       await c.query('UPDATE transfers SET closed_at=now(), closed_by=$2, close_notes=$3 WHERE id=$1', [tid, a.id, problem ? `Ticket: ${missing} missing, ${damaged} damaged` : null]);
       if (problem) await c.query('INSERT INTO stock_tickets(id,transfer_id,location_id,note,raised_by) VALUES($1,$2,$3,$4,$5)', [id, tid, t.destination_id, note, a.id]);
+      await transferDone(c, a.id, tid, missing, damaged);
       return { id, transferId: tid, received, missing, damaged, ticketId: problem ? id : null };
     });
   }
@@ -151,6 +154,7 @@ export class RestockApi {
         await move(c, a, how === 'godown' ? k.source_id : k.destination_id, l.book_id, l.missing, how === 'godown' ? 'transit_restore' : 'transfer_receipt', id);
       }
       await c.query("UPDATE stock_tickets SET status='resolved', resolution=$2, resolve_note=$3, resolved_by=$4, resolved_at=now() WHERE id=$1", [kid, how, note, a.id]);
+      await ticketResolved(c, a.id, kid);
       return { id, ticketId: kid, resolution: how };
     });
   }

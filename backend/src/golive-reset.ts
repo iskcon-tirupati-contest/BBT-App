@@ -28,7 +28,7 @@ const HISTORY = [
   'daily_closings', 'payslips', 'payroll_runs',
   'stock_tickets', 'restocks', 'inventory_movements', 'transfer_lines', 'transfers', 'goods_receipt_lines', 'goods_receipts',
   'stock_adjustment_lines', 'stock_adjustments', 'stock_count_lines', 'stock_counts',
-  'operation_requests', 'client_errors', 'login_codes',
+  'operation_requests', 'client_errors', 'login_codes', 'notifications',
   // Purchasing history (suppliers and their book lists are setup and stay).
   'bank_payouts', 'supplier_payments', 'purchase_bill_lines', 'purchase_bills', 'purchase_order_lines', 'purchase_orders',
 ];

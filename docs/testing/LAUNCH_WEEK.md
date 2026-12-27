@@ -91,6 +91,14 @@ Run these after the release that contains migration 022, then continue with 1.5.
 | 1.38 | Admin | Staff, Pending approvals: open the person, check papers, choose a role, Approve | Account made, person gets a WhatsApp message |
 | 1.39 | New person | Log in with the username and their own password, then by Mobile number | Both work, and the profile is verified and locked |
 | 1.40 | Admin | Decline another registration with a reason | It leaves the list; the person sees the reason on the page and can send again |
+| 1.41 | Everyone | Open the new app once and tap Allow for notifications | A bell on Home. Android 12 and older do not ask |
+| 1.42 | Admin, seller | Admin puts the seller on a shift; the seller's app is closed | The phone rings within half a minute; a tap opens the app on Home |
+| 1.43 | Admin | Allocate the same person for 3 days quickly | One message with all 3 shifts |
+| 1.44 | Seller | Do not open a shift that has started | Reminder 30 minutes before, again 15 minutes after the start; the admin is told that the stall is not opened |
+| 1.45 | Seller | Stay on duty until the shift ends | "Your shift is over": tap Close Shift |
+| 1.46 | Seller, admin | Close a stall that sold books; pack; seller reports a missing book; admin answers | Admin, seller, admin, seller are told in this order, and each tap opens the right screen |
+| 1.47 | BBT admin, admin | Send a purchase order for approval, approve it | Both are told |
+| 1.48 | Anyone | Log out | The phone gets no more messages for that person |
 
 ## Before Friday (do not forget)
 - [ ] Turn the stall distance check back on (`checkFence` in `backend/src/attendance.ts`) and pin every real stall.
@@ -100,13 +108,13 @@ Run these after the release that contains migration 022, then continue with 1.5.
 - [ ] Real shifts allocated for Friday.
 - [x] Mobile login: codes by WhatsApp through Exotel.
 - [ ] Every real staff member has a 10-digit mobile number of their own (the app refuses a number that is already used).
-- [ ] Play Console, Data safety: declare staff photos, ID documents, mobile number (login code by WhatsApp) and the registration page before the next upload.
+- [ ] Play Console, Data safety: declare staff photos, ID documents, mobile number (login code by WhatsApp) the registration page and the notification ID (Device or other IDs, app functionality) before the next upload.
+- [ ] Every stall phone: notifications allowed, battery "No restrictions" (Xiaomi, Redmi, Vivo, Oppo, Realme also Autostart).
 - [x] Staff documents folder is part of the server backup.
 - [x] A daily copy of the backup outside the server (this computer).
 - [ ] Copy `/home/radha/bbt-backups` and other important files to a USB disk before changing the Windows partitions.
 
 ## After launch
 - WhatsApp messages from the BBT number
-- Phone notifications while the app is closed
 - Restock in the web admin
 - Automatic purchase order suggestions

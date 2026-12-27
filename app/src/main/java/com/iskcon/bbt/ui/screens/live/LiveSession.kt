@@ -198,6 +198,9 @@ class LiveSession {
     var showRestock by mutableStateOf(false)
     /** My profile covers the whole screen, for every role. */
     var showMyProfile by mutableStateOf(false)
+    /** The list behind the bell, and how many of its messages are new. */
+    var showNotifications by mutableStateOf(false)
+    var unread by mutableStateOf(0)
 
     /** Locations this user may act on: every active location for admin, assigned ones otherwise. */
     val workLocations: List<JSONObject>
@@ -278,6 +281,8 @@ class LiveSession {
         clearStaffPhotos()
         showRestock = false
         showMyProfile = false
+        showNotifications = false
+        unread = 0
         inventorySection = InventorySection.Stock
         clearCart()
         selectedTab = LiveTab.Home

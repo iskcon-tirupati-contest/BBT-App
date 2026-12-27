@@ -4,6 +4,7 @@
 import { Body, Controller, Get, Post, Headers, Param, Query, BadRequestException, ConflictException, ForbiddenException, NotFoundException } from '@nestjs/common';
 import { pool, uuid, str, qty, auth, admin, access, assertLocationAccess, operation, move, num } from './core';
 import type { Actor, PoolClient } from './core';
+import { transferDone, transferSent } from './notifications';
 
 type Line = { book: string; q: number };
 
@@ -46,8 +47,9 @@ async function lockTransfer(c: PoolClient, id: string) {
 }
 
 async function closeIfSettled(c: PoolClient, a: Actor, transferId: string) {
-  await c.query(`UPDATE transfers SET closed_at=now(), closed_by=$2
+  const r = await c.query(`UPDATE transfers SET closed_at=now(), closed_by=$2
     WHERE id=$1 AND closed_at IS NULL AND NOT EXISTS (SELECT 1 FROM transfer_lines WHERE transfer_id=$1 AND received+restored<dispatched)`, [transferId, a.id]);
+  if (r.rowCount) await transferDone(c, a.id, transferId);
 }
 
 async function lockOpenCount(c: PoolClient, a: Actor, id: string) {
@@ -119,6 +121,7 @@ export class InventoryApi {
         await c.query('INSERT INTO transfer_lines(transfer_id,book_id,dispatched) VALUES($1,$2,$3)', [id, l.book, l.q]);
         await move(c, a, src, l.book, -l.q, 'dispatch', id);
       }
+      await transferSent(c, a.id, id);
       return { id, challanNo: num(t.challan_no), kind, lines: lines.map(l => ({ bookId: l.book, quantity: l.q })) };
     });
   }
@@ -179,6 +182,7 @@ export class InventoryApi {
         }
       }
       await c.query('UPDATE transfers SET closed_at=now(), closed_by=$2, close_notes=$3 WHERE id=$1', [tid, a.id, notes]);
+      await transferDone(c, a.id, tid, pending.reduce((n: number, p: any) => n + p.qty, 0), 0, false);
       return { id, transferId: tid, restoredToSource: restore, shortLines: pending.map((p: any) => ({ bookId: p.book_id, quantity: p.qty })) };
     });
   }

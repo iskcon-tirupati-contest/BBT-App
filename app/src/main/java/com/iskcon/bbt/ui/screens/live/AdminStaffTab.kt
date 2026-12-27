@@ -38,6 +38,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -76,6 +77,8 @@ fun AdminStaffTab(
     refreshAll: suspend () -> Unit
 ) {
     var current by remember { mutableStateOf(StaffPage(0)) }
+    // A tapped notification asks for the approvals: they are in the list.
+    LaunchedEffect(session.showApprovals) { if (session.showApprovals) current = StaffPage(0) }
     AnimatedContent(
         targetState = current,
         transitionSpec = {

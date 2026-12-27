@@ -332,6 +332,8 @@ fun LiveScreen() {
         restoring = false
     }
 
+    NotificationsHost(session, ready = !restoring, run = ::run, refreshAll = { refreshAll() })
+
     if (restoring) {
         Column(
             Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(NavyDeep, Navy, NavyMid))).statusBarsPadding(),
@@ -355,6 +357,11 @@ fun LiveScreen() {
             saveAuth()
             refreshAll()
         }
+        return
+    }
+
+    if (session.showNotifications) {
+        NotificationsScreen(session) { session.showNotifications = false }
         return
     }
 
@@ -441,6 +448,7 @@ fun LiveScreen() {
                 val d = session.dashboard
                 if (session.selectedTab == LiveTab.Home) {
                     RoyalHeader {
+                        NotificationBell(session)
                         IconButton(enabled = !session.busy, onClick = { run { refreshAll() } }) {
                             Icon(Icons.Filled.Refresh, contentDescription = "Refresh", tint = GoldSoft)
                         }

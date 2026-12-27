@@ -9,6 +9,7 @@ import { BadRequestException, Body, ConflictException, Controller, Get, Headers,
 import { randomBytes, randomUUID } from 'node:crypto';
 import type { PoolClient } from 'pg';
 import { admin, auth, hash, operation, password, pool, str, tx, uuid } from './core';
+import { registrationSent } from './notifications';
 import { MOBILE_SQL, freeMobile, mobile10, otpEnabled, sendCode, sendTemplate, useCode } from './login-otp';
 import { StaffProfile, parseStaffProfile, profileRow, upsertStaffProfile } from './staff-hr';
 import { MANY, MAX_MANY, TICK, readUpload, removeDocFile, saveDocFile, sendDocFile } from './staff-self';
@@ -137,6 +138,7 @@ export class StaffRegistrationApi {
       p.mobile = await freeMobile(c, r.mobile, null, false);
       await c.query(`UPDATE staff_registrations SET status='pending', full_name=$2, details=$3, password_hash=$4, reason=NULL, submitted_at=now(), decided_at=NULL, decided_by=NULL, updated_at=now() WHERE id=$1`,
         [r.id, p.fullName, JSON.stringify(p), password(b.password)]);
+      await registrationSent(c, p.fullName!);
       return r.mobile as string;
     });
     void this.tellAdmins(p.fullName, mobile);

@@ -68,6 +68,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.iskcon.bbt.ui.theme.AdminLine
@@ -149,7 +150,7 @@ fun AdminHomeTab(
             todayPaise = todayTotal, todayBooks = todayBooks, todayTxns = todayTxns,
             perDay = perDay, dayLabels = days.map { it.dayOfWeek.name.take(1) },
             loading = week == null && !weekError,
-            busy = session.busy, onRefresh = onRefresh, onLogout = onLogout
+            busy = session.busy, onRefresh = onRefresh, onLogout = onLogout, bell = { NotificationBell(session) }
         )
 
         Column(Modifier.padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(18.dp)) {
@@ -281,7 +282,8 @@ private fun AdminHero(
     loading: Boolean,
     busy: Boolean,
     onRefresh: () -> Unit,
-    onLogout: () -> Unit
+    onLogout: () -> Unit,
+    bell: @Composable () -> Unit
 ) {
     Box(
         Modifier.fillMaxWidth()
@@ -293,11 +295,12 @@ private fun AdminHero(
             Row(verticalAlignment = Alignment.CenterVertically) {
                 LotusEmblem(Modifier.size(34.dp))
                 Column(Modifier.weight(1f).padding(start = 10.dp)) {
-                    Text(istGreeting(), color = GoldSoft, style = MaterialTheme.typography.bodySmall)
-                    Text(salutation(name), color = Color.White, style = MaterialTheme.typography.titleLarge, fontFamily = FontFamily.Serif, maxLines = 1)
+                    Text("Hare Krishna, " + istGreeting().lowercase(), color = GoldSoft, style = MaterialTheme.typography.bodySmall, maxLines = 1)
+                    Text(name.trim().substringBefore(' '), color = Color.White, style = MaterialTheme.typography.titleLarge, fontFamily = FontFamily.Serif, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
-                IconButton(enabled = !busy, onClick = onRefresh) { Icon(Icons.Filled.Refresh, contentDescription = "Refresh", tint = GoldSoft) }
-                IconButton(enabled = !busy, onClick = onLogout) { Icon(Icons.AutoMirrored.Filled.Logout, contentDescription = "Logout", tint = GoldSoft) }
+                bell()
+                IconButton(enabled = !busy, onClick = onRefresh, modifier = Modifier.size(42.dp)) { Icon(Icons.Filled.Refresh, contentDescription = "Refresh", tint = GoldSoft) }
+                IconButton(enabled = !busy, onClick = onLogout, modifier = Modifier.size(42.dp)) { Icon(Icons.AutoMirrored.Filled.Logout, contentDescription = "Logout", tint = GoldSoft) }
             }
             Spacer(Modifier.height(18.dp))
             Text("TODAY'S DISTRIBUTION", color = GoldSoft.copy(alpha = 0.85f), style = MaterialTheme.typography.labelSmall, letterSpacing = 2.sp)

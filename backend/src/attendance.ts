@@ -19,6 +19,7 @@ import { pool, auth, admin, uuid, money, operation, str, num } from './core';
 import type { PoolClient } from './core';
 import { SHIFT_MONEY_SQL } from './shared';
 import { recordRestock } from './restock';
+import { stallClosed } from './notifications';
 
 const PHOTO_DIR = process.env.PHOTO_DIR || join(process.cwd(), 'uploads', 'attendance');
 const MAX_PHOTO = 1_500_000;
@@ -70,6 +71,7 @@ export async function closeShiftTx(c: PoolClient, s: any, closedBy: string | nul
     [s.id, p.cash, p.upi, cashPaise, upiPaise, closedBy, notes, auto]);
   await c.query("UPDATE shifts SET status='closed',closed_at=now() WHERE id=$1", [s.id]);
   await recordRestock(c, s.id);
+  await stallClosed(c, closedBy, s.id, auto);
   await openWaitingShift(c, s.location_id);
   return {
     totalPaise: total.toString(), incentivePaise: '0', creditEachPaise: each.toString(), earners: earners.length,

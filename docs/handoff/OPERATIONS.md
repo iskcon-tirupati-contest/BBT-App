@@ -63,6 +63,17 @@ runs on the newer database. Restore a database only with the user's yes: it lose
 - Spare template that also works: `contest_otp` (Copy code only).
 - Not delivered? `pm2 logs bbt-api` shows `[otp] code not sent` with Exotel's reason.
 
+## Phone notifications (Firebase)
+- Firebase project `bbt-tirupati` (Spark plan, free). Two files, both kept out of git:
+  - `app/google-services.json` on the build computer: goes into the app. Without it the build works but has no phone notifications (Gradle prints a warning).
+  - the service account key on the server, `/etc/bbt-app/firebase.json` (setting `FCM_KEY_FILE`): lets the server send. To replace it: Firebase console,
+    Project settings, Service accounts, Generate new private key; copy it over, restart `bbt-api`, then delete the old key in the Google Cloud console.
+- Server code: `backend/src/notifications.ts`. Each action writes its message in its own transaction (table `notifications`, kept 60 days); a sender runs every
+  5 seconds and waits 15 seconds, so a week of shifts arrives as one message. Reminders run every minute.
+- A phone (`push_devices`) belongs to a login: logout or an ended session removes it. `pm2 logs bbt-api` shows `[notify]` when something fails.
+- Nothing on a phone? Bell list has the message = the server is fine: check that notifications are allowed for the app, and the battery setting of the phone
+  (Xiaomi, Redmi, Vivo, Oppo, Realme: App info, Battery, No restrictions; and Autostart on).
+
 ## Staff registration page
 - `https://krishnacontest.org/staff_registration` (files in `web/staff`, served by `bbt-web`; API in `backend/src/staff-registration.ts`).
   The number is confirmed by a WhatsApp code first (same template as the login code; at most 200 such codes a day for the whole page).

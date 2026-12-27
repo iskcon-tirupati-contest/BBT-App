@@ -38,6 +38,7 @@ fun GodownShell(
             subtitle = "Godown keeper • " + session.displayName.ifBlank { session.username }
         ) {
             Row {
+                NotificationBell(session)
                 TextButton(enabled = !session.busy, onClick = { session.message = ""; session.showMyProfile = true }) { Text("Profile", color = Color.White) }
                 TextButton(enabled = !session.busy, onClick = onLogout) { Text("Logout", color = Color.White) }
             }

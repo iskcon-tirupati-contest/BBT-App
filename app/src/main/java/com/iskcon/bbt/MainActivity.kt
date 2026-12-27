@@ -1,5 +1,6 @@
 package com.iskcon.bbt
 
+import android.content.Intent
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
@@ -21,9 +22,16 @@ import com.iskcon.bbt.ui.screens.live.LiveScreen
 import com.iskcon.bbt.ui.theme.BbtTheme
 
 class MainActivity : ComponentActivity() {
+    /** A notification was tapped while the app is open: the cart and everything typed stays. */
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        Push.take(intent)
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
+        if (savedInstanceState == null) Push.take(intent)
         setContent {
             BbtTheme(darkTheme = false) {
                 Box(Modifier.fillMaxSize()) {

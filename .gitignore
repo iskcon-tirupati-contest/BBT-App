@@ -18,3 +18,5 @@ data/
 *.keystore
 
 keystore.properties
+# Firebase app settings (Firebase console, Project settings, Your apps). Copy it here on a new computer.
+app/google-services.json

@@ -13,6 +13,7 @@ import { Body, Controller, Get, Post, Headers, Param, Query, Req, BadRequestExce
 import type { RawBodyRequest } from '@nestjs/common';
 import { createHmac, randomUUID, timingSafeEqual } from 'node:crypto';
 import { pool, uuid, str, qty, auth, operation, move, num } from './core';
+import { orderDecided, orderSubmitted } from './notifications';
 import type { Actor, PoolClient } from './core';
 
 const BUYERS = ['super_admin', 'bbt_admin'];
@@ -564,6 +565,7 @@ export class PurchasingApi {
       if (po.status !== 'draft') throw new ConflictException('Only a draft can be sent for approval');
       if (!(await c.query('SELECT 1 FROM purchase_order_lines WHERE po_id=$1 AND quantity>0', [id])).rowCount) throw new BadRequestException('Add at least one book or item');
       await c.query(`UPDATE purchase_orders SET status='pending', submitted_by=$2, submitted_at=now(), decided_by=NULL, decided_at=NULL, decision_note=NULL, updated_at=now() WHERE id=$1`, [id, a.id]);
+      await orderSubmitted(c, a.id, id);
       return { id: rid, poId: id, status: 'pending' };
     });
   }
@@ -582,6 +584,7 @@ export class PurchasingApi {
       if (po.status !== 'pending') throw new ConflictException('This order is not waiting for approval');
       const status = b.approve ? 'approved' : 'rejected';
       await c.query('UPDATE purchase_orders SET status=$2, decided_by=$3, decided_at=now(), decision_note=$4, updated_at=now() WHERE id=$1', [id, status, a.id, note]);
+      await orderDecided(c, a.id, id);
       return { id: rid, poId: id, status };
     });
   }
