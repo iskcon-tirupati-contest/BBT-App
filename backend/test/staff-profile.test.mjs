@@ -142,3 +142,15 @@ test('the admin needs the current password to change the login mobile', async ()
   await ok(post('/me/profile', { requestId: rid(), fullName: 'Test Admin', mobile: '9848099999', currentPassword: 'TestAdminPass123!' }, S.admin));
   assert.equal(Number((await db.query("SELECT count(*) AS n FROM operation_requests WHERE response::text LIKE '%TestAdminPass%'")).rows[0].n), 0);
 });
+
+test('the admin changes their own password; other sessions end; staff cannot use this', async () => {
+  const other = await adminLogin(), change = (currentPassword, newPassword, token = S.admin) => post('/me/profile', { requestId: rid(), currentPassword, newPassword }, token);
+  await status(change('wrong-password', 'NewAdminPass1!'), 400);
+  await status(change('TestAdminPass123!', 'short'), 400);
+  await status(change('SpPass123456!', 'NewStaffPass1!', S.one), 403);
+  await ok(change('TestAdminPass123!', 'NewAdminPass1!'));
+  await ok(get('/me', S.admin));
+  await status(get('/me', other), 401);
+  await status(post('/auth/login', { username: 'test_admin', password: 'TestAdminPass123!' }), 401);
+  await ok(change('NewAdminPass1!', 'TestAdminPass123!')); // back, for the test files after this one
+});

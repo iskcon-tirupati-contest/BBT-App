@@ -218,14 +218,14 @@ internal fun rememberDocPicker(onPicked: (DocFile) -> Unit, onError: (String) ->
 /** The list of document kinds with their files. [canChange] false = locked: files can only be opened. */
 @Composable
 internal fun DocumentRows(
-    items: List<DocItem>, canChange: Boolean, busy: Boolean,
+    items: List<DocItem>, canChange: Boolean, busy: Boolean, kinds: List<DocKind> = DocKinds,
     onPicked: (DocKind, DocFile) -> Unit, onOpen: (DocItem) -> Unit, onRemove: (DocItem) -> Unit, onError: (String) -> Unit
 ) {
     var target by remember { mutableStateOf(DocKinds.first()) }
     var choosing by remember { mutableStateOf(false) }
     val picker = rememberDocPicker(onPicked = { onPicked(target, it) }, onError = onError)
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        DocKinds.forEach { kind ->
+        kinds.forEach { kind ->
             val files = items.filter { it.kind == kind.id }
             Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(GoldSoft.copy(alpha = 0.18f)).padding(horizontal = 12.dp, vertical = 8.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
@@ -255,7 +255,7 @@ internal fun DocumentRows(
                 }
             }
         }
-        Text("* Needed before the admin can verify. Photos or PDF, up to 2 MB.", color = Muted2, style = MaterialTheme.typography.bodySmall)
+        if (kinds.any { it.required }) Text("* Needed before the admin can verify. Photos or PDF, up to 2 MB.", color = Muted2, style = MaterialTheme.typography.bodySmall)
     }
     if (choosing) RoyalDialog(kicker = "Document", title = target.label, onDismiss = { choosing = false }) {
         CoverOption(Icons.Filled.CameraAlt, "Take a photo", "Photograph the paper", Navy) { choosing = false; picker.camera() }
@@ -275,13 +275,13 @@ internal suspend fun uploadDoc(session: LiveSession, staffId: String?, kind: Str
 /** Documents that are already on the server: every change is saved at once. */
 @Composable
 internal fun ServerDocuments(
-    session: LiveSession, staffId: String?, profile: JSONObject, run: (suspend () -> Unit) -> Unit, reload: suspend () -> Unit
+    session: LiveSession, staffId: String?, profile: JSONObject, run: (suspend () -> Unit) -> Unit, kinds: List<DocKind> = DocKinds, reload: suspend () -> Unit
 ) {
     val docs = profile.optJSONArray("documents").toObjectList().map { DocItem(it.clean("kind"), it.clean("file_name"), id = it.clean("id")) }
     var viewing by remember { mutableStateOf<DocItem?>(null) }
     var removing by remember { mutableStateOf<DocItem?>(null) }
     DocumentRows(
-        docs, canChange = !profile.optBoolean("verified"), busy = session.busy,
+        docs, canChange = !profile.optBoolean("verified"), busy = session.busy, kinds = kinds,
         onPicked = { kind, file ->
             if (session.busy) session.message = "Please wait a moment, then upload again"
             else run {

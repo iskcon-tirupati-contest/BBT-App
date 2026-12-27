@@ -22,6 +22,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Badge
 import androidx.compose.material.icons.filled.Description
 import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.Verified
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
@@ -43,6 +44,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import com.iskcon.bbt.ui.theme.BbtAdminTheme
 import com.iskcon.bbt.ui.theme.Danger
@@ -54,7 +56,10 @@ import com.iskcon.bbt.ui.theme.Success
 import kotlinx.coroutines.CancellationException
 import org.json.JSONObject
 
-/** Everyone's own profile: all the joining-form details and documents, editable until the admin verifies and locks them. */
+/**
+ * Everyone's own profile: all the joining-form details and documents, editable until the admin verifies and locks them.
+ * The super admin has a short one: name, mobile, date of birth, photo, username and password.
+ */
 @Composable
 internal fun MyProfileScreen(session: LiveSession, run: (suspend () -> Unit) -> Unit, onClose: () -> Unit) = BbtAdminTheme {
     var data by remember { mutableStateOf<JSONObject?>(null) }
@@ -64,6 +69,7 @@ internal fun MyProfileScreen(session: LiveSession, run: (suspend () -> Unit) -> 
     var error by remember { mutableStateOf("") }
     var attempt by remember { mutableIntStateOf(0) }
     var password by remember { mutableStateOf("") }
+    var newPassword by remember { mutableStateOf("") }
     var leaving by remember { mutableStateOf(false) }
 
     /** [fresh] also refills the form; after an upload only the documents change, so typed text stays. */
@@ -77,6 +83,7 @@ internal fun MyProfileScreen(session: LiveSession, run: (suspend () -> Unit) -> 
             saved = f.putInto(JSONObject(), false).toString()
             savedMobile = f.mobile
             password = ""
+            newPassword = ""
         }
     }
     LaunchedEffect(attempt) {
@@ -87,7 +94,9 @@ internal fun MyProfileScreen(session: LiveSession, run: (suspend () -> Unit) -> 
     val f = form
     val d = data
     val locked = d?.optBoolean("verified") == true
-    val dirty = f != null && f.putInto(JSONObject(), false).toString() != saved
+    val boss = session.isSuperAdmin
+    val dirty = f != null && (newPassword.isNotEmpty() || f.putInto(JSONObject(), false).toString() != saved)
+    val needsPassword = boss && f != null && (newPassword.isNotEmpty() || f.mobile.trim() != savedMobile)
     fun back() { if (dirty) leaving = true else { session.message = ""; onClose() } }
     BackHandler { back() }
 
@@ -114,7 +123,7 @@ internal fun MyProfileScreen(session: LiveSession, run: (suspend () -> Unit) -> 
                         Column(Modifier.weight(1f).padding(start = 14.dp)) {
                             Text(f.fullName.ifBlank { session.username }, color = Color.White, style = MaterialTheme.typography.titleLarge, fontFamily = FontFamily.Serif, fontWeight = FontWeight.Bold, maxLines = 1)
                             Text(roleLabel(session.role) + " • @" + session.username, color = GoldSoft, style = MaterialTheme.typography.bodySmall)
-                            Row(Modifier.padding(top = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                            if (!boss) Row(Modifier.padding(top = 4.dp), verticalAlignment = Alignment.CenterVertically) {
                                 Icon(if (locked) Icons.Filled.Verified else Icons.Filled.Lock, contentDescription = null, tint = if (locked) Success else GoldSoft, modifier = Modifier.size(16.dp))
                                 Text(if (locked) " Verified and locked" else " Not verified yet", color = Color.White, style = MaterialTheme.typography.labelMedium)
                             }
@@ -124,35 +133,51 @@ internal fun MyProfileScreen(session: LiveSession, run: (suspend () -> Unit) -> 
                 if (locked) Text("The admin has checked your details. Fields with a lock and all documents can be changed only after the admin unlocks them.", color = Muted2, style = MaterialTheme.typography.bodySmall)
                 else RequiredLegend()
 
-                key(f) { StaffFormPanels(f, locked, mobileRequired = true) }
-                if (session.isSuperAdmin && f.mobile.trim() != savedMobile) RoyalPasswordField(password, { password = it }, "Current password * (to change the mobile)")
-
-                RoyalPanel("Documents", icon = Icons.Filled.Description) {
-                    ServerDocuments(session, null, d, run) { load(false) }
-                }
-                RoyalPanel("Set by the admin", icon = Icons.Filled.Badge) {
-                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        LockedValue("Employee code", p.clean("employee_code"))
-                        LockedValue("Role", roleLabel(session.role))
-                        LockedValue("Works at", p?.optJSONArray("location_names").toStringList().joinToString(", "))
-                        LockedValue("Date of joining", p.clean("date_of_joining").let { if (it.isBlank()) "" else prettyDate(it) })
+                if (boss) RoyalPanel("Your account", icon = Icons.Filled.Person) {
+                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        LockedValue("Username", session.username)
+                        RoyalField(f.fullName, { f.fullName = it }, "Name *")
+                        RoyalField(f.mobile, { f.mobile = it }, "Mobile * (WhatsApp number, also for login)", keyboard = KeyboardType.Phone)
+                        RoyalDateField("Date of birth (optional)", f.dob, { f.dob = it }, Modifier.fillMaxWidth(), clearable = true, maxDate = todayIst())
+                        ServerDocuments(session, null, d, run, kinds = listOf(DocKind("photo", "Photo"))) { load(false) }
+                        RoyalPasswordField(newPassword, { newPassword = it }, "New password (optional, 8 or more characters)")
+                        if (needsPassword) RoyalPasswordField(password, { password = it }, "Current password * (needed for this change)")
+                    }
+                } else {
+                    key(f) { StaffFormPanels(f, locked, mobileRequired = true) }
+                    RoyalPanel("Documents", icon = Icons.Filled.Description) {
+                        ServerDocuments(session, null, d, run) { load(false) }
+                    }
+                    RoyalPanel("Set by the admin", icon = Icons.Filled.Badge) {
+                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            LockedValue("Employee code", p.clean("employee_code"))
+                            LockedValue("Role", roleLabel(session.role))
+                            LockedValue("Works at", p?.optJSONArray("location_names").toStringList().joinToString(", "))
+                            LockedValue("Date of joining", p.clean("date_of_joining").let { if (it.isBlank()) "" else prettyDate(it) })
+                        }
                     }
                 }
                 Spacer(Modifier.height(12.dp))
             }
-            val problem = if (dirty) (if (locked) null else f.problem(true)) else null
+            val problem = when {
+                !dirty || locked -> null
+                newPassword.isNotEmpty() && newPassword.length < 8 -> "New password needs at least 8 characters"
+                needsPassword && password.isEmpty() -> f.problem(true) ?: "Type your current password to save this change"
+                else -> f.problem(true)
+            }
             val note = problem ?: session.message
             if (note.isNotEmpty()) Text(note, color = if (problem != null) Danger else Navy, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp))
             RoyalSaveBar(dirty, "Save", enabled = problem == null && !session.busy, onSave = {
                 run {
                     val body = f.putInto(JSONObject().put("requestId", newRequestId()), locked)
                     if (password.isNotEmpty()) body.put("currentPassword", password)
+                    if (newPassword.isNotEmpty()) body.put("newPassword", newPassword)
                     val r = JSONObject(request("/me/profile", session.token, body))
                     r.clean("displayName").takeIf { it.isNotEmpty() }?.let { session.displayName = it }
                     load(true)
                     session.message = "Profile saved"
                 }
-            }, onCancel = { form = StaffForm(p) })
+            }, onCancel = { form = StaffForm(p); password = ""; newPassword = "" })
         }
     }
     if (leaving) RoyalDialog(

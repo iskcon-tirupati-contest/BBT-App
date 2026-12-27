@@ -6,7 +6,7 @@ import { randomUUID } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, unlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { PoolClient } from 'pg';
-import { admin, auth, operation, pool, str, uuid, verify } from './core';
+import { admin, auth, operation, pool, str, uuid, verify, hash, password } from './core';
 import { STAFF_PROFILE_COLS, StaffProfile, mapStaffRow, parseStaffProfile, upsertStaffProfile } from './staff-hr';
 import { MOBILE_SQL, mobile10 } from './login-otp';
 
@@ -67,12 +67,17 @@ export class StaffSelfApi {
   @Get('me/profile')
   async mine(@Headers('authorization') h: string) { return fullProfile((await auth(h)).id); }
 
-  /** Only the fields that are sent are changed. */
+  /** Only the fields that are sent are changed. The super admin can also send newPassword (nobody else can reset it for them). */
   @Post('me/profile')
   async saveMine(@Headers('authorization') h: string, @Body() b: any) {
     const a = await auth(h);
-    const currentPassword = b.currentPassword;
-    const body = { ...b, currentPassword: undefined }; // never part of the stored request
+    const { currentPassword, newPassword } = b;
+    const body = { ...b, currentPassword: undefined, newPassword: undefined }; // never part of the stored request
+    if (newPassword !== undefined) {
+      admin(a);
+      if (typeof newPassword !== 'string' || newPassword.trim() !== newPassword || newPassword.length < 8 || newPassword.length > 256)
+        throw new BadRequestException('The new password needs at least 8 characters, without a space at the start or end');
+    }
     return operation(a, body, 'meProfile', async (c, id) => {
       const { verified_at } = await lockProfile(c, a.id);
       const row = (await c.query(ROW, [a.id])).rows[0];
@@ -96,12 +101,16 @@ export class StaffSelfApi {
         if (!mobile) throw new BadRequestException('Enter a 10-digit mobile number');
         const taken = await c.query(`SELECT 1 FROM staff s JOIN staff_profiles p ON p.staff_id=s.id WHERE s.active AND s.id<>$1 AND ${MOBILE_SQL}=$2`, [a.id, mobile]);
         if (taken.rowCount) throw new ConflictException('Another staff member already uses this mobile number');
-        // The number can be used to log in, so an unlocked phone must not be enough to take over the admin account.
-        if (a.role === 'super_admin') {
-          const p = (await c.query('SELECT password_hash FROM staff WHERE id=$1', [a.id])).rows[0];
-          if (typeof currentPassword !== 'string' || !verify(currentPassword, p.password_hash)) throw new BadRequestException('Type your current password to change the mobile number');
-        }
         next.mobile = mobile;
+      }
+      // Both can be used to log in, so an unlocked phone must not be enough to take over the admin account.
+      if (a.role === 'super_admin' && (next.mobile !== cur.mobile || newPassword !== undefined)) {
+        const p = (await c.query('SELECT password_hash FROM staff WHERE id=$1', [a.id])).rows[0];
+        if (typeof currentPassword !== 'string' || !verify(currentPassword, p.password_hash)) throw new BadRequestException('Type your current password to change the mobile number or password');
+      }
+      if (newPassword !== undefined) {
+        await c.query('UPDATE staff SET password_hash=$2 WHERE id=$1', [a.id, password(newPassword)]);
+        await c.query('DELETE FROM sessions WHERE staff_id=$1 AND token_hash<>$2', [a.id, hash(h.slice(7))]); // other phones log in again
       }
       await upsertStaffProfile(c, a.id, next);
       await c.query('UPDATE staff SET display_name=$2 WHERE id=$1', [a.id, next.fullName]);

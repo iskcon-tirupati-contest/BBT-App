@@ -504,7 +504,7 @@ fun AdminProfileTab(
             KeyValue("Username", session.username.ifBlank { "—" })
             KeyValue("Role", roleLabel(session.role))
             if (session.employeeCode.isNotBlank()) KeyValue("Employee code", session.employeeCode)
-            ProfileAction(Icons.Filled.Person, "My details and documents", "Name, mobile number for login, papers", Navy, enabled = !session.busy) { session.message = ""; session.showMyProfile = true }
+            ProfileAction(Icons.Filled.Person, "My details", "Name, mobile, date of birth, photo, password", Navy, enabled = !session.busy) { session.message = ""; session.showMyProfile = true }
         }
 
         RoyalPanel("This device", Modifier.staggerIn(2), icon = Icons.Filled.Refresh) {
