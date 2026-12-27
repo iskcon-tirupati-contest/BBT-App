@@ -1,4 +1,6 @@
-# BBT release routine (Cursor)
+# BBT release routine
+
+Run by Claude Code since 27 Dec 2026 (Cursor before that).
 
 One release = server + web admin + app, all from the same commit. The user starts it with one of two words.
 

@@ -86,7 +86,9 @@ Run these after the release that contains migration 022, then continue with 1.5.
       are on the server, the app shows only username and password. Not needed for Friday.
 - [ ] Every real staff member has a 10-digit mobile number of their own (one number on two active accounts gets no code).
 - [ ] Play Console, Data safety: declare staff photos, ID documents and SMS login code before the next upload.
-- [ ] Staff documents folder is part of the server backup.
+- [x] Staff documents folder is part of the server backup.
+- [ ] A daily copy of the backup outside the server. Today every copy is on the same machine.
+      The job is written; it needs the Lightsail bucket. It also covers attendance photos and book covers.
 
 ## After launch
 - WhatsApp messages from the BBT number

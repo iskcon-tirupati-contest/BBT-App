@@ -2,6 +2,9 @@
 # Spins up a throwaway PostgreSQL cluster, migrates it, starts the API against it,
 # runs the node:test suite, then tears everything down. Never touches production.
 #   usage: cd backend && npm install && npm test
+#          test/run-local.sh test/a.test.mjs test/b.test.mjs   (only these files)
+#          Parts may run side by side: build once, then SKIP_BUILD=1 and different PG_PORT, API_PORT, RZP_PORT and SMS_PORT.
+#          zz-golive-reset needs a file that makes sales (sales.test.mjs) in the same part.
 #   env:   PG_BIN (default /usr/lib/postgresql/14/bin), PG_PORT (55432), API_PORT (4199)
 set -euo pipefail
 cd "$(dirname "$0")/.."
@@ -19,7 +22,7 @@ cleanup() {
 }
 trap cleanup EXIT
 
-npm run build --silent
+[[ -n "${SKIP_BUILD:-}" ]] || npm run build --silent
 
 "$PG_BIN/initdb" -D "$WORK/pg" -U postgres --auth=trust >/dev/null
 "$PG_BIN/pg_ctl" -D "$WORK/pg" -o "-p $PG_PORT -k $WORK -c listen_addresses=127.0.0.1" -l "$WORK/pg.log" -w start >/dev/null
@@ -49,7 +52,8 @@ for _ in $(seq 1 50); do
 done
 
 export API_URL="http://127.0.0.1:$API_PORT"
-if ! node --test --test-concurrency=1 test/*.test.mjs; then
+[[ $# -gt 0 ]] || set -- test/*.test.mjs
+if ! node --test --test-concurrency=1 "$@"; then
   echo "---- API log (tail) ----"; tail -n 60 "$WORK/api.log"
   exit 1
 fi

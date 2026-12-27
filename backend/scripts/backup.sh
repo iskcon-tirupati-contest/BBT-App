@@ -27,8 +27,10 @@ mv "$FILE.part" "$FILE"
 chmod 600 "$FILE"
 
 # The dump must list the core tables, or it is useless.
+# Read the list once: "pg_restore | grep -q" fails under pipefail, because grep stops reading at the first match.
+LIST="$(pg_restore --list "$FILE")"
 for t in sales sale_lines sale_payments stock inventory_movements staff; do
-  pg_restore --list "$FILE" | grep -q "TABLE DATA public $t " || { alert "table $t missing from $FILE"; exit 1; }
+  grep -q "TABLE DATA public $t " <<<"$LIST" || { alert "table $t missing from $FILE"; exit 1; }
 done
 
 find "$BACKUP_DIR" -name 'bbt-*.dump' -mtime +"$KEEP_DAYS" -delete
