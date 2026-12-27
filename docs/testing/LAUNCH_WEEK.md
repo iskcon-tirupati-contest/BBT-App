@@ -74,7 +74,7 @@ Run these after the release that contains migration 022, then continue with 1.5.
 | 1.26 | Admin | Switch the lock off | The staff member can upload again |
 | 1.27 | Godown, BBT admin | Open the profile from the top of the screen | Same profile page |
 | 1.28 | Staff | Type something in My profile, press back | Asks before leaving |
-| 1.29 | Admin | My profile: save your WhatsApp number. Log out, choose Mobile number, Send code, tap Autofill in WhatsApp | The app opens again, fills the code and logs in |
+| 1.29 | Admin | My profile: save your WhatsApp number. Log out, choose Mobile number, Get code on WhatsApp, tap Autofill in WhatsApp | The app opens again, fills the code and logs in |
 | 1.30 | Staff | Same, but tap Copy code and go back to the app | The code is filled and logs in |
 | 1.31 | Staff | Type a wrong code | "Wrong code. 4 tries left" |
 

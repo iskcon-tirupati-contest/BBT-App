@@ -56,6 +56,8 @@ runs on the newer database. Restore a database only with the user's yes: it lose
 - Template `bbt_login_code` (one-tap Autofill, 5 minutes). It names the app and its signature: it knows the directly installed
   build (`yzaRUoLdwy9`). The Play Store copy is signed by Google with another key, so there the message offers "Copy code", which also
   works. To get Autofill there: make a new template that lists both signatures (needs Google's app signing certificate from Play Console).
+- No-tap auto-fetch: the app is ready (`OtpReceiver`). It starts when `EXOTEL_OTP_TEMPLATE` names an approved `ZERO_TAP` template.
+  Creating one accepts WhatsApp's zero-tap terms, so the user must agree first. Without it, "Autofill" needs one tap.
 - Spare template that also works: `contest_otp` (Copy code only).
 - Not delivered? `pm2 logs bbt-api` shows `[otp] code not sent` with Exotel's reason.
 

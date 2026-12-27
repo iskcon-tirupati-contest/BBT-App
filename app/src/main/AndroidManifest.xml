@@ -29,7 +29,6 @@
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity>
-        <!-- Shares purchase order / goods received PDFs from the cache with WhatsApp, Gmail, print. -->
         <!-- WhatsApp opens this when "Autofill" is tapped in the login code message. It shows nothing and closes at once. -->
         <activity
             android:name=".OtpAutofillActivity"
@@ -40,7 +39,17 @@
                 <action android:name="com.whatsapp.otp.OTP_RETRIEVED" />
             </intent-filter>
         </activity>
+        <!-- Same code, delivered without a tap. Only a code for a request made by this app is accepted (OtpInbox). -->
+        <receiver
+            android:name=".OtpReceiver"
+            android:enabled="true"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="com.whatsapp.otp.OTP_RETRIEVED" />
+            </intent-filter>
+        </receiver>
 
+        <!-- Shares purchase order / goods received PDFs from the cache with WhatsApp, Gmail, print. -->
         <provider
             android:name="androidx.core.content.FileProvider"
             android:authorities="${applicationId}.files"

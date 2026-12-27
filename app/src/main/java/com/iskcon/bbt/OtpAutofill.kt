@@ -1,7 +1,9 @@
 package com.iskcon.bbt
 
 import android.app.Activity
+import android.content.BroadcastReceiver
 import android.content.Context
+import android.content.Intent
 import android.os.Bundle
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -21,18 +23,24 @@ object OtpInbox {
     }
 
     /** Takes the code only if it belongs to the request this app made. */
-    internal fun receive(activity: Activity) {
+    internal fun receive(intent: Intent) {
         if (handshake.isEmpty()) return
         runCatching {
-            WhatsAppOtpIncomingIntentHandler().processOtpCode(activity.intent, handshake, { c -> if (c.matches(Regex("\\d{6}"))) { code = c; handshake = "" } }, { _, _ -> })
+            WhatsAppOtpIncomingIntentHandler().processOtpCode(intent, handshake, { c -> if (c.matches(Regex("\\d{6}"))) { code = c; handshake = "" } }, { _, _ -> })
         }
     }
 }
 
+/** WhatsApp sends the code here by itself, without a tap, when the message template allows it. */
+class OtpReceiver : BroadcastReceiver() {
+    override fun onReceive(context: Context, intent: Intent) = OtpInbox.receive(intent)
+}
+
+/** Opened by the "Autofill" button in the WhatsApp message. */
 class OtpAutofillActivity : Activity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        OtpInbox.receive(this)
+        OtpInbox.receive(intent)
         packageManager.getLaunchIntentForPackage(packageName)?.let { startActivity(it) } // back to the open login screen
         finish()
     }

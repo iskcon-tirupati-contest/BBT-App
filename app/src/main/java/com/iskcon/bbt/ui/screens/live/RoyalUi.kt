@@ -43,6 +43,8 @@ import androidx.compose.material.icons.filled.QrCodeScanner
 import androidx.compose.material.icons.filled.ShoppingCart
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.ui.unit.Dp
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -195,12 +197,15 @@ fun RoyalChip(text: String, selected: Boolean, onClick: () -> Unit) {
     }
 }
 
-/** Big saffron gradient action button ("Complete Sale (₹950)"). */
+/** Big saffron gradient action button ("Complete Sale (₹950)"). While [busy] it keeps its place and colour and shows a spinner. */
 @Composable
-fun SaffronButton(text: String, enabled: Boolean, onClick: () -> Unit, modifier: Modifier = Modifier, icon: ImageVector? = Icons.Filled.CheckCircle) {
+fun SaffronButton(
+    text: String, enabled: Boolean, onClick: () -> Unit, modifier: Modifier = Modifier, icon: ImageVector? = Icons.Filled.CheckCircle,
+    height: Dp = 56.dp, busy: Boolean = false
+) {
     Box(
-        modifier.bouncyClick(enabled = enabled, onClick = onClick)
-            .fillMaxWidth().height(56.dp)
+        modifier.bouncyClick(enabled = enabled && !busy, onClick = onClick)
+            .fillMaxWidth().height(height)
             .shadow(if (enabled) 6.dp else 0.dp, RoundedCornerShape(16.dp), ambientColor = SaffronDeep, spotColor = SaffronDeep)
             .clip(RoundedCornerShape(16.dp))
             .background(
@@ -210,9 +215,10 @@ fun SaffronButton(text: String, enabled: Boolean, onClick: () -> Unit, modifier:
             .then(if (enabled) Modifier.shine(periodMs = 4200, alpha = 0.18f) else Modifier),
         contentAlignment = Alignment.Center
     ) {
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+        if (busy) CircularProgressIndicator(Modifier.size(22.dp), color = Color.White, strokeWidth = 2.5.dp)
+        else Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             if (icon != null) Icon(icon, contentDescription = null, tint = Color.White)
-            Text(text, color = Color.White, style = MaterialTheme.typography.titleLarge)
+            Text(text, color = Color.White, style = if (height < 52.dp) MaterialTheme.typography.titleMedium else MaterialTheme.typography.titleLarge)
         }
     }
 }
