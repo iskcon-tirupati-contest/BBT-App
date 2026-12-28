@@ -119,7 +119,7 @@ test('login by mobile and WhatsApp code: right code once, wrong codes limited, u
   await status(post('/auth/otp/verify', { mobile: '9848022222', code }), 400); // used up, even the right one
 });
 
-test('login code: provider failure is told, no two people on one number, switched-off accounts get no code, 5 per hour', async () => {
+test('login code: provider failure is told, no two people on one number, switched-off accounts get no code, 30 per hour', async () => {
   await oldCodes('9848022222');
   S.fail = true;
   await status(post('/auth/otp/send', { mobile: '9848022222' }), 503);
@@ -127,7 +127,7 @@ test('login code: provider failure is told, no two people on one number, switche
   await assert.rejects(db.query("UPDATE staff_profiles SET mobile='+91 98480-22222' WHERE staff_id=$1", [S.id]), /staff_profiles_mobile_unique/);
   const n = S.sms.length;
   await ok(post('/staff/active', { requestId: rid(), staffId: S.otherId, active: false }, S.admin));
-  for (let i = 0; i < 4; i++) { await oldCodes('9848022222'); await ok(post('/auth/otp/send', { mobile: '9848022222' })); }
+  for (let i = 0; i < 29; i++) { await oldCodes('9848022222'); await ok(post('/auth/otp/send', { mobile: '9848022222' })); }
   assert.equal(S.sms.length, n, 'switched-off account');
   await oldCodes('9848022222');
   assert.match((await status(post('/auth/otp/send', { mobile: '9848022222' }), 400)).message, /one hour/);

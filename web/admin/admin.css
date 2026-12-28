@@ -31,17 +31,20 @@ h1,h2,h3{font-family:var(--serif);font-weight:700;color:var(--navy-deep);margin:
 [hidden]{display:none!important}
 
 /* login */
-.login{min-height:100vh;display:grid;grid-template:1fr auto/1.15fr 1fr;background:linear-gradient(#26062a,#3d0a3a 45%,#26062a)}
+.login{--plum:#30082f;min-height:100vh;display:grid;grid-template:minmax(52vh,1fr) auto/1.15fr 1fr;position:relative;overflow:hidden;background:var(--plum)}
+/* The temple melts into the page to the right and downwards, so the page has no seams. */
+.temple{position:absolute;left:-4%;top:0;width:62%;height:76vh;background:url(/admin/login-temple.webp?v=2) 50% 0/cover no-repeat;-webkit-mask:linear-gradient(90deg,#000 46%,transparent 99%),linear-gradient(#000 48%,transparent 88%);-webkit-mask-composite:source-in;mask:linear-gradient(90deg,#000 46%,transparent 99%),linear-gradient(#000 48%,transparent 88%);mask-composite:intersect}
 .login[hidden]{display:none}
-.loginHero{position:relative;display:flex;flex-direction:column;align-items:center;justify-content:flex-end;padding:22vh 20px 14px;background:linear-gradient(rgba(38,6,42,.25),transparent 25%,rgba(61,10,58,.2) 50%,#3d0a3a 88%),url(/admin/login-temple.webp?v=2) top center/cover no-repeat}
-.loginArch{height:min(24vh,300px);aspect-ratio:4/3;padding:3px;border-radius:min(10vh,110px) min(10vh,110px) 18px 18px;background:var(--gold-grad);box-shadow:0 0 60px rgba(255,209,102,.55);animation:rise .7s var(--ease) both}
-.loginArch img{width:100%;height:100%;object-fit:cover;object-position:60% 0;border-radius:inherit;display:block}
+.loginHero{position:relative;z-index:1;display:flex;flex-direction:column;align-items:center;justify-content:flex-end;padding:4vh 20px 0}
+.arches{display:flex;justify-content:space-between;width:100%;max-width:760px;margin-bottom:auto}
+.loginArch{height:min(21vh,230px);aspect-ratio:6/5;padding:3px;border-radius:min(7vh,76px) min(7vh,76px) 16px 16px;background:var(--gold-grad);box-shadow:0 0 50px rgba(255,209,102,.45);animation:rise .7s var(--ease) both}
+.loginArch img{width:100%;height:100%;object-fit:cover;border-radius:inherit;display:block}
 .emblem{display:flex;align-items:center;justify-content:center;gap:12px;margin-top:10px}
 .emblem:before,.emblem:after{content:"";width:72px;height:12px;border-top:2px solid #ffd166;border-radius:50%}
 .loginHero h1{color:#fff;font-size:clamp(2.1rem,4vw,3.4rem);letter-spacing:.03em;margin:2px 0 0;white-space:nowrap}
 .loginSub{display:flex;align-items:center;gap:12px;margin:0;color:#ffd166;font:italic 700 clamp(1.35rem,2vw,1.8rem)/1.2 var(--serif);white-space:nowrap}
 .loginSub:before,.loginSub:after{content:"";width:46px;height:1px;background:#ffd166}
-.loginCard{align-self:center;justify-self:center;background:#fff4e6;width:min(430px,calc(100% - 40px));margin:20px;border-radius:26px;padding:26px 24px 20px;box-shadow:0 24px 60px rgba(0,0,0,.4),0 0 0 1px rgba(255,209,102,.7);text-align:center;animation:rise .6s var(--ease) both}
+.loginCard{position:relative;z-index:1;align-self:center;justify-self:center;background:#fff4e6;width:min(430px,calc(100% - 40px));margin:20px;border-radius:26px;padding:26px 24px 20px;box-shadow:0 24px 60px rgba(0,0,0,.4),0 0 0 1px rgba(255,209,102,.7);text-align:center;animation:rise .6s var(--ease) both}
 .loginCard label{display:block;text-align:left;font-weight:500;font-size:.9rem;margin-bottom:14px;color:#3d0a3a}
 .loginCard input{display:block;width:100%;margin-top:5px;padding:13px 15px;border-radius:14px;font-size:1rem}
 .loginCard .err{color:var(--bad);min-height:1.2em;margin:10px 0 0}
@@ -72,13 +75,18 @@ h1,h2,h3{font-family:var(--serif);font-weight:700;color:var(--navy-deep);margin:
 .pw button{position:absolute;right:6px;top:50%;transform:translateY(-50%);min-height:36px;padding:0 10px;border:0;background:none;color:#0b2a4d;font-weight:600;cursor:pointer}
 .btn.loginGo{width:100%;min-height:52px;justify-content:center;border-radius:99px;border:2px solid #fff;color:#fff;font-size:1.1rem;font-weight:600;background:linear-gradient(90deg,#d96a00,#c93a00);box-shadow:0 6px 16px rgba(201,58,0,.35)}
 .loginGo:hover{filter:brightness(1.07);color:#fff}.loginGo:disabled{opacity:.6}
-.loginFoot{grid-column:1/-1;position:relative;text-align:center;background:#26062a}
-.loginFoot>img{display:block;width:min(100%,56vh);margin:0 auto;height:auto;-webkit-mask:linear-gradient(90deg,transparent,#000 12%,#000 88%,transparent);mask:linear-gradient(90deg,transparent,#000 12%,#000 88%,transparent)}
-.curve{display:block;position:relative;width:100%;height:36px;margin-top:-35px}
-.loginFoot blockquote{position:relative;margin:0;padding:0 20px 12px;background:linear-gradient(#ffe9bf,#f3c983);color:#3d0a3a;font:italic 700 clamp(1.2rem,2vw,1.55rem)/1.2 var(--serif)}
-.loginFoot cite{display:block;margin-top:5px;font:500 .85rem var(--sans)}
-.loginLinks{margin:0;padding:8px;color:#ffd166}.loginLinks a{color:#fff;padding:6px}
-@media(max-width:820px){.login{display:flex;flex-direction:column}.loginHero{padding:max(15vh,118px) 16px 6px;background-size:cover,auto max(100%,420px);background-color:#26062a}.loginArch{height:20vh;border-radius:8vh 8vh 16px 16px}.loginFoot>img{-webkit-mask:linear-gradient(transparent,#000 30%);mask:linear-gradient(transparent,#000 30%)}.loginWays button{font-size:.88rem;gap:5px}.loginWays svg{width:16px}.emblem{margin-top:8px}.emblem img{width:44px;height:44px}.loginCard{margin:8px 0 14px;padding:18px}.loginFoot{margin-top:auto}}
+.loginFoot{grid-column:1/-1;position:relative;text-align:center;color:#fff}
+/* Full width: the photo in the middle, and a soft blurred copy of it carries its colours to both edges. */
+.team{position:relative;height:37vh;margin-top:-5vh;overflow:hidden;filter:brightness(.72);-webkit-mask:linear-gradient(transparent,#000 34%,#000 76%,transparent);mask:linear-gradient(transparent,#000 34%,#000 76%,transparent)}
+.team:before{content:"";position:absolute;inset:-40px;background:url(/admin/login-team.webp) 50% 30%/cover;filter:blur(34px) saturate(.55) brightness(.42)}
+.team img{position:relative;display:block;height:100%;width:min(100%,132vh);margin:0 auto;object-fit:cover;object-position:50% 20%;-webkit-mask:linear-gradient(90deg,transparent,#000 14%,#000 86%,transparent);mask:linear-gradient(90deg,transparent,#000 14%,#000 86%,transparent)}
+.loginFoot blockquote{position:relative;margin:-2vh 0 0;padding:0 20px;color:#ffd166;font:italic 700 clamp(1.25rem,2vw,1.65rem)/1.2 var(--serif);text-shadow:0 1px 8px #1c0420}
+.loginFoot cite{display:block;margin-top:3px;font:400 .85rem var(--sans);color:#f3e6ef}
+.loginLinks{margin:0;padding:6px 10px 10px;font-size:.88rem;color:#e9d6e4}.loginLinks a{color:#fff;padding:6px 3px}
+@media(max-width:820px){.login{display:flex;flex-direction:column}.temple{left:0;width:100%;height:max(46vh,360px);-webkit-mask:linear-gradient(#000 55%,transparent);mask:linear-gradient(#000 55%,transparent)}
+.loginHero{padding:14px 10px 6px}.arches{max-width:600px;margin-bottom:max(17vh,136px)}.loginArch{height:min(24vw,170px);border-radius:min(8vw,56px) min(8vw,56px) 12px 12px}.emblem{margin-top:4px}.emblem img{width:42px;height:42px}
+.loginCard{margin:8px 0 0;padding:18px}.loginFoot{margin-top:auto}.team{height:min(42vw,300px);margin-top:0;-webkit-mask:linear-gradient(transparent,#000 22%,#000 74%,transparent);mask:linear-gradient(transparent,#000 22%,#000 74%,transparent)}.team img{width:100%;-webkit-mask:none;mask:none}.team:before{display:none}.loginFoot blockquote{margin-top:-26px}
+.loginWays button{font-size:.88rem;gap:5px}.loginWays svg{width:16px}}
 
 /* layout */
 .app{display:grid;grid-template-columns:256px 1fr;min-height:100vh}
@@ -255,4 +263,3 @@ details.more{margin-top:10px}details.more summary{cursor:pointer;font-weight:500
 .bars{display:flex;align-items:end;gap:2px;height:110px}.bars i{flex:1;background:var(--navy-2);border-radius:3px 3px 0 0;min-width:2px}.bars i.none{background:var(--line)}
 @media(max-width:900px){.steps{grid-template-columns:1fr 1fr}.shiftCard{grid-template-columns:1fr;padding:12px 14px}.shiftCard em{grid-row:3;grid-column:1}.stallGrid{grid-template-columns:1fr 1fr}.topRight>a{display:none}}
 .picker>input{width:100%}
-@media(min-width:480px) and (max-width:820px){.loginHero{background:linear-gradient(90deg,#26062a calc(50% - 198px),transparent calc(50% - 110px),transparent calc(50% + 110px),#26062a calc(50% + 198px)),linear-gradient(transparent 50%,#3d0a3a 90%),url(/admin/login-temple.webp?v=2) top center/auto max(100%,440px) no-repeat #26062a}}

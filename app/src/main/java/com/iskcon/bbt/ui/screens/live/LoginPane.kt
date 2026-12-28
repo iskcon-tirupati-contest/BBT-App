@@ -33,6 +33,8 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -48,6 +50,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -90,7 +93,6 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
-import androidx.compose.ui.BiasAlignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
@@ -148,6 +150,7 @@ import org.json.JSONObject
 
 private val Plum = Color(0xFF3D0A3A)
 private val PlumDeep = Color(0xFF26062A)
+private val PageLow = Color(0xFF2E0730) // the page behind the top edge of the team photo
 private val TitleGold = Color(0xFFFFD166)
 private val Cormorant = FontFamily(Font(R.font.cormorant_bold, FontWeight.Bold), Font(R.font.cormorant_italic, FontWeight.Medium, FontStyle.Italic))
 
@@ -187,7 +190,10 @@ internal fun LoginPane(session: LiveSession, run: (suspend () -> Unit) -> Unit, 
     BoxWithConstraints(Modifier.fillMaxSize().background(Brush.verticalGradient(0f to PlumDeep, 0.45f to Plum, 1f to PlumDeep))) {
         val full = maxHeight
         val maxPhoto = maxWidth
-        val heroHeight = (full * 0.28f).coerceIn(200.dp, 440.dp)
+// What the title, the card and the words at the bottom leave free is shared by the two pictures, so the page fits on one screen.
+        val nav = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+        val free = full - nav - 492.dp
+        val heroHeight = (free * 0.58f).coerceIn(160.dp, 440.dp)
         GoldenDust(Modifier.matchParentSize())
         Column(
             Modifier.fillMaxSize().padding(top = if (keyboard) clock else 0.dp).imePadding().verticalScroll(scroll),
@@ -226,13 +232,13 @@ internal fun LoginPane(session: LiveSession, run: (suspend () -> Unit) -> Unit, 
                     }
                     Spacer(Modifier.height(4.dp))
                 }
-                AnimatedVisibility(!keyboard) { LoginFooter(minOf(maxPhoto, 560.dp) * 0.36f) }
+                AnimatedVisibility(!keyboard) { LoginFooter((free * 0.42f).coerceIn(96.dp, minOf(maxPhoto, 700.dp) * 0.4f)) }
             }
         }
     }
 }
 
-/** The temple, and in front of it Srila Prabhupada's original photo with the books in a golden arch. */
+/** The temple in full, with Sri Sri Radha Govinda on the left and Srila Prabhupada on the right, each in a golden arch. */
 @Composable
 private fun LoginHero(height: Dp) {
     var shown by remember { mutableStateOf(false) }
@@ -241,19 +247,23 @@ private fun LoginHero(height: Dp) {
     val glow by rememberInfiniteTransition(label = "glow").animateFloat(
         0.35f, 0.8f, infiniteRepeatable(tween(2600, easing = FastOutSlowInEasing), RepeatMode.Reverse), label = "g"
     )
-    Box(Modifier.fillMaxWidth().height(height), contentAlignment = Alignment.BottomCenter) {
-        Image(painterResource(R.drawable.login_temple), "ISKCON Tirupati temple", Modifier.matchParentSize(), contentScale = ContentScale.Crop, alignment = Alignment.TopCenter)
-        Box(Modifier.matchParentSize().background(Brush.verticalGradient(0f to PlumDeep.copy(alpha = 0.55f), 0.16f to Color.Transparent, 0.7f to Plum.copy(alpha = 0.1f), 1f to Plum)))
-        val arch = RoundedCornerShape(topStart = height * 0.2f, topEnd = height * 0.2f, bottomStart = 18.dp, bottomEnd = 18.dp)
-        Box(
-            Modifier.height(height * 0.54f).aspectRatio(4f / 3f)
-                .graphicsLayer { scaleX = pop; scaleY = pop; alpha = ((pop - 0.85f) / 0.15f).coerceIn(0f, 1f) }
-                .drawBehind {
-                    drawCircle(Brush.radialGradient(listOf(TitleGold.copy(alpha = glow * 0.7f), Color.Transparent), radius = size.width * 0.72f), radius = size.width * 0.72f)
-                }
-                .clip(arch).background(RoyalGold).padding(3.dp).clip(arch)
-        ) {
-            Image(painterResource(R.drawable.login_prabhupada), "Srila Prabhupada with his books", Modifier.matchParentSize(), contentScale = ContentScale.Crop, alignment = BiasAlignment(0.2f, 0f))
+    BoxWithConstraints(Modifier.fillMaxWidth().height(height), contentAlignment = Alignment.BottomCenter) {
+        Image(painterResource(R.drawable.login_temple), "ISKCON Tirupati temple", Modifier.matchParentSize().padding(bottom = 2.dp), contentScale = ContentScale.Crop, alignment = Alignment.TopCenter)
+        Box(Modifier.matchParentSize().background(Brush.verticalGradient(0f to PlumDeep.copy(alpha = 0.55f), 0.16f to Color.Transparent, 0.6f to Color.Transparent, 1f to Plum)))
+        // The gopuram stays free between the two pictures on every width.
+        val photo = minOf(height * 0.42f, maxWidth * 0.29f / 1.2f)
+        Row(Modifier.align(Alignment.TopCenter).statusBarsPadding().padding(top = 6.dp).widthIn(max = 620.dp).fillMaxWidth().padding(horizontal = 12.dp), horizontalArrangement = Arrangement.SpaceBetween) {
+            for ((picture, name) in listOf(R.drawable.login_govinda to "Sri Sri Radha Govinda", R.drawable.login_prabhupada to "Srila Prabhupada")) {
+                val arch = RoundedCornerShape(topStart = photo * 0.32f, topEnd = photo * 0.32f, bottomStart = 14.dp, bottomEnd = 14.dp)
+                Box(
+                    Modifier.height(photo).aspectRatio(1.2f)
+                        .graphicsLayer { scaleX = pop; scaleY = pop; alpha = ((pop - 0.85f) / 0.15f).coerceIn(0f, 1f) }
+                        .drawBehind {
+                            drawCircle(Brush.radialGradient(listOf(TitleGold.copy(alpha = glow * 0.6f), Color.Transparent), radius = size.width * 0.75f), radius = size.width * 0.75f)
+                        }
+                        .clip(arch).background(RoyalGold).padding(2.5.dp).clip(arch)
+                ) { Image(painterResource(picture), name, Modifier.matchParentSize(), contentScale = ContentScale.Crop) }
+            }
         }
     }
 }
@@ -292,37 +302,34 @@ private fun Emblem(modifier: Modifier) {
     }
 }
 
-/** The book distribution team of ISKCON Tirupati, a golden curve and Srila Prabhupada's words. */
+/** The team of ISKCON Tirupati, dimmed and melting into the page above and below, with Srila Prabhupada's words over its lower edge. */
 @Composable
 private fun LoginFooter(photo: Dp) {
     val d = LocalDensity.current
-    Column(Modifier.fillMaxWidth().staggerIn(7, 90)) {
-        Box(Modifier.fillMaxWidth().height(photo)) {
-            Image(painterResource(R.drawable.login_team), "The book distribution team of ISKCON Tirupati", Modifier.align(Alignment.Center).widthIn(max = 560.dp).fillMaxSize(), contentScale = ContentScale.Crop, alignment = Alignment.TopCenter)
-            Canvas(Modifier.matchParentSize()) {
-                drawRect(Brush.verticalGradient(listOf(Plum, Color.Transparent), endY = size.height * 0.12f))
-                val rise = 14.dp.toPx()
-                val curve = Path().apply {
-                    moveTo(0f, size.height); quadraticTo(size.width / 2, size.height - 2 * rise, size.width, size.height)
-                }
-                val fill = Path().apply { addPath(curve); lineTo(size.width, size.height + 2f); lineTo(0f, size.height + 2f); close() }
-                drawPath(fill, Color(0xFFFFE9BF))
-                drawPath(curve, Gold, style = Stroke(3.dp.toPx()))
-            }
+    Box(Modifier.fillMaxWidth().staggerIn(7, 90)) {
+        Box(Modifier.align(Alignment.TopCenter).widthIn(max = 700.dp).fillMaxWidth().height(photo + 24.dp)) {
+            Image(painterResource(R.drawable.login_team), "The book distribution team of ISKCON Tirupati", Modifier.matchParentSize(), contentScale = ContentScale.Crop, alignment = Alignment.TopCenter)
+            Box(Modifier.matchParentSize().background(Brush.verticalGradient(
+                0f to PageLow, 0.3f to PageLow.copy(alpha = 0.35f), 0.6f to PageLow.copy(alpha = 0.3f), 0.85f to PageLow.copy(alpha = 0.8f), 1f to PlumDeep
+            )))
         }
         Column(
-            Modifier.fillMaxWidth().background(Brush.verticalGradient(listOf(Color(0xFFFFE9BF), Color(0xFFF3C983)))).padding(horizontal = 20.dp).padding(bottom = 6.dp),
+            Modifier.fillMaxWidth().padding(top = photo).background(Brush.verticalGradient(0f to Color.Transparent, 0.3f to PlumDeep)).navigationBarsPadding(),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
-            Text("“Distribution of books and magazines\nis our most important activity.”", color = Plum, fontFamily = Cormorant, fontWeight = FontWeight.Bold, fontStyle = FontStyle.Italic,
+            Text("“Distribution of books and magazines\nis our most important activity.”", color = TitleGold, fontFamily = Cormorant, fontWeight = FontWeight.Bold, fontStyle = FontStyle.Italic,
                 fontSize = with(d) { 19.dp.toSp() }, lineHeight = with(d) { 21.dp.toSp() }, textAlign = TextAlign.Center)
-            Text("Srila Prabhupada, letter of 26 December 1971", color = Plum, style = MaterialTheme.typography.labelMedium, textAlign = TextAlign.Center, modifier = Modifier.padding(top = 2.dp))
-        }
-        Row(Modifier.fillMaxWidth().background(PlumDeep).navigationBarsPadding(), horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically) {
-            val uri = LocalUriHandler.current
-            TextButton(modifier = Modifier.height(36.dp), onClick = { runCatching { uri.openUri("$LIVE_API_BASE/privacy") } }) { Text("Privacy policy", color = Color.White, style = MaterialTheme.typography.labelLarge) }
-            Text("·", color = TitleGold)
-            TextButton(modifier = Modifier.height(36.dp), onClick = { runCatching { uri.openUri("$LIVE_API_BASE/terms") } }) { Text("Terms", color = Color.White, style = MaterialTheme.typography.labelLarge) }
+            Text("Srila Prabhupada, letter of 26 December 1971", color = Color.White.copy(alpha = 0.85f), style = MaterialTheme.typography.labelSmall, textAlign = TextAlign.Center, modifier = Modifier.padding(top = 2.dp))
+            Row(Modifier.padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                val uri = LocalUriHandler.current
+                val small = MaterialTheme.typography.labelMedium
+                val tight = PaddingValues(horizontal = 8.dp)
+                Text("© ISKCON Tirupati 2026", color = Color.White.copy(alpha = 0.85f), style = small, maxLines = 1, modifier = Modifier.padding(end = 2.dp))
+                Text("·", color = TitleGold)
+                TextButton(modifier = Modifier.height(36.dp), contentPadding = tight, onClick = { runCatching { uri.openUri("$LIVE_API_BASE/privacy") } }) { Text("Privacy policy", color = Color.White, style = small, maxLines = 1) }
+                Text("·", color = TitleGold)
+                TextButton(modifier = Modifier.height(36.dp), contentPadding = tight, onClick = { runCatching { uri.openUri("$LIVE_API_BASE/terms") } }) { Text("Terms", color = Color.White, style = small, maxLines = 1) }
+            }
         }
     }
 }

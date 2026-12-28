@@ -6,7 +6,7 @@ import { API } from './helpers.mjs';
 for (const [path, heading] of [
   ['/policies', 'Policies'], ['/privacy', 'Privacy policy'], ['/terms', 'Terms and conditions'],
   ['/refund', 'Refund and cancellation policy'], ['/shipping', 'Delivery policy'], ['/contact', 'Contact us'],
-  ['/delete-account', 'Request account deletion'],
+  ['/about', 'About us'], ['/pricing', 'Pricing details'], ['/delete-account', 'Request account deletion'],
 ]) {
   test(`policy page ${path} is public HTML`, async () => {
     const res = await fetch(API + path);
@@ -24,4 +24,13 @@ test('privacy policy states camera and customer-data practice', async () => {
   assert.match(html, /camera is used to scan book barcodes/);
   assert.match(html, /does not track location in the background/);
   assert.match(html, /do <strong>not<\/strong> collect customers/);
+  assert.match(html, /For an online order we collect the name, mobile number, delivery address/);
+});
+
+test('delivery and pricing pages state the delivery charge the store really takes', async () => {
+  const { shipping } = await (await fetch(API + '/shop/config')).json();
+  for (const path of ['/shipping', '/pricing']) {
+    const html = await (await fetch(API + path)).text();
+    for (const p of [shipping.flatPaise, shipping.freeAbovePaise]) assert.ok(html.includes('₹' + (p / 100).toLocaleString('en-IN')), path);
+  }
 });

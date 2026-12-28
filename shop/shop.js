@@ -2,14 +2,9 @@
 // BBT Tirupati Book Store: single-page storefront on the shared BBT API (/api/shop/*).
 // Routes (hash): #/  #/books?q=&lang=&sort=&page=&stock=1&featured=1  #/book/:id  #/checkout  #/order/:id  #/track  #/page/:name
 
-// ---- store details shown on Contact / policy pages (edit before go-live) ----
+// Delivery times shown in the store; the delivery policy (backend/src/policies.ts) says the same.
 const STORE = {
   name: 'BBT Tirupati Book Store',
-  org: 'ISKCON Tirupati',
-  address: 'ISKCON Sri Radha Govinda Mandir, Hare Krishna Road, Tirupati, Andhra Pradesh 517507',
-  phone: '',   // e.g. '+91 877 000 0000'
-  email: '',   // e.g. 'books@iskcontirupati.org'
-  hours: 'Monday to Saturday, 10 am to 6 pm',
   dispatchDays: '2 working days',
   deliveryDays: '4 to 8 working days',
 };
@@ -645,33 +640,8 @@ function trackPage(params) {
     form, out));
 }
 
-// ---------- content pages ----------
-function contentPage(name) {
-  const contact = [STORE.org, STORE.address, STORE.phone && `Phone: ${STORE.phone}`, STORE.email && `Email: ${STORE.email}`, `Hours: ${STORE.hours}`].filter(Boolean);
-  const pages = {
-    contact: ['Contact us', [['', contact.join('\n')], ['Questions about an order?', 'Please keep your order number (it starts with BBT) ready. You can also see your order status any time on the Track order page.']]],
-    shipping: ['Shipping policy', [
-      ['Where we deliver', 'We ship to all serviceable PIN codes in India through India Post and trusted courier partners.'],
-      ['Dispatch and delivery time', `Orders are packed at our Tirupati godown and dispatched within ${STORE.dispatchDays} of payment. Delivery usually takes ${STORE.deliveryDays} after dispatch, depending on your location.`],
-      ['Delivery charges', `A flat delivery charge of ${rupees(CFG.shipping.flatPaise)} applies to orders below ${rupees(CFG.shipping.freeAbovePaise)}. Orders of ${rupees(CFG.shipping.freeAbovePaise)} or more are delivered free.`],
-      ['Tracking', 'When your parcel ships, the courier name and tracking number appear on your order page.']]],
-    refunds: ['Cancellation & refunds', [
-      ['Cancelling an order', 'You can ask us to cancel your order any time before it is shipped. Contact us with your order number and we will cancel it and refund the full amount.'],
-      ['Damaged or wrong books', 'If a book arrives damaged or is not what you ordered, contact us within 7 days of delivery with a photo. We will send a replacement or refund it.'],
-      ['How refunds are paid', 'Refunds go back to the original payment method through Razorpay. Banks usually credit them within 5 to 7 working days.']]],
-    terms: ['Terms of use', [
-      ['', `This website is operated by ${STORE.org} to distribute books published by the Bhaktivedanta Book Trust. By placing an order you agree to these terms.`],
-      ['Prices and availability', 'Prices are in Indian rupees and include applicable taxes. Stock is shared with our book stalls, so availability can change; if a book becomes unavailable after you pay, we will refund it in full.'],
-      ['Payments', 'Payments are processed securely by Razorpay. We do not see or store your card or bank details.']]],
-    privacy: ['Privacy policy', [
-      ['What we collect', 'Your name, mobile number, optional email and delivery address, only to deliver your order and contact you about it.'],
-      ['What we do not do', 'We do not sell or share your details with anyone except the courier delivering your parcel and our payment partner Razorpay.'],
-      ['Your device', 'Your cart and saved address are kept in your own browser so you do not have to type them again. Clearing your browser data removes them.']]],
-  };
-  const p = pages[name];
-  if (!p) { notFound(); return; }
-  setPage(p[0], h('div', { class: 'prose' }, h('h1', null, p[0]), h('span', { class: 'ornament' }), p[1].map(([t, body]) => [t ? h('h2', null, t) : null, h('p', { style: 'white-space:pre-line' }, body)])));
-}
+// Policy pages are served by the API (backend/src/policies.ts), one set for the store, the stalls and the app. Old #/page/ links still work.
+const POLICY = { contact: 'contact', shipping: 'shipping', refunds: 'refund', terms: 'terms', privacy: 'privacy' };
 function notFound() { setPage('Not found', h('div', { class: 'wrap' }, h('div', { class: 'empty' }, h('div', { class: 'big' }, '🪷'), h('p', null, 'This page could not be found.'), h('a', { class: 'btn dark', href: '#/' }, 'Go home')))); }
 
 // ---------- router ----------
@@ -690,7 +660,7 @@ function route() {
     case 'checkout': return checkoutPage();
     case 'order': return parts[1] ? orderPage(parts[1]) : notFound();
     case 'track': return trackPage(params);
-    case 'page': return contentPage(parts[1]);
+    case 'page': return POLICY[parts[1]] ? location.replace('/' + POLICY[parts[1]]) : notFound();
     default: return notFound();
   }
 }

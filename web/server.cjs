@@ -12,7 +12,7 @@ const SHOP_DIR = path.join(__dirname, '..', 'shop'), ADMIN_DIR = path.join(__dir
 const TYPES = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.svg': 'image/svg+xml', '.png': 'image/png', '.jpg': 'image/jpeg', '.ico': 'image/x-icon', '.webmanifest': 'application/manifest+json', '.txt': 'text/plain; charset=utf-8', '.webp': 'image/webp', '.woff2': 'font/woff2' };
 const FONT_FILE = /^fonts\/[a-z0-9-]+\.woff2$/; // self-hosted store fonts (shop/fonts, see fetch-fonts.cjs)
 const SHOP_FILES = new Set(['index.html', 'shop.js', 'shop.css', 'logo.svg', 'robots.txt', 'manifest.webmanifest']);
-const ADMIN_FILES = new Set(['index.html', 'admin.js', 'work.js', 'purchases.js', 'admin.css', 'login-temple.webp', 'login-prabhupada.webp', 'login-team.webp']);
+const ADMIN_FILES = new Set(['index.html', 'admin.js', 'work.js', 'purchases.js', 'admin.css', 'login-temple.webp', 'login-prabhupada.webp', 'login-govinda.webp', 'login-team.webp']);
 
 const STAFF_FILES = new Set(['staff.js', 'staff.css']);
 
@@ -21,11 +21,13 @@ const SHOP_CSP = ["default-src 'self'", "script-src 'self' https://checkout.razo
   "connect-src 'self' https://api.razorpay.com https://lumberjack.razorpay.com", "img-src 'self' data: https:", "style-src 'self' 'unsafe-inline'", "font-src 'self' data:", ...COMMON].join('; ');
 const ADMIN_CSP = ["default-src 'self'", "img-src 'self' data: blob:", "style-src 'self' 'unsafe-inline'", ...COMMON].join('; ');
 
-function proxy(req, res) {
+const POLICY = /^\/(policies|about|pricing|privacy|terms|refund|shipping|contact|delete-account)\/?$/; // the API's public pages
+
+function proxy(req, res, to = req.url.slice(4) || '/') {
   const headers = {};
   for (const k of ['content-type', 'content-length', 'authorization', 'x-razorpay-signature']) if (req.headers[k]) headers[k] = req.headers[k];
   headers['x-real-ip'] = String(req.headers['x-real-ip'] || req.socket.remoteAddress || '');
-  const p = http.request({ hostname: API_HOST, port: API_PORT, path: req.url.slice(4) || '/', method: req.method, headers, timeout: 30000 }, r => {
+  const p = http.request({ hostname: API_HOST, port: API_PORT, path: to, method: req.method, headers, timeout: 30000 }, r => {
     const out = { 'content-type': r.headers['content-type'] || 'application/json', 'cache-control': r.headers['cache-control'] || 'no-store' };
     res.writeHead(r.statusCode, out);
     r.pipe(res);
@@ -58,6 +60,8 @@ http.createServer((req, res) => {
   const url = new URL(req.url, 'http://x');
   if (url.pathname.startsWith('/api/') && ['GET', 'POST'].includes(req.method)) return proxy(req, res);
   if (req.method !== 'GET' && req.method !== 'HEAD') { res.writeHead(405); res.end(); return; }
+  const policy = POLICY.exec(url.pathname);
+  if (policy) return proxy(req, res, '/' + policy[1]);
   if (url.pathname === '/admin') { res.writeHead(301, { location: '/admin/' }); res.end(); return; }
   if (url.pathname.startsWith('/admin/')) {
     const name = url.pathname.slice(7);

@@ -2,6 +2,12 @@
 // Organisation details come from env so they can be corrected without a code change:
 //   POLICY_ORG, POLICY_ADDRESS, POLICY_EMAIL, POLICY_PHONE, POLICY_UPDATED (YYYY-MM-DD)
 import { Controller, Get, Header } from '@nestjs/common';
+import { shippingRules } from './shop';
+
+const STORE = 'https://krishnacontest.org/';
+const DISPATCH = '2 working days', DELIVERY = '4 to 8 working days'; // the same words as STORE in shop/shop.js
+const rs = (paise: number) => '₹' + (paise / 100).toLocaleString('en-IN');
+const deliveryCharge = () => { const r = shippingRules(); return `${rs(r.flatPaise)} for orders below ${rs(r.freeAbovePaise)}; free from ${rs(r.freeAbovePaise)}.`; };
 
 const esc = (s: string) => s.replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c] as string));
 
@@ -23,7 +29,7 @@ function contactLines(): string {
     (!o.email && !o.phone ? '<br>Please contact the temple office or the book stall manager.' : '') + '</p>';
 }
 
-const NAV = [['policies', 'All policies'], ['privacy', 'Privacy'], ['terms', 'Terms'], ['refund', 'Refunds & cancellation'], ['shipping', 'Delivery'], ['contact', 'Contact'], ['delete-account', 'Delete account']];
+const NAV = [['policies', 'All policies'], ['about', 'About us'], ['pricing', 'Pricing'], ['privacy', 'Privacy'], ['terms', 'Terms'], ['refund', 'Refunds & cancellation'], ['shipping', 'Delivery'], ['contact', 'Contact'], ['delete-account', 'Delete account']];
 
 function page(slug: string, title: string, body: string): string {
   const o = org();
@@ -38,7 +44,7 @@ main{max-width:760px;margin:0 auto;padding:20px}nav{font-size:14px;margin-bottom
 h2{font-family:Georgia,serif;color:#13294B;border-left:4px solid #F08A24;padding-left:10px}h3{color:#13294B;margin-bottom:4px}
 .card{background:#fff;border:1px solid #F3DDA8;border-radius:14px;padding:4px 20px 14px}footer{text-align:center;color:#5B4A35;font-size:13px;padding:24px}
 </style></head><body><header><h1>BBT Book Distribution</h1><p>${o.name.toUpperCase()}</p></header>
-<main><nav>${nav}</nav><div class="card"><h2>${title}</h2><p><em>Last updated: ${o.updated}</em></p>${body}</div></main>
+<main><nav><a href="${STORE}">← Book store</a> · ${nav}</nav><div class="card"><h2>${title}</h2><p><em>Last updated: ${o.updated}</em></p>${body}</div></main>
 <footer>&copy; ${new Date().getFullYear()} ${o.name}. Books of the Bhaktivedanta Book Trust.</footer></body></html>`;
 }
 
@@ -48,9 +54,9 @@ export class PoliciesApi {
   index() {
     const o = org();
     return page('policies', 'Policies', `
-<p>${o.name} distributes the books of the Bhaktivedanta Book Trust (BBT) at book stalls in and around Tirupati. Sales at the stalls are recorded with the
-<strong>BBT Tirupati</strong> point-of-sale app used by our staff. Customers pay at the stall in cash or by UPI.</p>
-<ul><li><a href="/privacy">Privacy policy</a></li><li><a href="/terms">Terms and conditions</a></li>
+<p>${o.name} distributes the books of the Bhaktivedanta Book Trust (BBT) at book stalls in and around Tirupati and through the <a href="${STORE}">online book store</a>.
+Sales at the stalls are recorded with the <strong>BBT Tirupati</strong> point-of-sale app used by our staff.</p>
+<ul><li><a href="/about">About us</a></li><li><a href="/pricing">Pricing details</a></li><li><a href="/privacy">Privacy policy</a></li><li><a href="/terms">Terms and conditions</a></li>
 <li><a href="/refund">Refund and cancellation policy</a></li><li><a href="/shipping">Delivery policy</a></li><li><a href="/contact">Contact us</a></li></ul>`);
   }
 
@@ -58,7 +64,7 @@ export class PoliciesApi {
   privacy() {
     const o = org();
     return page('privacy', 'Privacy policy', `
-<p>This policy explains what information the BBT Tirupati app and its server collect, why, and how it is protected. The app is used only by
+<p>This policy explains what information the BBT Tirupati app, our online book store and their server collect, why, and how it is protected. The app is used only by
 authorised staff of ${o.name} to record book sales at our stalls. It is not offered to the general public.</p>
 <h3>Information about staff</h3>
 <p>For each staff account we store a name, username, employee code, role, the stalls the person works at, and a securely hashed password.
@@ -73,8 +79,12 @@ details only to decide on the registration. If it is approved they become the st
 and documents are deleted at once; the mobile number, name and decision are kept for 90 days. A form that is not finished is deleted after two days.</p>
 <p>If login by mobile number is used, we send a one-time code to the staff member's mobile by WhatsApp, through our messaging provider Exotel. The app never reads
 messages: WhatsApp hands over only this code, by itself or when the person taps Autofill or Copy code, or the person types it.</p>
-<h3>Information about customers</h3>
-<p>We do <strong>not</strong> collect customers' addresses or card details. If a customer wishes, the staff member may write the customer's name and
+<h3>Information about online store customers</h3>
+<p>For an online order we collect the name, mobile number, delivery address and, if given, the email address. We use them only to deliver the order and to contact
+the customer about it, and share them only with the courier and our payment partner Razorpay. Card and bank details are entered with Razorpay; we never see or store them.
+The cart and the last address are also kept in the customer's own browser, and are removed by clearing the browser data.</p>
+<h3>Information about customers at our stalls</h3>
+<p>At the stalls we do <strong>not</strong> collect customers' addresses or card details. If a customer wishes, the staff member may write the customer's name and
 mobile number on the bill, only to send the receipt and answer questions about the purchase. A sale record contains the books, quantities, prices, any
 free items and donation, the payment method (cash or UPI), the stall and the time. For UPI payments made with a QR code generated through our payment partner
 Razorpay, we keep the payment reference and amount returned by Razorpay so the payment can be matched to the sale. UPI payments are processed by
@@ -97,8 +107,8 @@ sale details listed above and the customer's name if it was given. It is sent on
 <p>When there is no network, sales are kept temporarily on the staff phone and sent to the server automatically when the connection returns.</p>
 <h3>How we use and share information</h3>
 <p>Information is used only to run book distribution: recording sales, managing stock, closing shifts, preventing fraud, and staff incentives.
-We do not sell information or use it for advertising. We share it only with service providers who help us run the service (cloud hosting, and
-Razorpay for UPI payments, Exotel and WhatsApp for login codes and registration messages, and Google Firebase for notifications), or when required by law.</p>
+We do not sell information or use it for advertising. We share it only with service providers who help us run the service (cloud hosting,
+Razorpay for payments, couriers for online orders, Exotel and WhatsApp for login codes and registration messages, and Google Firebase for notifications), or when required by law.</p>
 <h3>Security and retention</h3>
 <p>All traffic between the app and the server is encrypted (HTTPS). Access is limited by role, sessions expire automatically, and the database is
 backed up daily. Sales and stock records are kept as long as required for accounting and legal purposes. Staff accounts are deactivated when
@@ -114,13 +124,18 @@ payment or a receipt can contact us using the details below.</p>
   terms() {
     const o = org();
     return page('terms', 'Terms and conditions', `
-<p>These terms apply to purchases of books at book stalls operated by ${o.name}, and to use of the BBT Tirupati staff app.</p>
+<p>These terms apply to purchases of books at book stalls and in the online book store operated by ${o.name}, and to use of the BBT Tirupati staff app.</p>
 <h3>Purchases at our stalls</h3>
-<ul><li>All books are sold in person at our stalls. Prices are in Indian Rupees and are as shown at the stall and on the receipt.</li>
+<ul><li>Prices are in Indian Rupees and are as shown at the stall and on the receipt.</li>
 <li>Payment is accepted in cash or by UPI. A sale is complete when the payment is received in full; a UPI payment is complete only when it is
 confirmed by the payment system, not on the basis of a screenshot.</li>
 <li>Every sale has a receipt number (for example BBT-000123). Please keep it for any return.</li>
 <li>Returns and refunds are covered by our <a href="/refund">refund and cancellation policy</a>.</li></ul>
+<h3>Orders in the online store</h3>
+<ul><li>Prices are in Indian Rupees and include applicable taxes. Any delivery charge is shown before you pay.</li>
+<li>Payment is by UPI, card, net banking or wallet, processed by Razorpay. An order is confirmed when the payment is confirmed.</li>
+<li>Stock is shared with our stalls. If a book is no longer available after you pay, we refund it in full.</li>
+<li>Delivery is covered by our <a href="/shipping">delivery policy</a>.</li></ul>
 <h3>Staff app</h3>
 <ul><li>The app may be used only by staff authorised by ${o.name}, with their own username and password, which must not be shared.</li>
 <li>Staff must record every sale truthfully in the app at the time of sale, and must never mark a UPI payment as received unless the app
@@ -135,9 +150,13 @@ paid for it.</p>
   @Get('refund') @Header('Content-Type', 'text/html; charset=utf-8') @Header('Cache-Control', 'public, max-age=3600')
   refund() {
     return page('refund', 'Refund and cancellation policy', `
-<h3>Cancelling a purchase</h3>
+<h3>Online orders</h3>
+<ul><li>An order can be cancelled any time before it is shipped. Contact us with the order number and we refund the full amount.</li>
+<li>If a book arrives damaged or is not what you ordered, contact us within <strong>7 days</strong> of delivery with a photo. We send a replacement or refund it.</li>
+<li>Refunds go back to the original payment method, normally within 5 to 7 working days.</li></ul>
+<h3>Cancelling a purchase at a stall</h3>
 <p>If you change your mind before leaving the stall, the stall staff can cancel the sale and return your money in full, by the same method you paid.</p>
-<h3>Returns</h3>
+<h3>Returns at a stall</h3>
 <ul><li>Books may be returned within <strong>30 days</strong> of purchase at the <strong>same stall</strong>, with the receipt number.</li>
 <li>Books must be unused and in the condition they were sold in. Part of a purchase may be returned.</li>
 <li>Returns are handled by the stall manager.</li>
@@ -156,8 +175,35 @@ Such payments are refunded to the original account, normally within 5 to 7 worki
   @Get('shipping') @Header('Content-Type', 'text/html; charset=utf-8') @Header('Cache-Control', 'public, max-age=3600')
   shipping() {
     return page('shipping', 'Delivery policy', `
-<p>All sales are made in person at our book stalls. Books are handed over to the customer at the stall as soon as the payment is complete.
-We do not ship or courier books, so no delivery charges or delivery times apply.</p>
+<h3>Online orders</h3>
+<ul><li>We ship to all serviceable PIN codes in India through India Post and courier partners.</li>
+<li>Orders are packed in Tirupati and dispatched within ${DISPATCH} of payment. Delivery usually takes ${DELIVERY} after dispatch, depending on the place.</li>
+<li>Delivery charge: ${deliveryCharge()}</li>
+<li>When the parcel is sent, the courier name and tracking number appear on the order page.</li></ul>
+<h3>At our book stalls</h3>
+<p>Books are handed over at the stall as soon as the payment is complete. No delivery charge applies.</p>
+<h3>Contact</h3>${contactLines()}`);
+  }
+
+  @Get('about') @Header('Content-Type', 'text/html; charset=utf-8') @Header('Cache-Control', 'public, max-age=3600')
+  about() {
+    const o = org();
+    return page('about', 'About us', `
+<p>${o.name} distributes the books of His Divine Grace A.C. Bhaktivedanta Swami Prabhupada, published by the Bhaktivedanta Book Trust (BBT).</p>
+<h3>What we sell</h3><p>Printed books and magazines, in several Indian languages and English.</p>
+<h3>Where we sell</h3>
+<ul><li><strong>Online:</strong> the <a href="${STORE}">BBT Tirupati Book Store</a>, delivered across India.</li>
+<li><strong>Book stalls:</strong> in and around Tirupati. Our staff record each sale in the BBT Tirupati app, and customers pay in cash or by UPI.</li></ul>
+<h3>Contact</h3>${contactLines()}`);
+  }
+
+  @Get('pricing') @Header('Content-Type', 'text/html; charset=utf-8') @Header('Cache-Control', 'public, max-age=3600')
+  pricing() {
+    return page('pricing', 'Pricing details', `
+<ul><li>All prices are in Indian Rupees and include applicable taxes.</li>
+<li>The price of each book is shown on its page in the <a href="${STORE}">online store</a>, and at the stall. There are no subscriptions or hidden charges.</li>
+<li>Delivery of online orders: ${deliveryCharge()}</li>
+<li>The full amount, with delivery, is shown before you pay.</li></ul>
 <h3>Contact</h3>${contactLines()}`);
   }
 
@@ -165,7 +211,7 @@ We do not ship or courier books, so no delivery charges or delivery times apply.
   contact() {
     return page('contact', 'Contact us', `
 <p>For questions about a purchase, a receipt, a refund or a UPI payment, please contact:</p>${contactLines()}
-<p>Please mention your receipt number (for example BBT-000123) or, for a UPI payment, the date, time, amount and UPI reference.</p>
+<p>Please mention your order number, your receipt number (for example BBT-000123) or, for a UPI payment, the date, time, amount and UPI reference.</p>
 <p>Staff who want their app account removed can use our <a href="/delete-account">account deletion</a> page.</p>`);
   }
 

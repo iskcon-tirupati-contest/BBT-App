@@ -8,7 +8,10 @@ import { randomBytes, randomInt, timingSafeEqual } from 'node:crypto';
 import type { PoolClient } from 'pg';
 import { hash, pool, str, tx } from './core';
 
-const EXPIRY_MIN = 5, RESEND_S = 30, MAX_PER_HOUR = 5, MAX_TRIES = 5, MAX_REGISTER_PER_DAY = 200;
+// A login code must never hold up selling: 30 an hour is far more than a person needs, and only stops a script
+// that sends paid messages to somebody's phone all day. Registration is open to strangers, so it stays at 5.
+const MAX_PER_HOUR = { login: 30, register: 5 };
+const EXPIRY_MIN = 5, RESEND_S = 30, MAX_TRIES = 5, MAX_REGISTER_PER_DAY = 200;
 
 /** Indian mobile as 10 digits, or null. Accepts +91, 0 and spaces in front. */
 export function mobile10(v: any): string | null {
@@ -73,7 +76,7 @@ export async function sendCode(purpose: Purpose, mobile: string, person?: (c: Po
     const recent = (await c.query(`SELECT count(*)::int AS n, coalesce(extract(epoch FROM now()-max(created_at)), 1e9)::float AS ago
       FROM login_codes WHERE mobile=$1 AND purpose=$2 AND created_at > now() - interval '1 hour'`, [mobile, purpose])).rows[0];
     if (recent.ago < RESEND_S) throw new BadRequestException(`Please wait ${Math.ceil(RESEND_S - recent.ago)} seconds, then ask for a new code`);
-    if (recent.n >= MAX_PER_HOUR) throw new BadRequestException('Too many codes asked for this number. Try after one hour' + (purpose === 'login' ? ', or use your password' : ''));
+    if (recent.n >= MAX_PER_HOUR[purpose]) throw new BadRequestException('Too many codes asked for this number. Try after one hour' + (purpose === 'login' ? ', or use your password' : ''));
     // The registration page is open to everyone and every message costs money, so a day has a limit.
     if (purpose === 'register' && (await c.query("SELECT count(*)::int AS n FROM login_codes WHERE purpose='register'")).rows[0].n >= MAX_REGISTER_PER_DAY)
       throw new ServiceUnavailableException('Too many registrations today. Please try again tomorrow');
