@@ -10,6 +10,8 @@ import javax.net.ssl.HttpsURLConnection
 
 /** Live or test server, chosen by the build flavor (prod / staging). */
 val LIVE_API_BASE: String = com.iskcon.bbt.BuildConfig.API_BASE
+/** The website of the same server: store, staff registration and policy pages. */
+val LIVE_WEB_BASE: String = LIVE_API_BASE.replace("://api.", "://")
 
 class ApiError(val status: Int, val body: String = "") : Exception(
     when {

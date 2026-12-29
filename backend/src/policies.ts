@@ -1,10 +1,11 @@
 // Public policy pages (Play Store privacy URL, Razorpay website review): privacy, terms, refund, shipping, contact.
 // Organisation details come from env so they can be corrected without a code change:
 //   POLICY_ORG, POLICY_ADDRESS, POLICY_EMAIL, POLICY_PHONE, POLICY_UPDATED (YYYY-MM-DD)
-import { Controller, Get, Header } from '@nestjs/common';
+import { Controller, Get, Header, Redirect } from '@nestjs/common';
 import { shippingRules } from './shop';
 
-const STORE = 'https://krishnacontest.org/';
+const STORE = '/'; // these pages are opened on the website, under the store's own address
+const SITE = 'https://brihatmridangavidyalaya.com/';
 const DISPATCH = '2 working days', DELIVERY = '4 to 8 working days'; // the same words as STORE in shop/shop.js
 const rs = (paise: number) => '₹' + (paise / 100).toLocaleString('en-IN');
 const deliveryCharge = () => { const r = shippingRules(); return `${rs(r.flatPaise)} for orders below ${rs(r.freeAbovePaise)}; free from ${rs(r.freeAbovePaise)}.`; };
@@ -50,6 +51,10 @@ h2{font-family:Georgia,serif;color:#13294B;border-left:4px solid #F08A24;padding
 
 @Controller()
 export class PoliciesApi {
+  /** The api. address has no page of its own: send people to the website. */
+  @Get() @Redirect(SITE, 302)
+  root() {}
+
   @Get('policies') @Header('Content-Type', 'text/html; charset=utf-8') @Header('Cache-Control', 'public, max-age=3600')
   index() {
     const o = org();

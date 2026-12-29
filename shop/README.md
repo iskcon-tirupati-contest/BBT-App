@@ -1,12 +1,12 @@
-# krishnacontest.org: online book store + admin console (Phases 25–26)
+# brihatmridangavidyalaya.com: online book store + admin console (Phases 25–26)
 
 One domain, one Node server (`web/server.cjs`, pm2 `bbt-web`, 127.0.0.1:3000), one API, one database:
 
 ```
-krishnacontest.org/          → online book store for the public   (files in shop/)
-krishnacontest.org/admin/    → admin console, same features as the Android admin (files in web/admin/)
-krishnacontest.org/api/*     → BBT API (bbt-api :4000), path without /api
-Android app (admin + sellers) → api.krishnacontest.org (same API)
+brihatmridangavidyalaya.com/          → online book store for the public   (files in shop/)
+brihatmridangavidyalaya.com/admin/    → admin console, same features as the Android admin (files in web/admin/)
+brihatmridangavidyalaya.com/api/*     → BBT API (bbt-api :4000), path without /api
+Android app (admin + sellers) → api.brihatmridangavidyalaya.com (same API)
 ```
 
 Same books, prices (STANDARD list), covers, stock ledger and Razorpay keys as the Android app.
@@ -29,11 +29,11 @@ Same books, prices (STANDARD list), covers, stock ledger and Razorpay keys as th
 | `SHOP_SHIPPING_PAISE` | `6000` (₹60) | Flat delivery charge |
 | `SHOP_FREE_SHIPPING_PAISE` | `99900` (₹999) | Free delivery at or above this cart value |
 
-Razorpay dashboard → Webhooks → existing URL `https://api.krishnacontest.org/webhooks/razorpay`:
+Razorpay dashboard → Webhooks → existing URL `https://api.brihatmridangavidyalaya.com/webhooks/razorpay`:
 also tick **payment.captured** and **order.paid**. Auto-capture on (the server also captures authorised payments).
 
 ## nginx
-`krishnacontest.org` already proxies to `127.0.0.1:3000`; keep it, and pass the client IP:
+`brihatmridangavidyalaya.com` already proxies to `127.0.0.1:3000`; keep it, and pass the client IP:
 ```nginx
 location / { proxy_pass http://127.0.0.1:3000; proxy_set_header Host $host; proxy_set_header X-Real-IP $remote_addr; client_max_body_size 4m; }
 ```

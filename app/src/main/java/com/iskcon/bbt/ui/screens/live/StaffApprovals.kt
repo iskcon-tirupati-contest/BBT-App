@@ -59,11 +59,11 @@ import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 
 /*
- * Pending approvals (admin): people who registered themselves on krishnacontest.org/staff_registration.
+ * Pending approvals (admin): people who registered themselves on brihatmridangavidyalaya.com/staff_registration.
  * Approving makes the account and the server tells the person on WhatsApp; declining deletes their details and papers.
  */
 
-private const val REGISTRATION_PAGE = "https://krishnacontest.org/staff_registration"
+private val REGISTRATION_PAGE = "$LIVE_WEB_BASE/staff_registration"
 private const val REG_DOCS = "/registrations/documents/"
 
 private fun sentOn(iso: String): String =

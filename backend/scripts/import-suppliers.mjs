@@ -6,7 +6,7 @@
 // computer: the details go only to your own server over HTTPS, never into git.
 //
 // usage (dry run, shows what would happen):
-//   API_URL=https://api.krishnacontest.org ADMIN_USER=... ADMIN_PASS=... node backend/scripts/import-suppliers.mjs data/suppliers-private.json
+//   API_URL=https://api.brihatmridangavidyalaya.com ADMIN_USER=... ADMIN_PASS=... node backend/scripts/import-suppliers.mjs data/suppliers-private.json
 // add --apply to really create the suppliers. Suppliers that already exist (same name) are left as they are;
 // their book lists are still filled in. Books are matched to the catalogue by SKU = supplier code, else by
 // title + language; anything not matched is listed so the BBT admin can link it in the app.

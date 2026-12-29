@@ -1,4 +1,4 @@
-// krishnacontest.org: one server for everything public.
+// brihatmridangavidyalaya.com (and the older krishnacontest.org): one server for everything public.
 //   /            the online book store (files in ../shop)
 //   /admin       the admin console (files in ./admin), same features as the Android admin
 //   /staff_registration   the form for people who want to join (files in ./staff)

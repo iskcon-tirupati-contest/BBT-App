@@ -1,4 +1,4 @@
-// People register themselves on krishnacontest.org/staff_registration. The number is confirmed with a WhatsApp code first,
+// People register themselves on brihatmridangavidyalaya.com/staff_registration. The number is confirmed with a WhatsApp code first,
 // because it later works as a login. The admin checks the details and papers under Staff > Approvals: approving makes the
 // account (verified and locked) and tells the person by WhatsApp; declining deletes their details and papers.
 //

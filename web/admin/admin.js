@@ -1,5 +1,5 @@
 'use strict';
-// BBT Tirupati admin console (krishnacontest.org/admin). Same API and the same admin features as the Android app:
+// BBT Tirupati admin console (brihatmridangavidyalaya.com/admin). Same API and the same admin features as the Android app:
 // The Android admin is the reference: same tabs, same names, same functions. This file has the helpers, Home, Reports,
 // Books, Inventory, Online, Staff, Payroll and Stalls; work.js has Allocate, notifications and My profile; purchases.js has Purchases.
 
@@ -772,7 +772,7 @@ function docsPanel(p, staffId, after, mine) {
       }]]));
 }
 const roleOptions = [['seller', 'Seller'], ['stall_manager', 'Stall manager'], ['godown_manager', 'Godown keeper'], ['auditor', 'Auditor'], ['bbt_admin', 'BBT admin (buying)']];
-const REG_LINK = 'https://krishnacontest.org/staff_registration';
+const REG_LINK = 'https://brihatmridangavidyalaya.com/staff_registration';
 const registrations = () => cached('registrations', 'registrations', 20000);
 route('staff', { label: 'Staff', title: 'Staff Directory', roles: ['super_admin', 'auditor'], render: async params => {
   if (!isAdmin()) return staffPage();

@@ -34,3 +34,9 @@ test('delivery and pricing pages state the delivery charge the store really take
     for (const p of [shipping.flatPaise, shipping.freeAbovePaise]) assert.ok(html.includes('₹' + (p / 100).toLocaleString('en-IN')), path);
   }
 });
+
+test('the api address itself sends people to the website', async () => {
+  const r = await fetch(API + '/', { redirect: 'manual' });
+  assert.equal(r.status, 302);
+  assert.equal(r.headers.get('location'), 'https://brihatmridangavidyalaya.com/');
+});

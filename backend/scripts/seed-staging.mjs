@@ -15,7 +15,7 @@ const { ADMIN_USER, ADMIN_PASS, SEED_PASSWORD } = process.env;
 if (!API || !ADMIN_USER || !ADMIN_PASS || !SEED_PASSWORD) {
   console.error('Set API_URL, ADMIN_USER, ADMIN_PASS and SEED_PASSWORD'); process.exit(1);
 }
-if (/\/\/api\.krishnacontest\.org/.test(API)) { console.error('Refusing to seed the PRODUCTION server'); process.exit(1); }
+if (/\/\/api\.(krishnacontest\.org|brihatmridangavidyalaya\.com)/.test(API)) { console.error('Refusing to seed the PRODUCTION server'); process.exit(1); }
 if (SEED_PASSWORD.length < 8) { console.error('SEED_PASSWORD must be 8+ characters'); process.exit(1); }
 
 const rid = () => randomUUID();

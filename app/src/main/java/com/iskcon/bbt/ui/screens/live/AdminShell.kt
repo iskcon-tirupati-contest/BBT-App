@@ -123,7 +123,7 @@ private fun adminSubtitle(tab: AdminTab): String = when (tab) {
     AdminTab.Reports -> "Sales, stock, cash and UPI"
     AdminTab.Profile -> "Your account"
     AdminTab.Payroll -> "Salary and incentive"
-    AdminTab.Orders -> "Orders from krishnacontest.org"
+    AdminTab.Orders -> "Orders from the online book store"
     AdminTab.Purchases -> "Suppliers, orders and bills"
 }
 

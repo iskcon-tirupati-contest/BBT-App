@@ -204,7 +204,7 @@ function formScreen(d) {
     h('section', { class: 'card' }, h('h2', null, 'Papers'), h('p', { class: 'muted small' }, 'Take a clear photo or choose a PDF (2 MB at most). Only the admin can see them.'), DOCS.map(docRow)),
     h('section', { class: 'card' }, h('h2', null, 'Your app password'), h('p', { class: 'muted small' }, 'After approval you can log in with your username (the admin tells you) and this password, or with your mobile number and a WhatsApp code.'),
       make('password', 'Password, 8 or more characters', { type: 'password', autocomplete: 'new-password', maxlength: 256 }, { need: true }), h('label', { class: 'chk' }, seePw, 'Show password'),
-      h('label', { class: 'chk', style: 'margin:10px 0 14px' }, consent, h('span', null, 'My details are correct. I agree that BBT Tirupati stores them and my papers to check my registration and, if I join, for my employment, as written in the ', h('a', { href: 'https://api.krishnacontest.org/privacy', target: '_blank', rel: 'noopener' }, 'privacy policy'), '. *')),
+      h('label', { class: 'chk', style: 'margin:10px 0 14px' }, consent, h('span', null, 'My details are correct. I agree that BBT Tirupati stores them and my papers to check my registration and, if I join, for my employment, as written in the ', h('a', { href: '/privacy', target: '_blank', rel: 'noopener' }, 'privacy policy'), '. *')),
       err, h('div', { style: 'height:10px' }), go));
   show(form);
 }

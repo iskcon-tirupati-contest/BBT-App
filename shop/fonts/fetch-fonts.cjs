@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // Downloads the store's fonts (Cormorant Garamond + Jost, SIL Open Font License) into this folder,
-// so visitors load them from krishnacontest.org itself and never from a third party.
+// so visitors load them from brihatmridangavidyalaya.com itself and never from a third party.
 // Run once on the server after a deploy:  node shop/fonts/fetch-fonts.cjs
 // Safe to re-run: files already present are kept.
 const fs = require('node:fs'), path = require('node:path');

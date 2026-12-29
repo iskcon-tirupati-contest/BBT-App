@@ -21,8 +21,8 @@ android {
         applicationId = "com.iskcon.bbt"
         minSdk = 26
         targetSdk = 36
-        versionCode = 38
-        versionName = "2.13.2"
+        versionCode = 39
+        versionName = "2.14.0"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 
@@ -32,7 +32,7 @@ android {
         create("prod") {
             dimension = "env"
             resValue("string", "app_name", "BBT Application")
-            buildConfigField("String", "API_BASE", "\"https://api.krishnacontest.org\"")
+            buildConfigField("String", "API_BASE", "\"https://api.brihatmridangavidyalaya.com\"")
             buildConfigField("String", "ENV", "\"prod\"")
             // Phone notifications: the values Firebase reads at start. Without the file the app works, only without them.
             val firebase = file("google-services.json")

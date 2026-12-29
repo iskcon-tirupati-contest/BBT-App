@@ -326,9 +326,9 @@ private fun LoginFooter(photo: Dp) {
                 val tight = PaddingValues(horizontal = 8.dp)
                 Text("© ISKCON Tirupati 2026", color = Color.White.copy(alpha = 0.85f), style = small, maxLines = 1, modifier = Modifier.padding(end = 2.dp))
                 Text("·", color = TitleGold)
-                TextButton(modifier = Modifier.height(36.dp), contentPadding = tight, onClick = { runCatching { uri.openUri("$LIVE_API_BASE/privacy") } }) { Text("Privacy policy", color = Color.White, style = small, maxLines = 1) }
+                TextButton(modifier = Modifier.height(36.dp), contentPadding = tight, onClick = { runCatching { uri.openUri("$LIVE_WEB_BASE/privacy") } }) { Text("Privacy policy", color = Color.White, style = small, maxLines = 1) }
                 Text("·", color = TitleGold)
-                TextButton(modifier = Modifier.height(36.dp), contentPadding = tight, onClick = { runCatching { uri.openUri("$LIVE_API_BASE/terms") } }) { Text("Terms", color = Color.White, style = small, maxLines = 1) }
+                TextButton(modifier = Modifier.height(36.dp), contentPadding = tight, onClick = { runCatching { uri.openUri("$LIVE_WEB_BASE/terms") } }) { Text("Terms", color = Color.White, style = small, maxLines = 1) }
             }
         }
     }

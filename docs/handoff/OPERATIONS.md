@@ -26,7 +26,7 @@ The server's git checkout is old and is not used. Files are copied with rsync. R
    - Never copy `data/` (private).
 3. In `backend/`: load `/etc/bbt-app/backend.env`, then `npm ci`, `npm run build`, `npm run migrate`.
 4. `pm2 restart bbt-api bbt-web`.
-5. `https://api.krishnacontest.org/health` must be ok and show the newest migration.
+5. `https://api.brihatmridangavidyalaya.com/health` must be ok and show the newest migration.
 
 **Roll back:** copy the previous commit's files the same way, build and restart. Migrations only add things, so older code normally
 runs on the newer database. Restore a database only with the user's yes: it loses every sale made after the backup.
@@ -75,7 +75,7 @@ runs on the newer database. Restore a database only with the user's yes: it lose
   (Xiaomi, Redmi, Vivo, Oppo, Realme: App info, Battery, No restrictions; and Autostart on).
 
 ## Staff registration page
-- `https://krishnacontest.org/staff_registration` (files in `web/staff`, served by `bbt-web`; API in `backend/src/staff-registration.ts`).
+- `https://brihatmridangavidyalaya.com/staff_registration` (files in `web/staff`, served by `bbt-web`; API in `backend/src/staff-registration.ts`).
   The number is confirmed by a WhatsApp code first (same template as the login code; at most 200 such codes a day for the whole page).
 - Approvals: app and web admin, Staff, Pending approvals (super admin only). Approve = account, verified and locked. Decline = details and papers deleted.
 - Messages, both optional (without the setting everything else still works; restart `bbt-api` after a change):
@@ -94,3 +94,9 @@ explained at the top of `backend/test/run-local.sh`. Every `*.test.mjs` file mus
 - Play Store: `./gradlew bundleProdRelease`, output `app/build/outputs/bundle/prodRelease/`.
 - Signing is read from `keystore.properties` (git-ignored).
 - Phone: `adb install -r <apk>`. If USB drops, reconnect and run it again. Never uninstall or clear the app.
+
+## Two web addresses (since 29 Dec 2026)
+- Main: `brihatmridangavidyalaya.com` (store, `/admin`, `/staff_registration`) and `api.brihatmridangavidyalaya.com`. DNS in Cloudflare, DNS only.
+- Old: `krishnacontest.org` and `api.krishnacontest.org` serve the same programs and data. App versions up to 2.13.x and the Razorpay webhook use them:
+  keep the domain and its certificate until the nginx log `api.krishnacontest.access.log` shows no app traffic and the webhook is moved.
+- nginx: `/etc/nginx/sites-available/brihatmridangavidyalaya.com`; certificate `brihatmridangavidyalaya.com` renews by itself and reloads nginx.

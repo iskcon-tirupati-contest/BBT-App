@@ -54,7 +54,7 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.util.UUID
 
-// Online store orders (krishnacontest.org), Phase 26: same API as the website's /admin "Online orders".
+// Online store orders (brihatmridangavidyalaya.com), Phase 26: same API as the website's /admin "Online orders".
 // Pack → ship (courier + tracking) → delivered; admin can cancel (books go back), retry a review order, mark refunds.
 
 private fun JSONArray?.objs(): List<JSONObject> = if (this == null) emptyList() else (0 until length()).mapNotNull { optJSONObject(it) }
