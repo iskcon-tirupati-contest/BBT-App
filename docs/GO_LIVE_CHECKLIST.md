@@ -7,7 +7,7 @@ Work through this list in order on launch day. Each line says who does it: **U**
 - [ ] Set `NODE_ENV=production` in the server env.
 - [ ] Rotate secrets: a new admin password, new staff passwords (or force reset), and a new DB password if it was ever shared. The Razorpay key secret and webhook secret stay out of git.
 - [ ] Razorpay:
-  - **If live is approved (U confirms KYC and the QR Codes API for live):** set the `rzp_live_…` key, secret and webhook secret, and register the webhook URL `https://api.krishnacontest.org/webhooks/razorpay` for the event `qr_code.credited` in the live dashboard. `/health` should show `"razorpay":"live"`.
+  - **If live is approved (U confirms KYC and the QR Codes API for live):** set the `rzp_live_…` key, secret and webhook secret, and register the webhook URL `https://api.brihatmridangavidyalaya.com/webhooks/razorpay` for the event `qr_code.credited` in the live dashboard. `/health` should show `"razorpay":"live"`.
   - **If live is not ready:** leave the test keys but don't set `RAZORPAY_ALLOW_TEST`. The server then switches Razorpay off (`"razorpay":"off"`) and UPI uses the stall's fixed QR. That's safe for real customers.
 - [ ] Backups:
   - Run `backend/scripts/backup.sh` once by hand and check that a `/var/backups/bbt/bbt-*.dump` file appears.

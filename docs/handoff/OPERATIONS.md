@@ -97,6 +97,6 @@ explained at the top of `backend/test/run-local.sh`. Every `*.test.mjs` file mus
 
 ## Two web addresses (since 29 Dec 2026)
 - Main: `brihatmridangavidyalaya.com` (store, `/admin`, `/staff_registration`) and `api.brihatmridangavidyalaya.com`. DNS in Cloudflare, DNS only.
-- Old: `krishnacontest.org` and `api.krishnacontest.org` serve the same programs and data. App versions up to 2.13.x and the Razorpay webhook use them:
+- Old: the website `krishnacontest.org` forwards to the new one (only `/api/` still answers). `api.krishnacontest.org` serves the same program and data. App versions up to 2.13.x and the Razorpay webhook use them:
   keep the domain and its certificate until the nginx log `api.krishnacontest.access.log` shows no app traffic and the webhook is moved.
 - nginx: `/etc/nginx/sites-available/brihatmridangavidyalaya.com`; certificate `brihatmridangavidyalaya.com` renews by itself and reloads nginx.

@@ -51,7 +51,7 @@ android {
             applicationIdSuffix = ".staging"
             versionNameSuffix = "-test"
             resValue("string", "app_name", "BBT Test")
-            buildConfigField("String", "API_BASE", "\"https://staging-api.krishnacontest.org\"")
+            buildConfigField("String", "API_BASE", "\"https://staging-api.brihatmridangavidyalaya.com\"")
             buildConfigField("String", "ENV", "\"staging\"")
         }
     }

@@ -5,7 +5,7 @@
 // Stalls are not GPS-pinned: testers pin them with "Pin here" (More → Stalls) where they will test.
 //
 // usage (on the server, after the staging API is running):
-//   API_URL=https://staging-api.krishnacontest.org ADMIN_USER=... ADMIN_PASS=... SEED_PASSWORD='...' node scripts/seed-staging.mjs
+//   API_URL=https://staging-api.brihatmridangavidyalaya.com ADMIN_USER=... ADMIN_PASS=... SEED_PASSWORD='...' node scripts/seed-staging.mjs
 // SEED_PASSWORD is the password every test account gets (8+ chars). Never run this against production:
 // the script refuses the production URL and any server that already has books.
 import { randomUUID } from 'node:crypto';

@@ -20,7 +20,7 @@ Claude must **not** run gradle/adb/phone install/server deploy loops. When code 
 
 ## 1. One-line summary
 
-Production inventory (1 godown + 15 stalls, ~194,810 books) is live behind `https://api.krishnacontest.org`. A single Android app (**BBT Tirupati**) now routes **super_admin → AdminShell** and **staff/seller → seller POS**. Super-admin mobile UI and seller cart/history/performance are implemented; **real employee roster and shifts are not yet populated** (only sample accounts). Latest installed APK: **1.3.1** (`versionCode` 5). Work lives on **`main`**.
+Production inventory (1 godown + 15 stalls, ~194,810 books) is live behind `https://api.brihatmridangavidyalaya.com`. A single Android app (**BBT Tirupati**) now routes **super_admin → AdminShell** and **staff/seller → seller POS**. Super-admin mobile UI and seller cart/history/performance are implemented; **real employee roster and shifts are not yet populated** (only sample accounts). Latest installed APK: **1.3.1** (`versionCode` 5). Work lives on **`main`**.
 
 ---
 
@@ -40,8 +40,8 @@ Production inventory (1 godown + 15 stalls, ~194,810 books) is live behind `http
 
 | Item | Value |
 |------|--------|
-| Public API | `https://api.krishnacontest.org` |
-| Public web admin | `https://krishnacontest.org/` (proxied to `bbt-web`) |
+| Public API | `https://api.brihatmridangavidyalaya.com` |
+| Public web admin | `https://brihatmridangavidyalaya.com/` (proxied to `bbt-web`) |
 | App server | AWS Lightsail `13.205.45.65` (SSH key: `/home/radha/Documents/BBT-App.pem`) |
 | Server path | `/home/ubuntu/apps/bbt-app` |
 | Process manager | PM2: `bbt-api` (Nest on `127.0.0.1:4000`), `bbt-web` (static/portal on `:3000`) |
@@ -105,9 +105,9 @@ Android (com.iskcon.bbt)
           ├── role == super_admin → AdminShell
           └── else → Seller bottom nav
 
-HTTPS → api.krishnacontest.org → Nginx → bbt-api :4000 → PostgreSQL
+HTTPS → api.brihatmridangavidyalaya.com → Nginx → bbt-api :4000 → PostgreSQL
 
-Web portal → krishnacontest.org → bbt-web :3000 → same API
+Web portal → brihatmridangavidyalaya.com → bbt-web :3000 → same API
 ```
 
 ### Backend stack
@@ -169,7 +169,7 @@ Bottom nav: **Home | Sell | Stock | Reports | Profile**
 
 ## 8. Backend API catalog (authoritative)
 
-Base: `https://api.krishnacontest.org`  
+Base: `https://api.brihatmridangavidyalaya.com`  
 Auth header: `Authorization: Bearer <token>`  
 Unless noted, mutating `operation()` endpoints require `requestId` (UUID).
 
@@ -351,7 +351,7 @@ Package ID: `com.iskcon.bbt` (upgradeable installs with same signing key).
 
 ```bash
 # API health
-curl -sS https://api.krishnacontest.org/health
+curl -sS https://api.brihatmridangavidyalaya.com/health
 
 # SSH app server
 ssh -i /home/radha/Documents/BBT-App.pem ubuntu@13.205.45.65

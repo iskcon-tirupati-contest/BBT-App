@@ -5,7 +5,7 @@
 // Real books, stalls, stock and staff are never touched. On launch day, dist/golive-reset.js removes all of this
 // (and every test transaction). Test data is recognised by name: places 'Test …', usernames 't_…', SKUs 'TST-…' (src/golive-reset.ts).
 //
-// usage:  API_URL=https://api.krishnacontest.org ADMIN_USER=... ADMIN_PASS=... SEED_PASSWORD='...' node scripts/seed-test-data.mjs
+// usage:  API_URL=https://api.brihatmridangavidyalaya.com ADMIN_USER=... ADMIN_PASS=... SEED_PASSWORD='...' node scripts/seed-test-data.mjs
 // SEED_PASSWORD: the password every test account gets (8+ characters). Share it with testers privately.
 import { randomUUID } from 'node:crypto';
 

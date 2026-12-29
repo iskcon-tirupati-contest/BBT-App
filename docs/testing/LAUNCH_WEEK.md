@@ -86,7 +86,7 @@ Run these after the release that contains migration 022, then continue with 1.5.
 | 1.33 | Admin | Add another person with the same mobile | Refused, with the name of the person who has it. Also when that account is inactive |
 | 1.34 | Staff | My profile: change the mobile to a number someone else has | "Another staff member already uses this mobile number" |
 | 1.35 | Admin, staff | Tap the round photo in Add staff, the staff profile and My profile | Camera or gallery opens, and the photo shows in the circle and in the staff list |
-| 1.36 | New person | Open krishnacontest.org/staff_registration, confirm the number, fill the form, send | "Your form is sent" |
+| 1.36 | New person | Open brihatmridangavidyalaya.com/staff_registration, confirm the number, fill the form, send | "Your form is sent" |
 | 1.37 | Admin | Wait up to a minute in the app | WhatsApp message, a message in the app, a red number on More and a card on Home |
 | 1.38 | Admin | Staff, Pending approvals: open the person, check papers, choose a role, Approve | Account made, person gets a WhatsApp message |
 | 1.39 | New person | Log in with the username and their own password, then by Mobile number | Both work, and the profile is verified and locked |
