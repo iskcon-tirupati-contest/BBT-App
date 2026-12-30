@@ -35,12 +35,12 @@ h1,h2,h3{font-family:var(--serif);font-weight:700;color:var(--navy-deep);margin:
 /* The temple melts into the page to the right and downwards, so the page has no seams. */
 .temple{position:absolute;left:-4%;top:0;width:62%;height:76vh;background:url(/admin/login-temple.webp?v=2) 50% 0/cover no-repeat;-webkit-mask:linear-gradient(90deg,#000 46%,transparent 99%),linear-gradient(#000 48%,transparent 88%);-webkit-mask-composite:source-in;mask:linear-gradient(90deg,#000 46%,transparent 99%),linear-gradient(#000 48%,transparent 88%);mask-composite:intersect}
 /* The same sky at the foot of the page, fading upwards as the sky at the top fades downwards. */
-.sky{position:absolute;left:0;right:0;bottom:0;height:44vh;background:linear-gradient(rgba(48,8,47,.45),rgba(38,6,42,.45)),url(/admin/login-sky.webp) 50% 50%/cover;-webkit-mask:linear-gradient(transparent,#000 85%);mask:linear-gradient(transparent,#000 85%)}
+.sky{position:absolute;left:0;right:0;bottom:0;height:50vh;background:linear-gradient(rgba(48,8,47,.4),rgba(48,8,47,.15)),url(/admin/login-sky.webp) 50% 50%/cover;-webkit-mask:linear-gradient(transparent,#000 80%);mask:linear-gradient(transparent,#000 80%)}
 .login[hidden]{display:none}
 .loginHero{position:relative;z-index:1;display:flex;flex-direction:column;align-items:center;justify-content:flex-end;padding:4vh 20px 0}
-.arches{display:flex;justify-content:space-between;width:100%;max-width:760px;margin-bottom:auto}
-.loginArch{height:min(21vh,230px);aspect-ratio:6/5;padding:3px;border-radius:min(7vh,76px) min(7vh,76px) 16px 16px;background:var(--gold-grad);box-shadow:0 0 50px rgba(255,209,102,.45);animation:rise .7s var(--ease) both}
-.loginArch img{width:100%;height:100%;object-fit:cover;border-radius:inherit;display:block}
+.arches{display:flex;justify-content:flex-end;width:100%;max-width:760px;margin-bottom:auto}
+.loginRound{height:min(25vh,230px);aspect-ratio:1;padding:3px;border-radius:50%;background:var(--gold-grad);box-shadow:0 0 50px rgba(255,209,102,.45);animation:rise .7s var(--ease) both}
+.loginRound img{width:100%;height:100%;object-fit:cover;object-position:60% 50%;border-radius:50%;display:block}
 .emblem{display:flex;align-items:center;justify-content:center;gap:12px;margin-top:10px}
 .emblem:before,.emblem:after{content:"";width:72px;height:12px;border-top:2px solid #ffd166;border-radius:50%}
 .loginHero h1{color:#fff;font-size:clamp(2.1rem,4vw,3.4rem);letter-spacing:.03em;margin:2px 0 0;white-space:nowrap}
@@ -78,16 +78,17 @@ h1,h2,h3{font-family:var(--serif);font-weight:700;color:var(--navy-deep);margin:
 .btn.loginGo{width:100%;min-height:52px;justify-content:center;border-radius:99px;border:2px solid #fff;color:#fff;font-size:1.1rem;font-weight:600;background:linear-gradient(90deg,#d96a00,#c93a00);box-shadow:0 6px 16px rgba(201,58,0,.35)}
 .loginGo:hover{filter:brightness(1.07);color:#fff}.loginGo:disabled{opacity:.6}
 .loginFoot{grid-column:1/-1;position:relative;text-align:center;color:#fff}
-.loginFoot blockquote{position:relative;margin:3.5vh 0 0;padding:0 20px;color:#ffd166;font:italic 700 clamp(1.25rem,2vw,1.65rem)/1.2 var(--serif);text-shadow:0 1px 8px #1c0420}
-.loginFoot cite{display:block;margin-top:3px;font:400 .85rem var(--sans);color:#f3e6ef}
-.loginLinks{margin:0;padding:6px 10px 10px;font-size:.88rem;color:#e9d6e4}.loginLinks a{color:#fff;padding:6px 3px}
-@media(max-width:820px){.login{display:flex;flex-direction:column}.temple{display:none}.sky{height:260px}.loginFoot blockquote{margin:0}
+.curve{display:block;position:relative;width:100%;height:36px;margin-bottom:-1px}
+.loginFoot blockquote{position:relative;margin:0;padding:0 20px 12px;background:linear-gradient(#ffe9bf,#f3c983);color:#3d0a3a;font:italic 700 clamp(1.25rem,2vw,1.65rem)/1.2 var(--serif)}
+.loginFoot cite{display:block;margin-top:4px;font:500 .85rem var(--sans)}
+.loginLinks{position:relative;margin:0;padding:7px 10px;font-size:.88rem;color:#e9d6e4;background:#26062a}.loginLinks a{color:#fff;padding:6px 3px}
+@media(max-width:820px){.login{display:flex;flex-direction:column}.temple{display:none}.sky{height:340px}.curve{height:22px}.loginFoot{margin-top:auto}
 .loginHero:before{content:"";position:absolute;z-index:-1;inset:0 0 44px;background:url(/admin/login-temple.webp?v=2) 50% 0/cover no-repeat;-webkit-mask:linear-gradient(#000 45%,transparent 96%);mask:linear-gradient(#000 45%,transparent 96%)}
-.loginHero{flex:1 0 auto;min-height:270px;padding:14px 10px 6px}.arches{max-width:600px}.loginArch{height:min(24vw,170px);border-radius:min(8vw,56px) min(8vw,56px) 12px 12px}.emblem{margin-top:4px}.emblem img{width:42px;height:42px}
-.loginCard{align-self:center;margin:8px 0 12px;padding:16px 18px 10px}.loginCard h2{display:none}.loginCard .err{min-height:0;margin:8px 0 0}.loginCard .err:empty{display:none}.loginWays{margin-bottom:12px}
+.loginHero{flex:1 0 auto;min-height:234px;max-height:min(80vw,500px);padding:14px 10px 6px}.arches{max-width:600px}.loginRound{height:min(28vw,190px)}.emblem{margin-top:4px}.emblem img{width:42px;height:42px}
+.loginCard{align-self:center;margin:6px 0 8px;padding:16px 18px 10px}.loginCard h2{display:none}.loginCard .err{min-height:0;margin:8px 0 0}.loginCard .err:empty{display:none}.loginWays{margin-bottom:12px}
 .otpTo{margin-bottom:4px}.otpState{margin:6px 0}.otpTime{margin-top:0}
 .loginWays button{font-size:.88rem;gap:5px}.loginWays svg{width:16px}}
-@media(max-width:820px) and (max-height:700px){.loginHero{min-height:212px}.loginCard{padding:12px 18px 4px}.loginCard label{margin-bottom:8px}.loginCard input{padding:9px 15px;margin-top:3px}.tel input{padding-left:56px}.pw input{padding-right:70px}.btn.loginGo{min-height:46px}.loginCard .back{margin-top:2px}.loginFoot blockquote{font-size:1.1rem}.loginLinks{padding:2px 8px 4px}}
+@media(max-width:820px) and (max-height:700px){.loginHero{min-height:180px}.emblem{display:none}.loginCard{padding:12px 18px 4px}.loginCard label{margin-bottom:8px}.loginCard input{padding:9px 15px;margin-top:3px}.tel input{padding-left:56px}.pw input{padding-right:70px}.btn.loginGo{min-height:46px}.loginCard .back{margin-top:2px}.loginFoot blockquote{font-size:1.1rem}.loginLinks{padding:2px 8px 4px}}
 
 /* layout */
 .app{display:grid;grid-template-columns:256px 1fr;min-height:100vh}
