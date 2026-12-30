@@ -198,7 +198,7 @@ internal fun LoginPane(session: LiveSession, run: (suspend () -> Unit) -> Unit, 
         val d = LocalDensity.current
         var middle by remember { mutableStateOf(340.dp) }
         var foot by remember { mutableStateOf(130.dp) }
-        val heroHeight = minOf(full - middle - foot - 14.dp, maxWidth * 0.62f).coerceIn(150.dp, 440.dp)
+        val heroHeight = minOf(full - middle - foot - 14.dp, maxWidth * 0.56f).coerceIn(150.dp, 440.dp)
         if (!keyboard) LoginSky(Modifier.align(Alignment.BottomCenter).fillMaxWidth().padding(bottom = (foot - CurveRise).coerceAtLeast(0.dp)).height(230.dp).staggerIn(7, 90))
         GoldenDust(Modifier.matchParentSize())
         Column(
@@ -242,6 +242,13 @@ internal fun LoginPane(session: LiveSession, run: (suspend () -> Unit) -> Unit, 
                 AnimatedVisibility(!keyboard) { LoginFooter(Modifier.onSizeChanged { foot = with(d) { it.height.toDp() } }.staggerIn(7, 90)) }
             }
         }
+        // Srila Prabhupada with his books sits on the golden curve, as large as the room between the card and his words allows.
+        val room by animateDpAsState(full - heroHeight - middle - foot, label = "room")
+        if (!keyboard && room >= 70.dp) Image(
+            painterResource(R.drawable.login_prabhupada_books), "Srila Prabhupada with his books",
+            Modifier.align(Alignment.BottomCenter).padding(bottom = foot - 10.dp).height(minOf(room, 240.dp)).staggerIn(8, 90),
+            contentScale = ContentScale.Fit
+        )
     }
 }
 
