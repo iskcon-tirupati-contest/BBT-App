@@ -12,7 +12,7 @@ const SHOP_DIR = path.join(__dirname, '..', 'shop'), ADMIN_DIR = path.join(__dir
 const TYPES = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.svg': 'image/svg+xml', '.png': 'image/png', '.jpg': 'image/jpeg', '.ico': 'image/x-icon', '.webmanifest': 'application/manifest+json', '.txt': 'text/plain; charset=utf-8', '.webp': 'image/webp', '.woff2': 'font/woff2' };
 const FONT_FILE = /^fonts\/[a-z0-9-]+\.woff2$/; // self-hosted store fonts (shop/fonts, see fetch-fonts.cjs)
 const SHOP_FILES = new Set(['index.html', 'shop.js', 'shop.css', 'logo.svg', 'robots.txt', 'manifest.webmanifest']);
-const ADMIN_FILES = new Set(['index.html', 'admin.js', 'work.js', 'purchases.js', 'admin.css', 'login-temple.webp', 'login-prabhupada.webp', 'login-govinda.webp', 'login-team.webp']);
+const ADMIN_FILES = new Set(['index.html', 'admin.js', 'work.js', 'purchases.js', 'admin.css', 'login-temple.webp', 'login-prabhupada.webp', 'login-govinda.webp', 'login-sky.webp']);
 
 const STAFF_FILES = new Set(['staff.js', 'staff.css']);
 

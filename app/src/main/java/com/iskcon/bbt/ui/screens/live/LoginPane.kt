@@ -108,6 +108,7 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
@@ -150,17 +151,17 @@ import org.json.JSONObject
 
 private val Plum = Color(0xFF3D0A3A)
 private val PlumDeep = Color(0xFF26062A)
-private val PageLow = Color(0xFF2E0730) // the page behind the top edge of the team photo
+private val PageLow = Color(0xFF2E0730) // the page where the lower sky begins
 private val TitleGold = Color(0xFFFFD166)
 private val Cormorant = FontFamily(Font(R.font.cormorant_bold, FontWeight.Bold), Font(R.font.cormorant_italic, FontWeight.Medium, FontStyle.Italic))
 
-/** Login by username + password, or by mobile number + WhatsApp code when the server can send it. */
+/** Login by mobile number + WhatsApp code, or by username + password. Only the password when the server cannot send codes. */
 @Composable
 internal fun LoginPane(session: LiveSession, run: (suspend () -> Unit) -> Unit, onLoggedIn: suspend (JSONObject) -> Unit) {
-    var otpOn by remember { mutableStateOf(false) }
-    var way by remember { mutableIntStateOf(0) } // 0 username, 1 mobile
+    var otpOn by remember { mutableStateOf(true) }
+    var way by remember { mutableIntStateOf(0) } // 0 mobile, 1 username
     LaunchedEffect(Unit) {
-        // Asked again until the server answers: without network at the start, "Mobile number" would stay hidden.
+        // Asked again until the server answers, also after a start without network.
         while (true) {
             try { otpOn = JSONObject(request("/auth/options")).optBoolean("otp"); break } catch (e: CancellationException) { throw e } catch (_: Exception) { delay(4000) }
         }
@@ -189,11 +190,12 @@ internal fun LoginPane(session: LiveSession, run: (suspend () -> Unit) -> Unit, 
 
     BoxWithConstraints(Modifier.fillMaxSize().background(Brush.verticalGradient(0f to PlumDeep, 0.45f to Plum, 1f to PlumDeep))) {
         val full = maxHeight
-        val maxPhoto = maxWidth
-// What the title, the card and the words at the bottom leave free is shared by the two pictures, so the page fits on one screen.
-        val nav = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
-        val free = full - nav - 492.dp
-        val heroHeight = (free * 0.58f).coerceIn(160.dp, 440.dp)
+        // The temple takes what the title, the card and the words at the bottom leave free, so the page always fits on one screen.
+        val d = LocalDensity.current
+        var middle by remember { mutableStateOf(340.dp) }
+        var foot by remember { mutableStateOf(130.dp) }
+        val heroHeight = (full - middle - foot - 14.dp).coerceIn(150.dp, 440.dp)
+        if (!keyboard) LoginSky(Modifier.align(Alignment.BottomCenter).fillMaxWidth().height(foot + 130.dp))
         GoldenDust(Modifier.matchParentSize())
         Column(
             Modifier.fillMaxSize().padding(top = if (keyboard) clock else 0.dp).imePadding().verticalScroll(scroll),
@@ -206,33 +208,34 @@ internal fun LoginPane(session: LiveSession, run: (suspend () -> Unit) -> Unit, 
                 Column(horizontalAlignment = Alignment.CenterHorizontally) {
                     AnimatedVisibility(!keyboard) { LoginHero(heroHeight) }
                     if (keyboard) Spacer(Modifier.height(6.dp))
-                    LoginTitle(emblem = !keyboard)
-                    Spacer(Modifier.height(8.dp))
-                    Card(
-                        Modifier.padding(horizontal = 20.dp).widthIn(max = 460.dp).fillMaxWidth().staggerIn(5, 90)
-                            .graphicsLayer { translationX = sin(shake.value * 6 * PI).toFloat() * shake.value * 10.dp.toPx() },
-                        colors = CardDefaults.cardColors(containerColor = Color(0xFFFFF4E6)),
-                        border = BorderStroke(1.dp, TitleGold.copy(alpha = 0.7f)),
-                        shape = RoundedCornerShape(26.dp)
-                    ) {
-                        Column(Modifier.padding(horizontal = 18.dp, vertical = 12.dp)) {
-                            if (otpOn) {
-                                LoginToggle(way) { if (!session.busy) { way = it; session.message = "" } }
-                                Spacer(Modifier.height(10.dp))
-                            }
-                            AnimatedContent(if (otpOn) way else 0, transitionSpec = { slideSteps(targetState > initialState) }, label = "way") { w ->
-                                if (w == 1) MobileLogin(session, run, onLoggedIn) else PasswordLogin(session, run, onLoggedIn)
-                            }
-                            var lastError by remember { mutableStateOf("") } // stays readable while it folds away
-                            if (session.message.isNotEmpty()) lastError = session.message.substringBefore(" (HTTP")
-                            AnimatedVisibility(session.message.isNotEmpty()) {
-                                Text(lastError, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(top = 12.dp))
+                    Column(Modifier.onSizeChanged { if (!keyboard) middle = with(d) { it.height.toDp() } }, horizontalAlignment = Alignment.CenterHorizontally) {
+                        LoginTitle(emblem = !keyboard)
+                        Spacer(Modifier.height(8.dp))
+                        Card(
+                            Modifier.padding(horizontal = 20.dp).widthIn(max = 460.dp).fillMaxWidth().staggerIn(5, 90)
+                                .graphicsLayer { translationX = sin(shake.value * 6 * PI).toFloat() * shake.value * 10.dp.toPx() },
+                            colors = CardDefaults.cardColors(containerColor = Color(0xFFFFF4E6)),
+                            border = BorderStroke(1.dp, TitleGold.copy(alpha = 0.7f)),
+                            shape = RoundedCornerShape(26.dp)
+                        ) {
+                            Column(Modifier.padding(horizontal = 18.dp, vertical = 12.dp)) {
+                                if (otpOn) {
+                                    LoginToggle(way) { if (!session.busy) { way = it; session.message = "" } }
+                                    Spacer(Modifier.height(10.dp))
+                                }
+                                AnimatedContent(if (otpOn) way else 1, transitionSpec = { slideSteps(targetState > initialState) }, label = "way") { w ->
+                                    if (w == 0) MobileLogin(session, run, onLoggedIn) else PasswordLogin(session, run, onLoggedIn)
+                                }
+                                var lastError by remember { mutableStateOf("") } // stays readable while it folds away
+                                if (session.message.isNotEmpty()) lastError = session.message.substringBefore(" (HTTP")
+                                AnimatedVisibility(session.message.isNotEmpty()) {
+                                    Text(lastError, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(top = 12.dp))
+                                }
                             }
                         }
                     }
-                    Spacer(Modifier.height(4.dp))
                 }
-                AnimatedVisibility(!keyboard) { LoginFooter((free * 0.42f).coerceIn(96.dp, minOf(maxPhoto, 700.dp) * 0.4f)) }
+                AnimatedVisibility(!keyboard) { LoginFooter(Modifier.onSizeChanged { foot = with(d) { it.height.toDp() } }.staggerIn(7, 90)) }
             }
         }
     }
@@ -302,39 +305,42 @@ private fun Emblem(modifier: Modifier) {
     }
 }
 
-/** The team of ISKCON Tirupati, dimmed and melting into the page above and below, with Srila Prabhupada's words over its lower edge. */
+/** The sky of the temple photo again at the foot of the page, fading upwards into the plum as the sky at the top fades downwards. */
 @Composable
-private fun LoginFooter(photo: Dp) {
+private fun LoginSky(modifier: Modifier) {
+    Box(modifier) {
+        Image(painterResource(R.drawable.login_sky), null, Modifier.matchParentSize(), contentScale = ContentScale.Crop)
+        Box(Modifier.matchParentSize().background(Brush.verticalGradient(
+            0f to PageLow, 0.35f to PageLow.copy(alpha = 0.82f), 0.75f to PageLow.copy(alpha = 0.55f), 1f to PlumDeep.copy(alpha = 0.6f)
+        )))
+    }
+}
+
+/** Srila Prabhupada's words, the copyright and the links, over the sky. */
+@Composable
+private fun LoginFooter(modifier: Modifier) {
     val d = LocalDensity.current
-    Box(Modifier.fillMaxWidth().staggerIn(7, 90)) {
-        Box(Modifier.align(Alignment.TopCenter).widthIn(max = 700.dp).fillMaxWidth().height(photo + 24.dp)) {
-            Image(painterResource(R.drawable.login_team), "The book distribution team of ISKCON Tirupati", Modifier.matchParentSize(), contentScale = ContentScale.Crop, alignment = Alignment.TopCenter)
-            Box(Modifier.matchParentSize().background(Brush.verticalGradient(
-                0f to PageLow, 0.3f to PageLow.copy(alpha = 0.35f), 0.6f to PageLow.copy(alpha = 0.3f), 0.85f to PageLow.copy(alpha = 0.8f), 1f to PlumDeep
-            )))
-        }
-        Column(
-            Modifier.fillMaxWidth().padding(top = photo).background(Brush.verticalGradient(0f to Color.Transparent, 0.3f to PlumDeep)).navigationBarsPadding(),
-            horizontalAlignment = Alignment.CenterHorizontally
-        ) {
-            Text("“Distribution of books and magazines\nis our most important activity.”", color = TitleGold, fontFamily = Cormorant, fontWeight = FontWeight.Bold, fontStyle = FontStyle.Italic,
-                fontSize = with(d) { 19.dp.toSp() }, lineHeight = with(d) { 21.dp.toSp() }, textAlign = TextAlign.Center)
-            Text("Srila Prabhupada, letter of 26 December 1971", color = Color.White.copy(alpha = 0.85f), style = MaterialTheme.typography.labelSmall, textAlign = TextAlign.Center, modifier = Modifier.padding(top = 2.dp))
-            Row(Modifier.padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                val uri = LocalUriHandler.current
-                val small = MaterialTheme.typography.labelMedium
-                val tight = PaddingValues(horizontal = 8.dp)
-                Text("© ISKCON Tirupati 2026", color = Color.White.copy(alpha = 0.85f), style = small, maxLines = 1, modifier = Modifier.padding(end = 2.dp))
-                Text("·", color = TitleGold)
-                TextButton(modifier = Modifier.height(36.dp), contentPadding = tight, onClick = { runCatching { uri.openUri("$LIVE_WEB_BASE/privacy") } }) { Text("Privacy policy", color = Color.White, style = small, maxLines = 1) }
-                Text("·", color = TitleGold)
-                TextButton(modifier = Modifier.height(36.dp), contentPadding = tight, onClick = { runCatching { uri.openUri("$LIVE_WEB_BASE/terms") } }) { Text("Terms", color = Color.White, style = small, maxLines = 1) }
-            }
+    Column(
+        modifier.fillMaxWidth().navigationBarsPadding(),
+        horizontalAlignment = Alignment.CenterHorizontally
+    ) {
+        Text("“Distribution of books and magazines\nis our most important activity.”", color = TitleGold, fontFamily = Cormorant, fontWeight = FontWeight.Bold, fontStyle = FontStyle.Italic,
+            fontSize = with(d) { 19.dp.toSp() }, lineHeight = with(d) { 21.dp.toSp() }, textAlign = TextAlign.Center)
+        Text("Srila Prabhupada, letter of 26 December 1971", color = Color.White.copy(alpha = 0.85f), style = MaterialTheme.typography.labelSmall, textAlign = TextAlign.Center, modifier = Modifier.padding(top = 2.dp))
+        Row(Modifier.padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+            val uri = LocalUriHandler.current
+            val small = MaterialTheme.typography.labelMedium
+            val tight = PaddingValues(horizontal = 8.dp)
+            Text("© ISKCON Tirupati 2026", color = Color.White.copy(alpha = 0.85f), style = small, maxLines = 1, modifier = Modifier.padding(end = 2.dp))
+            Text("·", color = TitleGold)
+            TextButton(modifier = Modifier.height(36.dp), contentPadding = tight, onClick = { runCatching { uri.openUri("$LIVE_WEB_BASE/privacy") } }) { Text("Privacy policy", color = Color.White, style = small, maxLines = 1) }
+            Text("·", color = TitleGold)
+            TextButton(modifier = Modifier.height(36.dp), contentPadding = tight, onClick = { runCatching { uri.openUri("$LIVE_WEB_BASE/terms") } }) { Text("Terms", color = Color.White, style = small, maxLines = 1) }
         }
     }
 }
 
-/** Username | Mobile number, with a navy pill that slides to the chosen side. */
+/** Mobile number | Username, with a navy pill that slides to the chosen side. */
 @Composable
 private fun LoginToggle(selected: Int, onSelect: (Int) -> Unit) {
     BoxWithConstraints(Modifier.fillMaxWidth().height(46.dp).shadow(3.dp, CircleShape).background(Color.White, CircleShape).padding(3.dp)) {
@@ -342,7 +348,7 @@ private fun LoginToggle(selected: Int, onSelect: (Int) -> Unit) {
         val x by animateDpAsState(slot * selected, spring(dampingRatio = 0.75f, stiffness = Spring.StiffnessMediumLow), label = "wayX")
         Box(Modifier.offset(x = x).width(slot).fillMaxHeight().background(Brush.verticalGradient(listOf(Color(0xFF123A6B), Color(0xFF0B2A4D))), CircleShape))
         Row(Modifier.fillMaxSize()) {
-            listOf("Username" to Icons.Filled.Person, "Mobile number" to Icons.Filled.Phone).forEachIndexed { i, (label, icon) ->
+            listOf("Mobile number" to Icons.Filled.Phone, "Username" to Icons.Filled.Person).forEachIndexed { i, (label, icon) ->
                 val on = i == selected
                 Row(
                     Modifier.weight(1f).fillMaxHeight().clip(CircleShape).selectable(on, role = Role.Tab) { onSelect(i) },

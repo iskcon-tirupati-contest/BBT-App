@@ -7,11 +7,12 @@
 <title>BBT Tirupati Admin</title>
 <link rel="icon" href="/logo.svg?v=2" type="image/svg+xml">
 <meta name="theme-color" content="#0a1430">
-<link rel="stylesheet" href="/admin/admin.css?v=36">
+<link rel="stylesheet" href="/admin/admin.css?v=37">
 </head>
 <body>
 <section id="login" class="login" hidden>
   <div class="temple" aria-hidden="true"></div>
+  <div class="sky" aria-hidden="true"></div>
   <div class="loginHero">
     <div class="arches"><div class="loginArch"><img src="/admin/login-govinda.webp?v=2" alt="Sri Sri Radha Govinda" width="720" height="600"></div><div class="loginArch"><img src="/admin/login-prabhupada.webp?v=2" alt="Srila Prabhupada" width="720" height="600"></div></div>
     <div class="emblem"><img src="/logo.svg?v=2" alt="BBT" width="56" height="56"></div>
@@ -20,16 +21,11 @@
   </div>
   <div class="loginCard" id="loginCard">
     <h2>Admin Login</h2>
-    <div class="loginWays" id="loginWays" role="tablist" hidden>
-      <button type="button" role="tab" id="wayUser" aria-selected="true" aria-controls="loginForm"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8m0 2c-3 0-8 1.500-8 4.500V20h16v-1.500c0-3-5-4.500-8-4.500"/></svg>Username</button>
-      <button type="button" role="tab" id="wayMobile" aria-selected="false" aria-controls="otpForm"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6.600 10.800a15 15 0 0 0 6.600 6.600l2.200-2.200a1 1 0 0 1 1-.200 11 11 0 0 0 3.600.600 1 1 0 0 1 1 1V20a1 1 0 0 1-1 1A17 17 0 0 1 3 4a1 1 0 0 1 1-1h3.500a1 1 0 0 1 1 1c0 1.200.200 2.500.600 3.600a1 1 0 0 1-.300 1z"/></svg>Mobile number</button>
+    <div class="loginWays" id="loginWays" role="tablist">
+      <button type="button" role="tab" id="wayMobile" aria-selected="true" aria-controls="otpForm"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6.600 10.800a15 15 0 0 0 6.600 6.600l2.200-2.200a1 1 0 0 1 1-.200 11 11 0 0 0 3.600.600 1 1 0 0 1 1 1V20a1 1 0 0 1-1 1A17 17 0 0 1 3 4a1 1 0 0 1 1-1h3.500a1 1 0 0 1 1 1c0 1.200.200 2.500.600 3.600a1 1 0 0 1-.300 1z"/></svg>Mobile number</button>
+      <button type="button" role="tab" id="wayUser" aria-selected="false" aria-controls="loginForm"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8m0 2c-3 0-8 1.500-8 4.500V20h16v-1.500c0-3-5-4.500-8-4.500"/></svg>Username</button>
     </div>
-    <form id="loginForm">
-      <label>Username<input name="username" required autocomplete="username"></label>
-      <label>Password<span class="pw"><input name="password" id="loginPw" type="password" required autocomplete="current-password"><button type="button" id="pwShow" aria-pressed="false">Show</button></span></label>
-      <button class="btn loginGo">Login <span aria-hidden="true">→</span></button>
-    </form>
-    <form id="otpForm" hidden>
+    <form id="otpForm">
       <div id="otpAsk">
         <label>WhatsApp number<span class="tel"><b>+91</b><input id="otpMobile" inputmode="tel" autocomplete="tel-national" maxlength="17"></span></label>
         <button class="btn loginGo" id="otpSend" type="button">Get code on WhatsApp <span aria-hidden="true">→</span></button>
@@ -42,11 +38,15 @@
         <p class="otpTime"><button type="button" class="link" id="otpAgain">Send again</button><span id="otpLeft"></span></p>
       </div>
     </form>
+    <form id="loginForm" hidden>
+      <label>Username<input name="username" required autocomplete="username"></label>
+      <label>Password<span class="pw"><input name="password" id="loginPw" type="password" required autocomplete="current-password"><button type="button" id="pwShow" aria-pressed="false">Show</button></span></label>
+      <button class="btn loginGo">Login <span aria-hidden="true">→</span></button>
+    </form>
     <p class="err" id="loginErr" role="alert"></p>
     <a href="/" class="back">← Back to the book store</a>
   </div>
   <div class="loginFoot">
-    <div class="team"><img src="/admin/login-team.webp" alt="The book distribution team of ISKCON Tirupati" width="1220" height="490"></div>
     <blockquote>“Distribution of books and magazines is our most important activity.”<cite>Srila Prabhupada, letter of 26 December 1971</cite></blockquote>
     <p class="loginLinks">© ISKCON Tirupati 2026 · <a href="/privacy">Privacy policy</a> · <a href="/terms">Terms</a></p>
   </div>
@@ -75,7 +75,7 @@
   </div>
 </aside>
 <div class="toast" id="toast" role="status" aria-live="polite"></div>
-<script src="/admin/admin.js?v=36" defer></script>
+<script src="/admin/admin.js?v=37" defer></script>
 <script src="/admin/work.js?v=35" defer></script>
 <script src="/admin/purchases.js?v=35" defer></script>
 </body>

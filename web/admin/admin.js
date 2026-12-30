@@ -1101,9 +1101,9 @@ $('otpCode').addEventListener('paste', e => { // "123 456" pasted from a message
   e.target.value = e.clipboardData.getData('text').replace(/\D/g, '').slice(0, 6); e.target.dispatchEvent(new Event('input'));
 });
 $('otpForm').addEventListener('submit', e => { e.preventDefault(); if ($('otpEnter').hidden) otpSend(); else otpVerify(); });
-// Username or mobile number, as in the app. The choice shows only when the server can send codes.
+// Mobile number first, as in the app. Only username and password when the server cannot send codes.
 function loginWay(mobile) {
-  $('loginWays').classList.toggle('mobile', mobile);
+  $('loginWays').classList.toggle('user', !mobile);
   $('wayUser').setAttribute('aria-selected', String(!mobile)); $('wayMobile').setAttribute('aria-selected', String(mobile));
   $('loginForm').hidden = mobile; $('otpForm').hidden = !mobile; $('loginErr').textContent = '';
 }
@@ -1113,7 +1113,7 @@ $('pwShow').onclick = e => {
   const show = $('loginPw').type === 'password';
   $('loginPw').type = show ? 'text' : 'password'; e.target.textContent = show ? 'Hide' : 'Show'; e.target.setAttribute('aria-pressed', String(show));
 };
-api('auth/options').then(o => { $('loginWays').hidden = !o.otp; }).catch(() => {});
+api('auth/options').then(o => { $('loginWays').hidden = !o.otp; if (!o.otp) loginWay(false); }).catch(() => {});
 window.addEventListener('hashchange', () => { closeDrawer(true); render(); });
 // The other script files add their pages first.
 addEventListener('DOMContentLoaded', () => { if (S.token) start(); else signOut(); });
