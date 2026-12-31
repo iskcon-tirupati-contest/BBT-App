@@ -18,6 +18,14 @@ Claude must **not** run gradle/adb/phone install/server deploy loops. When code 
 
 ---
 
+## 31 Dec 2026: team feedback, version 2.15.0
+- Stock: add, clear, change quantity per place, with history (who, from, to). A closed shift suggests the next restock.
+- Reports by stall, staff and book, with PDF and print; each seller can print their own day.
+- More time: a seller asks, a super admin approves. The approved time is shown separately; no pay rule is attached to it.
+- Roles: `allocation_manager` (shown as "Stall manager") only allocates and sees the staff list; `full_access` gives a person all sections. `stall_manager` is shown as "Stall in-charge".
+- The web admin can be installed as an app from Chrome or Edge.
+- Test places P10, P15, Test Stall A/B/C and Test Godown are switched off with zero stock.
+
 ## 1. One-line summary
 
 Production inventory (1 godown + 15 stalls, ~194,810 books) is live behind `https://api.brihatmridangavidyalaya.com`. A single Android app (**BBT Tirupati**) now routes **super_admin → AdminShell** and **staff/seller → seller POS**. Super-admin mobile UI and seller cart/history/performance are implemented; **real employee roster and shifts are not yet populated** (only sample accounts). Latest installed APK: **1.3.1** (`versionCode` 5). Work lives on **`main`**.
