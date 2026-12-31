@@ -5,6 +5,44 @@
 const minutesText = m => [m >= 60 ? `${Math.floor(m / 60)} h` : '', m % 60 || !m ? `${m % 60} min` : ''].filter(Boolean).join(' ');
 const canAllocate = () => ['super_admin', 'allocation_manager'].includes(S.me.role);
 
+// ===================== Filters for a list of books =====================
+const noBarcode = b => !(b.barcodes || []).length && !b.isbn, noMinimum = b => !(b.effective_price_paise > 0), noMaximum = b => !(b.max_price_paise > Math.max(0, b.effective_price_paise || 0));
+const PRICE_FLAGS = [{ key: 'nomin', label: 'No minimum price', group: 'Price', test: noMinimum }, { key: 'nomax', label: 'No maximum price', group: 'Price', test: noMaximum }, { key: 'nobarcode', label: 'No barcode', group: 'Barcode', test: noBarcode }];
+/**
+ * Shop-style filters: a list with counts on the left, and what is chosen as pills with an x above the results.
+ * Ticks narrow the list together; several languages mean any of them. flags: {key, label, group, test, off?}; off(row) must hold while the flag is not ticked.
+ */
+function facets(flags, params, onChange) {
+  const on = new Set((params.get('only') || '').split(',').filter(k => flags.some(f => f.key === k))), langs = new Set((params.get('lang') || '').split(',').filter(Boolean));
+  const side = h('aside', { class: 'facets' }), pills = h('div', { class: 'picked' }), list = h('div', { class: 'facetList' });
+  const more = btn('Filters', () => side.classList.toggle('open'), 'ghost facetToggle');
+  side.append(more, list);
+  const flagsOk = (r, chosen) => flags.every(f => (chosen.has(f.key) ? f.test(r) : !f.off || f.off(r)));
+  const change = fn => { fn(); onChange(); };
+  const flip = (set, k) => change(() => (set.has(k) ? set.delete(k) : set.add(k)));
+  const tick = (label, n, set, k) => h('label', { class: 'facet' + (!n && !set.has(k) ? ' none' : '') }, h('input', { type: 'checkbox', checked: set.has(k), 'data-k': k, onchange: () => flip(set, k) }), h('span', null, label), h('i', null, n0(n)));
+  const one = (label, set, k) => h('button', { type: 'button', class: 'pickedOne', 'aria-label': `Remove filter ${label}`, onclick: () => flip(set, k) }, label, h('span', { 'aria-hidden': 'true' }, '\u00d7'));
+  return {
+    side, pills,
+    query: () => [langs.size ? 'lang=' + [...langs].map(encodeURIComponent).join(',') : '', on.size ? 'only=' + [...on].join(',') : ''].filter(Boolean).join('&'),
+    /** Gives the rows that match, and draws the counts for what each tick would show. */
+    apply(rows) {
+      const inLang = r => !langs.size || langs.has(r.language), byFlags = rows.filter(r => flagsOk(r, on));
+      const names = [...new Set([...rows.map(r => r.language), ...langs])].filter(Boolean).sort();
+      const groups = [...new Set(flags.map(f => f.group))].map(g => [g, flags.filter(f => f.group === g).map(f => tick(f.label, rows.filter(r => inLang(r) && flagsOk(r, new Set([...on, f.key]))).length, on, f.key))]);
+      groups.push(['Language', names.map(l => tick(l, byFlags.filter(r => r.language === l).length, langs, l))]);
+      const focus = list.contains(document.activeElement) ? document.activeElement.dataset.k : null;
+      list.replaceChildren(...groups.map(([g, items]) => h('fieldset', null, h('legend', null, g), items)));
+      if (focus) [...list.querySelectorAll('input')].find(i => i.dataset.k === focus)?.focus();
+      const n = on.size + langs.size;
+      more.textContent = n ? `Filters (${n})` : 'Filters';
+      pills.replaceChildren(...flags.filter(f => on.has(f.key)).map(f => one(f.label, on, f.key)), ...[...langs].map(l => one(l, langs, l)), ...(n ? [h('button', { type: 'button', class: 'clearAll', onclick: () => change(() => { on.clear(); langs.clear(); }) }, 'Clear filters')] : []));
+      pills.hidden = !n;
+      return byFlags.filter(inLang);
+    },
+  };
+}
+
 // ===================== Stock by hand =====================
 const REASONS = [['correction', 'Correction'], ['damaged', 'Damaged'], ['lost', 'Lost'], ['found', 'Found'], ['other', 'Other']];
 const stockChanged = bookId => { forget('books'); closeDrawer(true); Promise.resolve(refreshStock(bookId)).catch(e => toast(e.message, true)); };
@@ -13,7 +51,7 @@ const stockChanged = bookId => { forget('books'); closeDrawer(true); Promise.res
 function placeTools(place, locs, rows, pending) {
   const pack = pending.filter(r => r.locationId === place.id), sold = pack.reduce((n, r) => n + r.lines.reduce((s, l) => s + l.sold, 0), 0);
   return h('div', null,
-    h('div', { class: 'actions', style: 'margin:0 0 12px' }, btn('+ Add stock', () => addStockDrawer(place, locs, rows), 'primary'), btn('Clear all', () => clearDrawer(place, locs, rows), 'danger'),
+    h('div', { class: 'actions', style: 'margin:0 0 12px' }, btn('+ Add stock', () => addStockDrawer(place, locs, rows), 'primary'), btn('Clear all stock', () => clearDrawer(place, locs, rows), 'danger'),
       btn('History of changes', () => (location.hash = `#/inventory?tab=adjust&location=${place.id}`), 'ghost')),
     pack.length ? h('a', { class: 'alertCard', href: '#/allocate?tab=restock', style: 'display:block;margin-bottom:14px' }, h('b', null, 'Restock for the next day'), h('small', null, `${plural(sold, 'book was', 'books were')} sold here. Check and send the same books`)) : null,
     h('p', { class: 'muted small' }, 'Click a book to change its quantity or price, or to see its history.'));
@@ -49,13 +87,13 @@ function quantityDrawer(r, locs) {
     const done = await run(e.target, async () => {
       const lo = min.value.trim() ? toPaise(min.value) : 0, hi = max.value.trim() ? toPaise(max.value) : 0;
       const loChanged = lo !== Math.max(0, r.effective_price_paise || 0), hiChanged = hi !== oldMax;
-      if ((loChanged || hiChanged) && !lo) throw new Error('Type the minimum price');
+      if (loChanged && !lo) throw new Error('Type the minimum price');
       if (hi && hi <= lo) throw new Error('The maximum price must be more than the minimum price');
       const said = [];
       if (to !== r.quantity) { await mutate('adjustments', { locationId: r.location_id, reason: why.value, notes: note.value.trim() || 'Quantity changed', lines: [{ bookId: r.book_id, to, seen: r.quantity }] }); said.push(`${r.quantity} → ${to}`); r.quantity = to; }
       if (loChanged) { await mutate('books/price', { bookId: r.book_id, pricePaise: lo }); r.effective_price_paise = lo; }
       if (hiChanged) await mutate('books/offer-setup', { bookId: r.book_id, maxPricePaise: hi || null });
-      if (loChanged || hiChanged) said.push(`price ${rs(lo)}${hi ? ' to ' + rs(hi) : ''} at every stall`);
+      if (loChanged || hiChanged) said.push(`price ${lo ? rs(lo) : 'no minimum'}${hi ? ' to ' + rs(hi) : ''} at every stall`);
       return said.length ? `${r.title}: ${said.join(', ')}` : 'Nothing was changed';
     }, m => m);
     if (done) stockChanged(r.book_id);

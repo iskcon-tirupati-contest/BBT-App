@@ -180,6 +180,7 @@ fun AdminBooksTab(
     var language by rememberSaveable { mutableStateOf<String?>(null) }
     var status by rememberSaveable { mutableStateOf(Status.Any) }
     var place by rememberSaveable { mutableStateOf(Place.All) }
+    var saved by rememberSaveable { mutableStateOf("") }
 
     suspend fun refreshBooks() { session.books = rows(request("/books", session.token)) }
 
@@ -206,6 +207,7 @@ fun AdminBooksTab(
                 language = language, onLanguage = { language = it },
                 status = status, onStatus = { status = it },
                 place = place, onPlace = { place = it },
+                filter = remember(saved) { BookFilter.read(saved) }, onFilter = { saved = it.save() },
                 refreshBooks = { refreshBooks() }, onOpen = { openBookId = it }
             )
         }
@@ -224,6 +226,7 @@ private fun BooksList(
     language: String?, onLanguage: (String?) -> Unit,
     status: Status, onStatus: (Status) -> Unit,
     place: Place, onPlace: (Place) -> Unit,
+    filter: BookFilter, onFilter: (BookFilter) -> Unit,
     refreshBooks: suspend () -> Unit,
     onOpen: (String) -> Unit
 ) {
@@ -248,7 +251,8 @@ private fun BooksList(
     val languages = remember(books) { languagesOf(books) }
     val languageCounts = remember(books) { books.groupingBy { it.optString("language").trim() }.eachCount() }
     val source = if (notSelling) inactive.orEmpty() else books
-    val filtered = remember(source, search, language, status, place) {
+    val quantity = { b: JSONObject -> qtyIn(b, place) }
+    val found = remember(source, search, language, status, place, BookFlag.NoQuantity in filter.flags) {
         val q = search.trim()
         source.filter { b ->
             val qty = qtyIn(b, place)
@@ -258,10 +262,11 @@ private fun BooksList(
                 when (status) {
                     Status.InStock -> qty > 0
                     Status.OutOfStock -> qty <= 0
-                    Status.Any, Status.NotSelling -> place == Place.All || qty > 0
+                    Status.Any, Status.NotSelling -> place == Place.All || qty > 0 || BookFlag.NoQuantity in filter.flags
                 }
         }
     }
+    val filtered = remember(found, filter) { found.filter { filter.matches(it, hideEmpty = false, quantity) } }
 
     /** Camera scan for one book without a barcode; the scanned code is linked straight to it. */
     fun scanFor(book: JSONObject) {
@@ -295,6 +300,7 @@ private fun BooksList(
                 )
                 StatusChips(status, onStatus)
                 PlaceTabs(place, onPlace)
+                BookFilterBar(found, filter, hideEmpty = false, quantity, onFilter)
             }
         }
         if (filtered.isEmpty()) item(key = "empty") {

@@ -51,9 +51,13 @@ fun AdminStockTab(
 ) {
     var filterId by rememberSaveable(onlyPlace) { mutableStateOf(onlyPlace ?: "all") }
     var search by rememberSaveable { mutableStateOf("") }
+    var saved by rememberSaveable { mutableStateOf("") }
+    val filter = remember(saved) { BookFilter.read(saved) }
+    val quantity = { row: JSONObject -> row.optInt("quantity") }
 
     val locationById = remember(session.locations) { session.locations.associateBy { it.optString("id") } }
-    val filtered = remember(session.stock, filterId, search, locationById) {
+    // Everything at the chosen place that matches the search; the filters narrow it.
+    val here = remember(session.stock, filterId, search, locationById) {
         session.stock.filter { row ->
             val locId = row.optString("location_id")
             val ok = when (filterId) {
@@ -64,6 +68,7 @@ fun AdminStockTab(
             ok && (search.isBlank() || listOf("title", "sku", "isbn", "language").any { row.optString(it).contains(search, ignoreCase = true) })
         }.sortedBy { it.optString("title") }
     }
+    val filtered = remember(here, filter) { here.filter { filter.matches(it, hideEmpty = true, quantity) } }
     // The super admin changes stock here: tap a book for its quantity, or use the buttons when one place is chosen.
     val chosen = locationById[filterId]?.takeIf { session.isSuperAdmin }
     var changing by remember { mutableStateOf<JSONObject?>(null) }
@@ -78,7 +83,7 @@ fun AdminStockTab(
                 figures = listOf(
                     "Titles" to filtered.map { it.optString("book_id") }.distinct().size.toString(),
                     "Unpriced" to filtered.count { effectivePricePaise(it) <= 0 }.toString(),
-                    "Zero qty" to filtered.count { it.optInt("quantity") <= 0 }.toString()
+                    "Zero qty" to here.count { it.optInt("quantity") <= 0 }.toString()
                 )
             )
         }
@@ -98,10 +103,11 @@ fun AdminStockTab(
                     Column(Modifier.weight(1f)) { CompactSearch(search, "Search title, SKU, ISBN, language") { search = it } }
                     IconButton(onClick = onRefresh) { Icon(Icons.Filled.Refresh, contentDescription = "Refresh", tint = Navy) }
                 }
+                BookFilterBar(here, filter, hideEmpty = true, quantity) { saved = it.save() }
             }
         }
         if (chosen != null) item { PlaceStockTools(session, chosen, run, submit) }
-        if (filtered.isEmpty()) item { RoyalEmpty(Icons.Filled.Inventory, if (onlyPlace != null && search.isBlank()) "No books here yet. Tap Add stock." else "No stock for this filter") }
+        if (filtered.isEmpty()) item { RoyalEmpty(Icons.Filled.Inventory, if (filter.count > 0) "No books match. Remove a filter to see more." else if (onlyPlace != null && search.isBlank()) "No books here yet. Tap Add stock." else "No stock for this filter") }
         items(filtered, key = { it.optString("location_id") + ":" + it.optString("book_id") }) { row ->
             val loc = locationById[row.optString("location_id")]
             val price = effectivePricePaise(row)
@@ -119,7 +125,7 @@ fun AdminStockTab(
                     Spacer(Modifier.width(8.dp))
                     Column(horizontalAlignment = Alignment.End) {
                         Text("%,d".format(qty), color = if (qty > 0) Success else Danger, fontWeight = FontWeight.Bold, style = MaterialTheme.typography.titleMedium)
-                        Text(if (price > 0) formatRupees(price) + (maxPricePaise(row).takeIf { it > 0 }?.let { " – " + formatRupees(it) } ?: "") else "No price", color = if (price > 0) Muted2 else Danger, style = MaterialTheme.typography.labelSmall)
+                        Text(if (price > 0) formatRupees(price) + (maxPricePaise(row).takeIf { it > 0 }?.let { " – " + formatRupees(it) } ?: "") else if (maxPricePaise(row) > 0) "No minimum – ${formatRupees(maxPricePaise(row))}" else "No price", color = if (price > 0) Muted2 else Danger, style = MaterialTheme.typography.labelSmall)
                     }
                 }
             }

@@ -70,7 +70,7 @@ internal fun PlaceStockTools(session: LiveSession, place: JSONObject, run: (susp
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             GoldPill("Add stock", Icons.Filled.Add, enabled = !session.busy) { adding = true }
-            IconPill(Icons.Filled.DeleteSweep, "Clear all", Danger, enabled = !session.busy) { clearing = true }
+            IconPill(Icons.Filled.DeleteSweep, "Clear stock", Danger, enabled = !session.busy) { clearing = true }
             IconPill(Icons.Filled.History, "History") { session.changesPlace = id; session.inventorySection = InventorySection.Changes }
         }
         if (stall && pack.isNotEmpty()) RoyalCard(onClick = { session.showRestock = true; session.adminTab = AdminTab.Shifts }, padding = 12) {
@@ -164,7 +164,7 @@ internal fun QuantityDialog(session: LiveSession, row: JSONObject, run: (suspend
     val priceChanged = min != oldMin || max != oldMax
     val priceProblem = when {
         !priceChanged -> null
-        min <= 0 -> "Type the minimum price"
+        min < 0 || (min == 0 && oldMin > 0) -> "Type the minimum price"
         max < 0 || (max > 0 && max <= min) -> "The maximum price must be more than the minimum price"
         else -> null
     }
@@ -180,7 +180,7 @@ internal fun QuantityDialog(session: LiveSession, row: JSONObject, run: (suspend
             if (priceChanged) {
                 if (min != oldMin) submit("/books/price", JSONObject().put("requestId", newRequestId()).put("bookId", bookId).put("pricePaise", min))
                 if (max != oldMax) submit("/books/offer-setup", JSONObject().put("requestId", newRequestId()).put("bookId", bookId).put("maxPricePaise", if (max > 0) max else JSONObject.NULL))
-                said += "price ${formatRupees(min)}${if (max > 0) " to ${formatRupees(max)}" else ""} at every stall"
+                said += "price ${if (min > 0) formatRupees(min) else "no minimum"}${if (max > 0) " to ${formatRupees(max)}" else ""} at every stall"
                 session.stock = rows(request("/stock", session.token))
                 session.books = rows(request("/books", session.token))
             }
@@ -202,7 +202,7 @@ internal fun QuantityDialog(session: LiveSession, row: JSONObject, run: (suspend
             Column(Modifier.weight(1f)) { RoyalField(minText, { minText = it.take(9) }, "Minimum (₹)", keyboard = KeyboardType.Decimal) }
             Column(Modifier.weight(1f)) { RoyalField(maxText, { maxText = it.take(9) }, "Maximum (₹)", keyboard = KeyboardType.Decimal) }
         }
-        Muted(priceProblem ?: "A book has one price. A change here is for all stalls, from today.")
+        Muted(priceProblem ?: if (min == 0) "Sellers cannot sell it until the minimum price is set." else "A book has one price. A change here is for all stalls, from today.")
         if (session.message.isNotEmpty()) Text(session.message, color = Danger, style = MaterialTheme.typography.bodySmall)
     }
 }

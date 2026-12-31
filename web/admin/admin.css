@@ -275,3 +275,15 @@ details.more{margin-top:10px}details.more summary{cursor:pointer;font-weight:500
 .wideFind{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,2fr);gap:14px}.wideFind input,.wideFind select{width:100%}
 @media(max-width:700px){.wideFind{grid-template-columns:1fr}}
 tr.justSaved td{animation:justSaved 2.5s ease-out}@keyframes justSaved{from{background:#f6e3ae}}
+/* filters beside a list, chosen ones as pills */
+.withFacets{display:grid;grid-template-columns:210px minmax(0,1fr);gap:20px;align-items:start}
+.facets{background:var(--card);border:1px solid var(--line);border-radius:var(--r);padding:14px 16px;box-shadow:var(--shadow);position:sticky;top:12px;max-height:calc(100vh - 24px);overflow:auto}
+.facets fieldset{border:0;padding:0;margin:0 0 14px}.facets fieldset:last-child{margin:0}.facets legend{font-weight:600;color:var(--navy-deep);font-size:.9rem;padding:0 0 4px}
+.facet{display:flex;gap:9px;align-items:center;padding:4px 0;font-size:.88rem;cursor:pointer}.facet:hover span{text-decoration:underline}.facet input{accent-color:var(--navy);width:16px;height:16px;margin:0;flex:none}.facet span{flex:1}.facet i{font-style:normal;color:var(--muted);font-size:.8rem}.facet.none{opacity:.45}
+.facetToggle{display:none}
+.picked{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:0 0 12px}.picked[hidden]{display:none}
+.pickedOne{display:inline-flex;align-items:center;gap:8px;background:var(--navy);color:#fff;border:0;border-radius:999px;padding:6px 12px 6px 14px;font-size:.85rem;font-weight:500;cursor:pointer}.pickedOne span{font-size:1.1rem;line-height:1;color:var(--gold-3)}.pickedOne:hover{background:var(--navy-deep)}
+.clearAll{background:none;border:0;color:var(--navy);text-decoration:underline;font-size:.85rem;cursor:pointer;padding:6px}
+.wideInput input{width:100%}
+@media(max-width:900px){.withFacets{grid-template-columns:minmax(0,1fr)}.facets{position:static;max-height:none;padding:10px}.facetToggle{display:block;width:100%}.facetList{display:none;padding:12px 6px 0}.facets.open .facetList{display:block}}
+.still .kpi{animation:none} /* the figures do not fly in again on every tick */

@@ -462,30 +462,27 @@ function saleDrawer(id) {
 }
 
 // ===================== Books =====================
+const OLD_SHOW = { unpriced: 'nomin', stallprice: 'nomin,stalls', out: 'noqty', godown: 'godown', stalls: 'stalls', nocover: 'nocover' };
 route('books', { label: 'Books', roles: ['super_admin', 'auditor'], render: async params => {
   const all = await books();
-  const langs = [...new Set(all.map(b => b.language))].sort();
   const q = inp({ placeholder: 'Search title, SKU, ISBN or barcode', value: params.get('q') || '' });
-  const lang = sel([['', 'All languages'], ...langs.map(l => [l, l])], params.get('lang') || '');
-  const show = sel([['', 'All books'], ['godown', 'In godown'], ['stalls', 'In stalls'], ['stocked', 'In stock'], ['out', 'Out of stock'], ['unpriced', 'No price'], ['stallprice', 'At stalls, no price'], ['nocover', 'No cover']], params.get('show') || '');
-  const noPrice = b => !(b.effective_price_paise > 0);
-  const SHOW = { '': () => true, godown: b => b.godown_qty > 0, stalls: b => b.stall_qty > 0, stocked: b => b.godown_qty + b.stall_qty > 0, out: b => b.godown_qty + b.stall_qty <= 0,
-    unpriced: noPrice, stallprice: b => noPrice(b) && b.stall_qty > 0, nocover: b => !b.cover_id };
-  const out = h('div');
+  const out = h('div'), units = b => b.godown_qty + b.stall_qty;
+  if (OLD_SHOW[params.get('show')]) params.set('only', OLD_SHOW[params.get('show')]); // links from the dashboard
+  const f = facets([...PRICE_FLAGS, { key: 'noqty', label: 'No quantity', group: 'Quantity', test: b => units(b) <= 0 }, { key: 'godown', label: 'In godown', group: 'Quantity', test: b => b.godown_qty > 0 }, { key: 'stalls', label: 'At stalls', group: 'Quantity', test: b => b.stall_qty > 0 },
+    { key: 'nocover', label: 'No cover photo', group: 'Photo', test: b => !b.cover_id }], params, () => { keep(); draw(); });
+  const keep = () => history.replaceState(null, '', '#/books' + (f.query() ? '?' + f.query() : ''));
   const draw = () => {
     const s = q.value.trim().toLowerCase(), code = s.toUpperCase().replace(/[^0-9A-Z]/g, '');
-    const rows = all.filter(b => (!lang.value || b.language === lang.value)
-      && (!s || b.title.toLowerCase().includes(s) || b.sku.toLowerCase().includes(s) || (code.length >= 4 && ((b.isbn || '').toUpperCase().replace(/[^0-9A-Z]/g, '').includes(code) || (b.barcodes || []).some(c => c.includes(code)))))
-      && SHOW[show.value](b));
-    out.replaceChildren(h('p', { class: 'muted small' }, `${rows.length} of ${all.length} titles`), table(rows.slice(0, 400), [
+    const rows = f.apply(all.filter(b => (!s || b.title.toLowerCase().includes(s) || b.sku.toLowerCase().includes(s) || (code.length >= 4 && ((b.isbn || '').toUpperCase().replace(/[^0-9A-Z]/g, '').includes(code) || (b.barcodes || []).some(c => c.includes(code)))))));
+    out.replaceChildren(h('p', { class: 'muted small' }, `${rows.length} of ${all.length} titles${rows.length > 400 ? ', the first 400 are shown' : ''}`), f.pills, table(rows.slice(0, 400), [
       ['', b => h('div', { class: 'thumb' }, cover(b))], ['Title', b => h('b', null, b.title)], ['Language', b => b.language], ['SKU', b => b.sku],
-      ['Price', b => (b.effective_price_paise > 0 ? rs(b.effective_price_paise) : pill('no price', 'warn')), 'num'], ['Godown', b => n0(b.godown_qty), 'num'], ['Stalls', b => n0(b.stall_qty), 'num'],
-      ['Barcodes', b => (b.barcodes || []).length || (b.isbn ? 'ISBN' : pill('none', 'warn'))]], { onRow: b => bookDrawer(b.id) }));
+      ['Minimum', b => (noMinimum(b) ? pill('no price', 'warn') : rs(b.effective_price_paise)), 'num'], ['Maximum', b => (noMaximum(b) ? '' : rs(b.max_price_paise)), 'num'], ['Godown', b => n0(b.godown_qty), 'num'], ['Stalls', b => n0(b.stall_qty), 'num'],
+      ['Barcodes', b => (b.barcodes || []).length || (b.isbn ? 'ISBN' : pill('none', 'warn'))]], { onRow: b => bookDrawer(b.id), empty: 'No books match. Remove a filter to see more.' }));
   };
-  for (const e of [q, lang, show]) e.addEventListener('input', draw);
+  q.addEventListener('input', draw);
   draw();
-  return h('div', null, panel(null, h('div', { class: 'row' }, h('div', { class: 'grow' }, q), lang, show,
-    isAdmin() ? btn('+ New book', newBookDrawer, 'primary') : null, isAdmin() ? btn('Not selling', inactiveBooksDrawer, 'ghost') : null)), out);
+  return h('div', null, panel(null, h('div', { class: 'row' }, h('div', { class: 'grow wideInput' }, q),
+    isAdmin() ? btn('+ New book', newBookDrawer, 'primary') : null, isAdmin() ? btn('Not selling', inactiveBooksDrawer, 'ghost') : null)), h('div', { class: 'withFacets' }, f.side, out));
 } });
 function newBookDrawer() {
   const f = { sku: inp(), title: inp(), language: inp({ value: 'English' }), isbn: inp(), price: inp({ inputmode: 'decimal', placeholder: '₹' }), barcode: inp({ placeholder: 'Scan or type (optional)' }), max: inp({ inputmode: 'decimal', placeholder: 'empty = one price' }), cover: h('input', { type: 'file', accept: 'image/*' }) };
@@ -602,23 +599,25 @@ route('inventory', { label: 'Inventory', roles: ['super_admin', 'auditor', 'godo
     let [rows, board] = await load();
     const loc = sel(locs.map(l => [l.id, `${l.name} (${l.kind})`]), p.get('location') || locs.find(l => l.kind === 'godown')?.id);
     const q = inp({ placeholder: 'Search title, language or SKU' }), out = h('div');
+    const f = facets([...PRICE_FLAGS, { key: 'noqty', label: 'No quantity', group: 'Quantity', test: r => r.quantity <= 0, off: r => r.quantity > 0 }], p, () => { keep(); draw(); });
+    const keep = () => history.replaceState(null, '', `#/inventory?tab=stock&location=${loc.value}${f.query() ? '&' + f.query() : ''}`);
     const draw = changed => {
       const s = q.value.trim().toLowerCase();
-      const list = rows.filter(r => r.location_id === loc.value && r.quantity > 0 && (!s || [r.title, r.language, r.sku].some(v => String(v || '').toLowerCase().includes(s)))).sort((a, b) => a.title.localeCompare(b.title));
+      const list = f.apply(rows.filter(r => r.location_id === loc.value && (!s || [r.title, r.language, r.sku].some(v => String(v || '').toLowerCase().includes(s))))).sort((a, b) => a.title.localeCompare(b.title));
       const top = changed ? out.querySelector('.tbl')?.scrollTop || 0 : 0;
       const units = list.reduce((t, r) => t + r.quantity, 0), value = list.reduce((t, r) => t + r.quantity * Math.max(0, Number(r.effective_price_paise) || 0), 0);
       const place = locs.find(l => l.id === loc.value);
-      out.replaceChildren(isAdmin() && place ? placeTools(place, locs, rows, board?.pending || []) : '', h('div', { class: 'kpis' }, kpi('Titles', n0(list.length)), kpi('Books', n0(units)), kpi('Value', rs(value))),
-        table(list.slice(0, 500), [['Title', r => r.title], ['Language', r => r.language], ['SKU', r => r.sku], ['Qty', r => n0(r.quantity), 'num'], ['Minimum', r => (r.effective_price_paise > 0 ? rs(r.effective_price_paise) : pill('no price', 'warn')), 'num'], ['Maximum', r => (r.max_price_paise > r.effective_price_paise ? rs(r.max_price_paise) : ''), 'num']],
-          { onRow: r => (isAdmin() ? quantityDrawer(r, locs) : ledgerDrawer(r.location_id, r.book_id, `${r.title} · ${locName(locs, r.location_id)}`)), empty: 'No stock here' }));
+      out.replaceChildren(isAdmin() && place ? placeTools(place, locs, rows, board?.pending || []) : '', h('div', { class: 'kpis' }, kpi('Titles', n0(list.length)), kpi('Books', n0(units)), kpi('Value', rs(value))), f.pills,
+        table(list.slice(0, 500), [['Title', r => r.title], ['Language', r => r.language], ['Barcode', r => (noBarcode(r) ? pill('none', 'warn') : (r.barcodes || [])[0] || 'ISBN')], ['Qty', r => n0(r.quantity), 'num'], ['Minimum', r => (r.effective_price_paise > 0 ? rs(r.effective_price_paise) : pill('no price', 'warn')), 'num'], ['Maximum', r => (r.max_price_paise > r.effective_price_paise ? rs(r.max_price_paise) : ''), 'num']],
+          { onRow: r => (isAdmin() ? quantityDrawer(r, locs) : ledgerDrawer(r.location_id, r.book_id, `${r.title} · ${locName(locs, r.location_id)}`)), empty: f.query() || s ? 'No books match. Remove a filter to see more.' : 'No stock here' }));
       if (changed) { const t = out.querySelector('.tbl'); t.scrollTop = top; t.querySelectorAll('tbody tr')[list.findIndex(r => r.book_id === changed)]?.classList.add('justSaved'); }
     };
     // After a save only the numbers and the table are drawn again: the place, the search and the scroll stay.
     refreshStock = async bookId => { if (!out.isConnected) return reload(); [rows, board] = await load(); draw(bookId || 'all'); };
     // The place is kept in the address, so Refresh and Back open the same stall.
-    loc.addEventListener('change', () => { history.replaceState(null, '', `#/inventory?tab=stock&location=${loc.value}`); draw(); });
-    q.addEventListener('input', () => draw()); draw();
-    return h('div', null, panel(null, h('div', { class: 'wideFind' }, field('Location', loc), field('Search', q))), out);
+    loc.addEventListener('change', () => { keep(); draw(); });
+    q.addEventListener('input', () => draw()); draw(); setTimeout(() => out.classList.add('still'), 900);
+    return h('div', null, panel(null, h('div', { class: 'wideFind' }, field('Location', loc), field('Search', q))), h('div', { class: 'withFacets' }, f.side, out));
   },
   codes: async () => {
     const [r, all] = await Promise.all([api('barcodes/coverage'), books()]);
