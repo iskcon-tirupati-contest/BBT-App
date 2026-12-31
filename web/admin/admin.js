@@ -619,21 +619,15 @@ route('inventory', { label: 'Inventory', roles: ['super_admin', 'auditor', 'godo
     q.addEventListener('input', () => draw()); draw(); setTimeout(() => out.classList.add('still'), 900);
     return h('div', null, panel(null, h('div', { class: 'wideFind' }, field('Location', loc), field('Search', q))), h('div', { class: 'withFacets' }, f.side, out));
   },
-  codes: async () => {
-    const [r, all] = await Promise.all([api('barcodes/coverage'), books()]);
-    const scan = inp({ placeholder: 'Scan or type a barcode', autocomplete: 'off' }), found = h('div'), paste = h('textarea', { rows: 5, placeholder: 'SKU, barcode' }), result = h('div');
-    const norm = v => v.toUpperCase().replace(/[^0-9A-Z]/g, '');
-    const look = () => {
-      const code = norm(scan.value);
-      if (code.length < 4) return toast('Too short for a barcode', true);
-      const hit = all.find(b => (b.barcodes || []).includes(code) || norm(b.isbn || '') === code);
-      found.replaceChildren(hit ? h('p', null, 'This is ', h('b', null, hit.title), ` (${hit.language}) `, btn('Open book', () => bookDrawer(hit.id), 'ghost sm'))
-        : h('div', null, h('p', null, `New barcode ${code}. Find its book:`), bookPicker(async b => { if (await run(null, () => mutate('barcodes', { code, bookId: b.id }), `Linked ${code} to ${b.title}`)) { forget('books'); reload(); } })));
-    };
-    scan.addEventListener('keydown', e => { if (e.key === 'Enter') look(); });
+  codes: async p => {
+    const [r, recent, round] = await Promise.all([api('barcodes/coverage'), api('barcodes/recent'), scanRound(p)]);
+    const paste = h('textarea', { rows: 5, placeholder: 'SKU, barcode' }), result = h('div');
     const c = r.counts || r;
     return h('div', null, h('div', { class: 'kpis' }, Object.entries(c).filter(([, v]) => typeof v === 'number').map(([k, v]) => kpi(k.replace(/_/g, ' '), n0(v)))),
-      panel('Scan and link', h('div', { class: 'row' }, h('div', { class: 'grow' }, scan), btn('Find', look)), found),
+      round,
+      panel('Linked lately', h('p', { class: 'muted small' }, 'Who gave which book its barcode. Undo a wrong one.'),
+        table(recent, [['Book', x => `${x.title} (${x.language})`], ['Barcode', x => h('code', null, x.code)], ['By', x => x.by_name + (x.by_role === 'seller' ? ' while selling' : '')], ['When', x => fmt(x.created_at)],
+          ['', x => btn('Undo', async e => { if (await run(e.target, () => mutate('barcodes/unlink', { code: x.code }), `Undone: ${x.title}`)) { forget('books'); reload(); } }, 'danger sm')]], { empty: 'No barcodes linked yet' })),
       isAdmin() ? panel('Bulk import', h('p', { class: 'muted small' }, 'Paste two columns from a spreadsheet: SKU, barcode. One book per line.'), h('div', { class: 'wide' }, paste),
         h('div', { class: 'actions' }, btn('Import', async e => {
           const rows = paste.value.split('\n').map(l => l.split(/[\t,]/).map(c => c.trim())).filter(c => c[0] && c[1]).map(c => ({ sku: c[0], code: c[1] }));

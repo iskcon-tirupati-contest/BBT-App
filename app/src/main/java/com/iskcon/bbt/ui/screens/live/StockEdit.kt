@@ -17,6 +17,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.DeleteSweep
+import androidx.compose.material.icons.filled.QrCodeScanner
 import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.Inventory2
 import androidx.compose.material3.MaterialTheme
@@ -70,6 +71,7 @@ internal fun PlaceStockTools(session: LiveSession, place: JSONObject, run: (susp
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             GoldPill("Add stock", Icons.Filled.Add, enabled = !session.busy) { adding = true }
+            IconPill(Icons.Filled.QrCodeScanner, "Scan round") { BarcodeBridge.round = place }
             IconPill(Icons.Filled.DeleteSweep, "Clear stock", Danger, enabled = !session.busy) { clearing = true }
             IconPill(Icons.Filled.History, "History") { session.changesPlace = id; session.inventorySection = InventorySection.Changes }
         }

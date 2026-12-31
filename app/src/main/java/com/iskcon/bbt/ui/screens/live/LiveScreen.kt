@@ -386,14 +386,17 @@ fun LiveScreen() {
     }
 
     if (session.isSuperAdmin) {
-        AdminShell(
-            session = session,
-            run = ::run,
-            submit = { path, body -> submit(path, body) },
-            refreshAll = { refreshAll() },
-            pending = pendingActions,
-            onLogout = { logout() }
-        )
+        Box(Modifier.fillMaxSize()) {
+            AdminShell(
+                session = session,
+                run = ::run,
+                submit = { path, body -> submit(path, body) },
+                refreshAll = { refreshAll() },
+                pending = pendingActions,
+                onLogout = { logout() }
+            )
+            ScanRoundHost(session, ::run)
+        }
         return
     }
     if (session.isAllocator) {
@@ -418,14 +421,17 @@ fun LiveScreen() {
         return
     }
     if (session.isGodownKeeper) {
-        GodownShell(
-            session = session,
-            run = ::run,
-            submit = { path, body -> submit(path, body) },
-            refreshAll = { refreshAll() },
-            pending = pendingActions,
-            onLogout = { logout() }
-        )
+        Box(Modifier.fillMaxSize()) {
+            GodownShell(
+                session = session,
+                run = ::run,
+                submit = { path, body -> submit(path, body) },
+                refreshAll = { refreshAll() },
+                pending = pendingActions,
+                onLogout = { logout() }
+            )
+            ScanRoundHost(session, ::run)
+        }
         return
     }
 
@@ -591,6 +597,7 @@ fun LiveScreen() {
             onClose = { scanning = false; LiveSellBridge.scanForOffer = false; if (session.cart.isNotEmpty()) LiveSellBridge.showCart = true }
         )
     }
+    BarcodeBridge.ask?.let { a -> WhichBookDialog(session, a.code, a.canAddSecond, a.onClose, a.onLinked) }
     if (session.canSellRole) AttendanceHost(session = session, run = ::run, refreshAll = { refreshAll() })
     }
 }
@@ -616,4 +623,15 @@ object LiveSellBridge {
     var paying by mutableStateOf(false)
     /** Sell tab shows the cart review screen instead of the catalogue (opened from the cart bar or scanner Done). */
     var showCart by mutableStateOf(false)
+}
+
+/** The barcode scan round over the admin and godown screens. */
+@Composable
+private fun ScanRoundHost(session: LiveSession, run: (suspend () -> Unit) -> Unit) {
+    val place = BarcodeBridge.round ?: return
+    ScanRound(session, place) {
+        BarcodeBridge.round = null
+        BarcodeBridge.rounds++
+        run { session.stock = rows(request("/stock", session.token)) }
+    }
 }

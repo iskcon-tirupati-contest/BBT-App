@@ -97,12 +97,38 @@ test('barcode lookup matches ISBN-10 and printed EAN-13; managers link new codes
   assert.equal((await ok(get('/barcodes/9780306406157', S.seller))).book_id, S.gita); // EAN-13 printed on the book
   assert.equal((await ok(get('/barcodes/0306406152', S.seller))).book_id, S.gita);
   await status(get('/barcodes/123456789', S.seller), 404);
-  await status(post('/barcodes', { requestId: rid(), bookId: S.ssr, code: 'BBT-0001' }, S.seller), 403);
+  await status(post('/barcodes', { requestId: rid(), bookId: S.ssr, code: 'BBT-0001', move: true }, S.seller), 403);
   await ok(post('/barcodes', { requestId: rid(), bookId: S.ssr, code: 'BBT-0001' }, S.mgr));
   assert.equal((await ok(get('/barcodes/bbt0001', S.seller))).book_id, S.ssr);
   await status(post('/barcodes', { requestId: rid(), bookId: S.ssr, code: '9780306406157' }, S.mgr), 409); // already Gita's ISBN
   const row = (await ok(get('/stock', S.seller))).find(r => r.location_id === S.stall && r.book_id === S.ssr);
   assert.deepEqual(row.barcodes, ['BBT0001']);
+});
+
+test('a seller links an unknown barcode while selling, only to an unlinked title of the open stall', async () => {
+  const link = (code, bookId, token = S.seller, more = {}) => post('/barcodes', { requestId: rid(), bookId, code, ...more }, token);
+  const drop = (code, token) => post('/barcodes/unlink', { requestId: rid(), code }, token);
+  await status(link('BBT-0002', S.ssr), 409); // already has a barcode
+  await status(link('BBT-0002', S.gita), 409); // has an ISBN
+  const away = (await ok(post('/books', { sku: 'CK-3', title: 'Ck Not Here', language: 'English', pricePaise: 10000 }, S.admin))).id;
+  await status(link('BBT-0002', away), 403);
+  await ok(drop('BBT-0001', S.admin));
+  await ok(link('BBT-0002', S.ssr));
+  const seen = (await ok(get('/barcodes/recent', S.admin)))[0];
+  assert.deepEqual([seen.code, seen.book_id, seen.by_role], ['BBT0002', S.ssr, 'seller']);
+  await status(get('/barcodes/recent', S.seller), 403);
+  await status(drop('BBT-0002', S.other), 403); // not theirs
+  await ok(drop('BBT-0002', S.seller)); // own wrong tap
+  await ok(link('BBT-0002', S.ssr));
+  await db.query("UPDATE book_barcodes SET created_at=now()-interval '31 minutes' WHERE code='BBT0002'");
+  await status(drop('BBT-0002', S.seller), 403); // too late
+  // A code that sits on the wrong title is moved by the admin in one step.
+  await status(link('BBT-0002', away, S.mgr, { move: true }), 403);
+  await status(link('BBT-0002', away, S.admin), 409);
+  await ok(link('BBT-0002', away, S.admin, { move: true }));
+  assert.equal((await ok(get('/barcodes/BBT0002', S.seller))).book_id, away);
+  await status(link('9780306406157', away, S.admin, { move: true }), 409); // the catalogue ISBN itself
+  await ok(link('BBT-0001', S.ssr, S.admin));
 });
 
 test('Razorpay order: QR for exact total, nothing sold until paid, webhook settles once', async () => {

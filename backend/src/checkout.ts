@@ -417,17 +417,32 @@ export class CheckoutApi {
     return r;
   }
 
-  /** Link a barcode to a book (stall manager, godown keeper or admin). */
+  /**
+   * Link a barcode to a book. Stall managers, godown keepers and admins can link any title. A seller who scans an
+   * unknown book while selling can link it too, but only to a title of the open stall that has no barcode yet.
+   * move: the code was on the wrong title (e.g. a duplicate in the catalogue); admin and godown keeper only.
+   */
   @Post('barcodes')
   async link(@Headers('authorization') h: string, @Body() b: any) {
     const a = await auth(h);
-    if (!['super_admin', 'stall_manager', 'godown_manager'].includes(a.role)) throw new ForbiddenException();
-    const code = normalizeCode(b.code), book = uuid(b.bookId);
+    if (!['super_admin', 'stall_manager', 'godown_manager', 'seller'].includes(a.role)) throw new ForbiddenException();
+    const code = normalizeCode(b.code), book = uuid(b.bookId), move = b.move === true;
+    if (move && !['super_admin', 'godown_manager'].includes(a.role)) throw new ForbiddenException();
     return operation(a, b, 'barcodeLink', async (c, id) => {
       if (!(await c.query('SELECT 1 FROM books WHERE id=$1 AND active', [book])).rowCount) throw new BadRequestException('Unknown book');
       const taken = (await c.query(BOOK_BY_CODE + ' ORDER BY (book_id=$2) ASC LIMIT 1', [barcodeCandidates(code), book])).rows[0];
-      if (taken && taken.book_id !== book) throw new ConflictException(`Barcode already linked to ${taken.title}`);
-      if (!taken) await c.query('INSERT INTO book_barcodes(code,book_id,created_by) VALUES($1,$2,$3)', [code, book, a.id]);
+      const other = taken && taken.book_id !== book;
+      if (other && !move) throw new ConflictException(`Barcode already linked to ${taken.title}`);
+      if (a.role === 'seller' && !taken) {
+        if (!(await c.query(`SELECT 1 FROM shifts s JOIN shift_members m ON m.shift_id=s.id AND m.staff_id=$1
+            JOIN stock k ON k.location_id=s.location_id AND k.book_id=$2 AND k.quantity>0 WHERE s.status='open'`, [a.id, book])).rowCount)
+          throw new ForbiddenException('This book is not at your open stall');
+        if ((await c.query(`SELECT 1 FROM books b WHERE b.id=$1 AND (coalesce(b.isbn,'')<>'' OR EXISTS(SELECT 1 FROM book_barcodes x WHERE x.book_id=b.id))`, [book])).rowCount)
+          throw new ConflictException('This book already has another barcode. Ask the stall manager.');
+      }
+      if (other && !(await c.query('DELETE FROM book_barcodes WHERE code = ANY($1::text[])', [barcodeCandidates(code)])).rowCount)
+        throw new ConflictException(`This is the ISBN of ${taken.title}. Change it in Books first.`);
+      if (!taken || other) await c.query('INSERT INTO book_barcodes(code,book_id,created_by) VALUES($1,$2,$3)', [code, book, a.id]);
       return { id, code, bookId: book };
     });
   }

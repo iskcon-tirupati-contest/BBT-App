@@ -67,7 +67,6 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
-import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -158,6 +157,8 @@ fun SellTab(
     var receiptFor by remember { mutableStateOf<String?>(null) }
     var flash by remember { mutableStateOf<Pair<Boolean, String>?>(null) }
     var unknownCode by remember { mutableStateOf<String?>(null) }
+    /** Title and barcode linked a moment ago, so a wrong tap can be undone. */
+    var lastLink by remember { mutableStateOf<Pair<String, String>?>(null) }
     var lastChange by remember { mutableStateOf(0L) }
     var lang by remember { mutableStateOf("All") }
     val scope = rememberCoroutineScope()
@@ -196,7 +197,7 @@ fun SellTab(
 
     fun handleCode(raw: String) {
         val code = normCode(raw)
-        if (code.isEmpty()) return
+        if (code.isEmpty() || unknownCode != null) return // still asking which book the last one was
         val add: (JSONObject) -> Unit = if (LiveSellBridge.scanForOffer) ::addFree else ::addOne
         if (session.stallId.isEmpty()) {
             flash = false to "Choose your stall on Home first"
@@ -235,10 +236,10 @@ fun SellTab(
                     return@launch
                 }
                 unknownCode = code
-                flash = false to "Unknown barcode $code — link it in Books (admin) or Inventory → Barcodes"
+                flash = false to "New barcode $code"
                 query = ""
                 feedback.error()
-                LiveSellBridge.scanResult = ScanResult(false, "Unknown barcode $code", null)
+                LiveSellBridge.scanResult = ScanResult(false, "New barcode $code", null)
             } catch (e: Exception) {
                 flash = false to (e.message ?: "Lookup failed")
                 feedback.error()
@@ -368,32 +369,20 @@ fun SellTab(
                     }
                 }
 
-                unknownCode?.let { code ->
-                    Card(Modifier.fillMaxWidth(), colors = CardDefaults.cardColors(containerColor = Color.White), border = BorderStroke(0.8.dp, Danger.copy(alpha = 0.4f))) {
-                        Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                            Text("Barcode $code isn't linked to a book", fontWeight = FontWeight.Medium)
-                            Muted(if (canLink) "Search the title above and tap Link." else "Search by name to sell it. Ask the stall manager to link the barcode.")
-                            TextButton(onClick = { unknownCode = null }) { Text("Dismiss") }
-                        }
+                lastLink?.let { (title, code) ->
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                        Box(Modifier.weight(1f)) { Muted("New barcode saved for $title") }
+                        TextButton(enabled = !session.busy, onClick = { run { unlinkBarcode(session, code); lastLink = null; flash = true to "Barcode removed. Check the bill." } }) { Text("Wrong book? Undo") }
                     }
                 }
 
                 BookList(
-                    session, query, lang, linkCode = unknownCode.takeIf { canLink },
-                    onAdd = { addOne(it) },
+                    session, query, lang,                     onAdd = { addOne(it) },
                     onLess = { bookId ->
                         val i = session.cart.indexOfFirst { it.bookId == bookId }
                         if (i >= 0) { val l = session.cart[i]; if (l.quantity <= 1) session.cart.removeAt(i) else session.cart[i] = l.copy(quantity = l.quantity - 1) }
                     }
-                ) { row, code ->
-                    val body = JSONObject().put("requestId", newRequestId()).put("bookId", row.optString("book_id")).put("code", code)
-                    run {
-                        submit("/barcodes", body)
-                        addOne(row)
-                        flash = true to "Linked $code to ${row.optString("title")}"
-                        refreshAll()
-                    }
-                }
+                )
             }
         }
     }
@@ -416,6 +405,17 @@ fun SellTab(
         CheckoutPanel(session, ready, onPay = { m -> mixedCash = 0; mode = m })
     }
     }
+
+    LaunchedEffect(unknownCode) {
+        BarcodeBridge.ask = unknownCode?.let { code ->
+            BarcodeBridge.Ask(code, canLink, onClose = { unknownCode = null; LiveSellBridge.scanResult = null }) { row ->
+                if (LiveSellBridge.scanForOffer) { unknownCode = null; addFree(row) } else addOne(row) // addOne closes the question
+                lastLink = row.optString("title") to code
+            }
+        }
+    }
+    DisposableEffect(Unit) { onDispose { BarcodeBridge.ask = null } }
+    LaunchedEffect(lastLink) { if (lastLink != null) { delay(60_000); lastLink = null } }
 
     receiptFor?.let { id -> ReceiptDialog(session, id, onDismiss = { receiptFor = null }) }
 
@@ -488,10 +488,8 @@ private fun BookList(
     session: LiveSession,
     query: String,
     lang: String,
-    linkCode: String?,
     onAdd: (JSONObject) -> Unit,
-    onLess: (String) -> Unit,
-    onLink: (JSONObject, String) -> Unit
+    onLess: (String) -> Unit
 ) {
     val q = query.trim()
     val all = session.stallStock.filter { row ->
@@ -509,7 +507,7 @@ private fun BookList(
         val title = row.optString("title")
         Card(
             Modifier.fillMaxWidth().animateContentSize(),
-            colors = CardDefaults.cardColors(containerColor = if (sellable || linkCode != null) Color.White else Color(0xFFF6F1E8)),
+            colors = CardDefaults.cardColors(containerColor = if (sellable) Color.White else Color(0xFFF6F1E8)),
             border = BorderStroke(if (inCart > 0) 1.5.dp else 0.5.dp, if (inCart > 0) Saffron else GoldSoft),
             elevation = CardDefaults.cardElevation(defaultElevation = if (inCart > 0) 3.dp else 1.dp)
         ) {
@@ -522,14 +520,10 @@ private fun BookList(
                     else Text("Price not set", color = Danger, style = MaterialTheme.typography.bodyMedium)
                     Text("Stock: $stock", color = if (stock > 0) Success else Danger, style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.SemiBold)
                 }
-                if (linkCode != null) {
-                    FilledTonalButton(onClick = { onLink(row, linkCode) }) { Text("Link") }
-                } else {
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        StepButton(Icons.Filled.Remove, "Less", filled = false, enabled = inCart > 0) { onLess(bookId) }
-                        Text("$inCart", style = MaterialTheme.typography.titleLarge, color = Navy, textAlign = TextAlign.Center, modifier = Modifier.width(28.dp))
-                        StepButton(Icons.Filled.Add, "Add", filled = true, enabled = sellable && inCart < stock) { onAdd(row) }
-                    }
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    StepButton(Icons.Filled.Remove, "Less", filled = false, enabled = inCart > 0) { onLess(bookId) }
+                    Text("$inCart", style = MaterialTheme.typography.titleLarge, color = Navy, textAlign = TextAlign.Center, modifier = Modifier.width(28.dp))
+                    StepButton(Icons.Filled.Add, "Add", filled = true, enabled = sellable && inCart < stock) { onAdd(row) }
                 }
             }
         }

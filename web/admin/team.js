@@ -51,7 +51,7 @@ const stockChanged = bookId => { forget('books'); closeDrawer(true); Promise.res
 function placeTools(place, locs, rows, pending) {
   const pack = pending.filter(r => r.locationId === place.id), sold = pack.reduce((n, r) => n + r.lines.reduce((s, l) => s + l.sold, 0), 0);
   return h('div', null,
-    h('div', { class: 'actions', style: 'margin:0 0 12px' }, btn('+ Add stock', () => addStockDrawer(place, locs, rows), 'primary'), btn('Clear all stock', () => clearDrawer(place, locs, rows), 'danger'),
+    h('div', { class: 'actions', style: 'margin:0 0 12px' }, btn('+ Add stock', () => addStockDrawer(place, locs, rows), 'primary'), btn('Scan round', () => (location.hash = `#/inventory?tab=codes&location=${place.id}`), 'ghost'), btn('Clear all stock', () => clearDrawer(place, locs, rows), 'danger'),
       btn('History of changes', () => (location.hash = `#/inventory?tab=adjust&location=${place.id}`), 'ghost')),
     pack.length ? h('a', { class: 'alertCard', href: '#/allocate?tab=restock', style: 'display:block;margin-bottom:14px' }, h('b', null, 'Restock for the next day'), h('small', null, `${plural(sold, 'book was', 'books were')} sold here. Check and send the same books`)) : null,
     h('p', { class: 'muted small' }, 'Click a book to change its quantity or price, or to see its history.'));
@@ -270,3 +270,64 @@ const installButtons = () => document.querySelectorAll('.installApp');
 addEventListener('beforeinstallprompt', e => { e.preventDefault(); installAsk = e; installButtons().forEach(b => (b.hidden = false)); });
 addEventListener('appinstalled', () => { installAsk = null; installButtons().forEach(b => (b.hidden = true)); toast('Installed. Open "BBT Admin" from your apps'); });
 installButtons().forEach(b => (b.onclick = () => { installAsk?.prompt(); }));
+
+// ===================== Scan round: book first, then its title (ScanRound.kt in the app) =====================
+/** Scan a book with a USB scanner (or type its number), click its title, scan the next one. Only titles of that place without a barcode are offered. */
+async function scanRound(params) {
+  const [locs, all] = await Promise.all([locations(), api('stock')]);
+  const stock = all.filter(r => r.quantity > 0), norm = v => String(v || '').toUpperCase().replace(/[^0-9A-Z]/g, '');
+  const left = id => stock.filter(r => r.location_id === id && noBarcode(r));
+  const places = locs.filter(l => stock.some(r => r.location_id === l.id)).sort((a, b) => (b.kind === 'stall') - (a.kind === 'stall') || left(b.id).length - left(a.id).length);
+  if (!places.length) return '';
+  const place = sel(places.map(l => [l.id, l.name]), places.some(l => l.id === params.get('location')) ? params.get('location') : places[0].id);
+  const scan = inp({ placeholder: 'Scan a book, or type its barcode', autocomplete: 'off' }), find = inp({ placeholder: 'Type part of the title' });
+  const progress = h('p', { class: 'muted' }), note = h('p', { 'aria-live': 'polite' }), pick = h('div');
+  let lang = '', code = null, moving = null, busy = false;
+  const say = (...x) => note.replaceChildren(...x);
+  const next = () => { code = moving = null; scan.value = find.value = ''; draw(); scan.focus(); };
+  const link = async r => {
+    if (busy) return;
+    busy = true;
+    const c = code, ok = await run(null, () => mutate('barcodes', { bookId: r.book_id, code: c, ...(moving ? { move: true } : {}) }));
+    busy = false;
+    if (!ok) return;
+    forget('books');
+    const same = stock.filter(x => x.book_id === r.book_id);
+    same.forEach(x => { x.barcodes = [...(x.barcodes || []), c]; });
+    say('\u2713 ', h('b', null, `${r.title} (${r.language})`), ` is ${c}. Scan the next book. `, btn('Undo', async e => {
+      if (!(await run(e.target, () => mutate('barcodes/unlink', { code: c })))) return;
+      forget('books'); same.forEach(x => { x.barcodes = x.barcodes.filter(y => y !== c); }); say('Undone. Scan it again.'); next();
+    }, 'ghost sm'));
+    next();
+  };
+  function draw() {
+    const here = stock.filter(r => r.location_id === place.value), rest = left(place.value);
+    progress.replaceChildren(h('b', null, `${here.length - rest.length} of ${here.length}`), ' titles here have a barcode', h('progress', { max: here.length, value: here.length - rest.length, style: 'display:block;width:100%;margin-top:6px' }));
+    if (!code) return pick.replaceChildren();
+    const langs = [...new Set(rest.map(r => r.language))].sort();
+    if (!langs.includes(lang)) lang = '';
+    const words = find.value.trim().toLowerCase().split(/\s+/).filter(Boolean);
+    const list = rest.filter(r => (!lang || r.language === lang) && words.every(w => r.title.toLowerCase().includes(w))).sort((a, b) => a.title.localeCompare(b.title));
+    const chip = (v, t) => btn(t, () => { lang = v; draw(); }, (lang === v ? 'primary' : 'ghost') + ' sm');
+    const typing = document.activeElement === find;
+    pick.replaceChildren(h('h3', null, 'Which book is this?'), h('p', { class: 'muted small' }, moving ? `Barcode ${code} is now on ${moving.title} (${moving.language}), which is not at this place. Picking a book moves it.` : `New barcode ${code}. Click its title.`),
+      h('div', { class: 'actions', style: 'margin:0 0 10px' }, chip('', `All ${rest.length}`), langs.map(l => chip(l, `${l} ${rest.filter(r => r.language === l).length}`)), btn('Skip this book', () => { say(''); next(); }, 'ghost sm')), find,
+      h('div', { style: 'margin-top:10px' }, table(list, [['Title', r => r.title], ['Language', r => r.language], ['Books', r => n0(r.quantity), 'num'], ['Price', r => (Math.max(r.max_price_paise || 0, r.effective_price_paise || 0) > 0 ? rs(Math.max(r.max_price_paise || 0, r.effective_price_paise || 0)) : '\u2014'), 'num']], { onRow: link, empty: 'No title without a barcode matches' })));
+    if (typing) find.focus();
+  }
+  const look = async () => {
+    const c = norm(scan.value);
+    if (c.length < 4) return toast('Too short for a barcode', true);
+    let hit = null;
+    try { hit = await api('barcodes/' + encodeURIComponent(c)); } catch (e) { if (e.status !== 404 && !/unknown barcode/i.test(e.message)) return toast(e.message, true); }
+    const mine = hit && stock.find(r => r.location_id === place.value && r.book_id === hit.book_id);
+    if (mine) { say('Already done: ', h('b', null, `${mine.title} (${mine.language})`)); return next(); }
+    code = c; moving = hit; say(''); find.value = ''; draw(); find.focus();
+  };
+  scan.addEventListener('keydown', e => { if (e.key === 'Enter') look(); });
+  find.addEventListener('input', draw);
+  place.addEventListener('change', () => { say(''); next(); });
+  draw();
+  return panel('Scan round', h('p', { class: 'muted small' }, 'Scan a book, click its title, scan the next one. With a phone, use Scan round in the app: the camera stays open.'),
+    h('div', { class: 'wideFind' }, field('Place', place), field('Barcode', scan)), h('div', { class: 'actions' }, btn('Find', look, 'primary')), progress, note, pick);
+}

@@ -60,6 +60,7 @@ import androidx.compose.ui.unit.dp
 import com.google.mlkit.vision.codescanner.GmsBarcodeScanning
 import com.iskcon.bbt.ui.theme.Danger
 import com.iskcon.bbt.ui.theme.Success
+import kotlinx.coroutines.delay
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -157,8 +158,14 @@ fun BarcodesSection(
     var importResult by remember { mutableStateOf<JSONObject?>(null) }
     var linkedHit by remember { mutableStateOf<JSONObject?>(null) } // scanned code that is already linked
 
-    suspend fun loadCoverage() { coverage = JSONObject(request("/barcodes/coverage", session.token)) }
-    LaunchedEffect(Unit) { run { loadCoverage() } }
+    var recent by remember { mutableStateOf(emptyList<JSONObject>()) }
+    var showRecent by remember { mutableStateOf(false) }
+
+    suspend fun loadCoverage() {
+        coverage = JSONObject(request("/barcodes/coverage", session.token))
+        recent = rows(request("/barcodes/recent", session.token))
+    }
+    LaunchedEffect(BarcodeBridge.rounds) { while (session.busy) delay(100); run { loadCoverage() } }
 
     suspend fun linkNow(bookId: String, title: String, code: String) {
         submit("/barcodes", JSONObject().put("requestId", newRequestId()).put("bookId", bookId).put("code", code))
@@ -199,6 +206,39 @@ fun BarcodesSection(
                     Muted("${c.optInt("with_code")} of ${c.optInt("books")} catalogue titles have a barcode.")
                 }
             }
+        }
+
+        SectionTitle("Scan round")
+        Muted("The quick way: choose a place, scan a book, tap its title, scan the next one. The camera stays open.")
+        val places = session.stock.filter { it.optInt("quantity") > 0 && hasNoBarcode(it) }.groupBy { it.optString("location_id") }
+            .mapNotNull { (id, list) -> session.workLocations.firstOrNull { it.optString("id") == id }?.let { it to list.size } }
+            .sortedWith(compareByDescending<Pair<JSONObject, Int>> { it.first.optString("kind") == "stall" }.thenByDescending { it.second })
+        if (places.isEmpty()) Muted("Every book in stock already has a barcode.")
+        places.forEach { (p, n) ->
+            Card(Modifier.fillMaxWidth().clickable { BarcodeBridge.round = p }) {
+                Row(Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text(p.optString("name"), fontWeight = FontWeight.Medium)
+                        Muted("$n titles without a barcode")
+                    }
+                    Icon(Icons.Filled.QrCodeScanner, contentDescription = "Start", tint = Navy)
+                }
+            }
+        }
+
+        if (recent.isNotEmpty()) {
+            SectionTitle("Linked lately")
+            Muted("Who gave which book its barcode. Undo a wrong one.")
+            (if (showRecent) recent else recent.take(5)).forEach { r ->
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text("${r.optString("title")} (${r.optString("language")})", fontWeight = FontWeight.Medium)
+                        Muted("${r.optString("code")} • ${r.optString("by_name")}${if (r.optString("by_role") == "seller") " while selling" else ""}")
+                    }
+                    TextButton(enabled = !session.busy, onClick = { run { unlinkBarcode(session, r.optString("code")); note = true to "Undone: ${r.optString("title")}"; loadCoverage() } }) { Text("Undo", color = Danger) }
+                }
+            }
+            if (recent.size > 5) TextButton(onClick = { showRecent = !showRecent }) { Text(if (showRecent) "Show fewer" else "Show all ${recent.size}") }
         }
 
         SectionTitle("Scan and link")

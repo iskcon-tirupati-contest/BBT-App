@@ -42,16 +42,28 @@ export class OnboardingApi {
   }
 
   /** Remove a wrongly linked barcode (admin or godown keeper). Catalogue ISBNs are not affected. */
+  /** Admin and godown keeper: any link. Everyone else: only a link they made themselves in the last 30 minutes (a wrong tap). */
   @Post('barcodes/unlink')
   async unlink(@Headers('authorization') h: string, @Body() b: any) {
     const a = await auth(h);
-    if (!['super_admin', 'godown_manager'].includes(a.role)) throw new ForbiddenException();
+    const any = ['super_admin', 'godown_manager'].includes(a.role);
     const code = normalizeCode(b.code);
     return operation(a, b, 'barcodeUnlink', async (c, id) => {
+      if (!any && !(await c.query(`SELECT 1 FROM book_barcodes WHERE code = ANY($1::text[]) AND created_by=$2 AND created_at > now() - interval '30 minutes'`, [barcodeCandidates(code), a.id])).rowCount) throw new ForbiddenException();
       const r = (await c.query('DELETE FROM book_barcodes WHERE code = ANY($1::text[]) RETURNING code, book_id', [barcodeCandidates(code)])).rows;
       if (!r.length) throw new NotFoundException('Barcode is not linked (or comes from the catalogue ISBN)');
       return { id, removed: r.map((x: any) => x.code), bookId: r[0].book_id };
     });
+  }
+
+  /** Who linked what lately, newest first, so a wrong link can be seen and undone. */
+  @Get('barcodes/recent')
+  async recent(@Headers('authorization') h: string) {
+    const a = await auth(h);
+    if (!['super_admin', 'auditor', 'godown_manager'].includes(a.role)) throw new ForbiddenException();
+    return (await pool.query(`SELECT x.code, x.created_at, b.id AS book_id, b.title, b.language, s.role AS by_role, coalesce(p.full_name,s.display_name,s.username) AS by_name
+      FROM book_barcodes x JOIN books b ON b.id=x.book_id JOIN staff s ON s.id=x.created_by LEFT JOIN staff_profiles p ON p.staff_id=s.id
+      ORDER BY x.created_at DESC, x.code LIMIT 100`)).rows;
   }
 
   /** How much of the stocked catalogue can be scanned, and which stocked titles still need a barcode. */

@@ -58,6 +58,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -184,7 +185,7 @@ fun LanguagePill(language: String) {
 
 /** Dims everything outside the scan window, then draws gold corner brackets and a sweeping saffron line. */
 @Composable
-private fun ScanOverlay(modifier: Modifier) {
+internal fun ScanOverlay(modifier: Modifier) {
     val sweep by rememberInfiniteTransition(label = "scan").animateFloat(
         0.08f, 0.92f, infiniteRepeatable(tween(1600, easing = LinearEasing), RepeatMode.Reverse), label = "line"
     )
@@ -216,9 +217,10 @@ private fun ScanOverlay(modifier: Modifier) {
 }
 
 @Composable
-private fun CameraPreview(onCamera: (Camera) -> Unit, onCode: (String) -> Unit) {
+internal fun CameraPreview(onCamera: (Camera) -> Unit, onCode: (String) -> Unit) {
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
+    val latest by rememberUpdatedState(onCode)
     val scanner = remember {
         BarcodeScanning.getClient(
             BarcodeScannerOptions.Builder().setBarcodeFormats(
@@ -247,7 +249,7 @@ private fun CameraPreview(onCamera: (Camera) -> Unit, onCode: (String) -> Unit) 
                     if (code == gate.last && now - gate.lastAt < 2500) return@BarcodeAnalyzer
                     if (now - gate.lastAt < 900) return@BarcodeAnalyzer
                     gate.last = code; gate.lastAt = now
-                    onCode(code)
+                    latest(code)
                 })
                 runCatching {
                     p.unbindAll()

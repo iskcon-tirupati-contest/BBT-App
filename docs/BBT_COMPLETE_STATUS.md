@@ -30,6 +30,7 @@ Claude must **not** run gradle/adb/phone install/server deploy loops. When code 
 - 2.18.0: the stock screen (app and web) also sets a book's minimum and maximum price; a price belongs to the book, the same at every stall. The web admin updates in place after a save instead of reloading the page.
 - 2.19.0: filters on the stock and book lists (app and web): no minimum price, no maximum price, no barcode, no quantity, languages, with the chosen ones as closable pills.
 - 31 Dec 2026: SP stall stock set from its Tally list (149 titles, 907 books); 50 unpriced SP titles got only a maximum price from that list. They cannot be sold until a minimum price is set.
+- 2.20.0: Scan round (scan a book, tap its title, next; camera stays open) in the app and web admin; a seller who scans an unknown barcode picks the book once and it is linked for every stall; admin sees and undoes recent links.
 - Test places P10, P15, Test Stall A/B/C and Test Godown are switched off with zero stock.
 
 ## 1. One-line summary
