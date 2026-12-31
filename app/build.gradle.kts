@@ -21,8 +21,8 @@ android {
         applicationId = "com.iskcon.bbt"
         minSdk = 26
         targetSdk = 36
-        versionCode = 44
-        versionName = "2.16.0"
+        versionCode = 45
+        versionName = "2.17.0"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 

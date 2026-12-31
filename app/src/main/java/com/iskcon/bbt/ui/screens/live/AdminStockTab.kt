@@ -46,9 +46,10 @@ fun AdminStockTab(
     session: LiveSession,
     run: (suspend () -> Unit) -> Unit,
     submit: suspend (String, JSONObject) -> JSONObject,
-    onRefresh: () -> Unit
+    onRefresh: () -> Unit,
+    onlyPlace: String? = null // one stall opened from the Stalls list: no place chips
 ) {
-    var filterId by rememberSaveable { mutableStateOf("all") }
+    var filterId by rememberSaveable(onlyPlace) { mutableStateOf(onlyPlace ?: "all") }
     var search by rememberSaveable { mutableStateOf("") }
 
     val locationById = remember(session.locations) { session.locations.associateBy { it.optString("id") } }
@@ -83,7 +84,7 @@ fun AdminStockTab(
         }
         stickyHeader {
             Column(Modifier.fillMaxWidth().background(Ivory).padding(vertical = 6.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                if (onlyPlace == null) Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     AdminChip("All", filterId == "all") { filterId = "all" }
                     AdminChip("Godown", filterId == "godown") { filterId = "godown" }
                     session.locations.filter { it.optString("kind") == "godown" }.takeIf { it.size > 1 || session.isSuperAdmin }?.forEach { loc ->
@@ -100,7 +101,7 @@ fun AdminStockTab(
             }
         }
         if (chosen != null) item { PlaceStockTools(session, chosen, run, submit) }
-        if (filtered.isEmpty()) item { RoyalEmpty(Icons.Filled.Inventory, "No stock for this filter") }
+        if (filtered.isEmpty()) item { RoyalEmpty(Icons.Filled.Inventory, if (onlyPlace != null && search.isBlank()) "No books here yet. Tap Add stock." else "No stock for this filter") }
         items(filtered, key = { it.optString("location_id") + ":" + it.optString("book_id") }) { row ->
             val loc = locationById[row.optString("location_id")]
             val price = effectivePricePaise(row)
@@ -125,4 +126,62 @@ fun AdminStockTab(
         }
     }
     changing?.let { row -> QuantityDialog(session, row, run, submit) { changing = null } }
+}
+
+/** Every stall with its titles, books and value; tap one to see its books, change a count or add stock. */
+@Composable
+fun StallsStockSection(
+    session: LiveSession,
+    run: (suspend () -> Unit) -> Unit,
+    submit: suspend (String, JSONObject) -> JSONObject,
+    onRefresh: () -> Unit
+) {
+    var open by rememberSaveable { mutableStateOf<String?>(null) }
+    var search by rememberSaveable { mutableStateOf("") }
+    val stalls = remember(session.locations) { session.locations.filter { it.optString("kind") == "stall" }.sortedBy { it.optString("name").lowercase() } }
+    val place = stalls.find { it.optString("id") == open }
+    if (place != null) {
+        androidx.activity.compose.BackHandler { open = null }
+        Column(Modifier.fillMaxSize().background(Ivory)) {
+            Column(Modifier.padding(horizontal = 14.dp)) { MoreBackRow(place.optString("name"), { open = null }) }
+            AdminStockTab(session, run, submit, onRefresh, onlyPlace = place.optString("id"))
+        }
+        return
+    }
+    val byPlace = remember(session.stock) { session.stock.filter { it.optInt("quantity") > 0 }.groupBy { it.optString("location_id") } }
+    fun books(rows: List<JSONObject>) = rows.sumOf { it.optInt("quantity") }
+    fun value(rows: List<JSONObject>) = rows.sumOf { it.optInt("quantity").toLong() * effectivePricePaise(it) }
+    val all = stalls.flatMap { byPlace[it.optString("id")].orEmpty() }
+    val shown = stalls.filter { search.isBlank() || it.optString("name").contains(search.trim(), ignoreCase = true) }
+    LazyColumn(Modifier.fillMaxSize().background(Ivory), contentPadding = PaddingValues(start = 14.dp, end = 14.dp, top = 10.dp, bottom = 24.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        item {
+            RoyalHero("Books at the stalls", "%,d".format(books(all)), sub = "Tap a stall to see its books", figures = listOf(
+                "Stalls" to stalls.size.toString(),
+                "Empty" to stalls.count { byPlace[it.optString("id")].isNullOrEmpty() }.toString(),
+                "Value" to formatRupees(value(all))
+            ))
+        }
+        item {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) { CompactSearch(search, "Search stall") { search = it } }
+                IconButton(onClick = onRefresh) { Icon(Icons.Filled.Refresh, contentDescription = "Refresh", tint = Navy) }
+            }
+        }
+        if (shown.isEmpty()) item { RoyalEmpty(Icons.Filled.Inventory, "No stall with this name") }
+        items(shown, key = { it.optString("id") }) { stall ->
+            val rows = byPlace[stall.optString("id")].orEmpty()
+            RoyalCard(padding = 14, onClick = { session.message = ""; open = stall.optString("id") }) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text(stall.optString("name"), color = Navy, fontWeight = FontWeight.SemiBold, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text(if (rows.isEmpty()) "No books yet" else "%,d %s • %s".format(rows.size, if (rows.size == 1) "title" else "titles", formatRupees(value(rows))), color = Muted2, style = MaterialTheme.typography.bodySmall)
+                    }
+                    Column(horizontalAlignment = Alignment.End) {
+                        Text("%,d".format(books(rows)), color = if (rows.isEmpty()) Danger else Success, fontWeight = FontWeight.Bold, style = MaterialTheme.typography.titleLarge)
+                        Text("books", color = Muted2, style = MaterialTheme.typography.labelSmall)
+                    }
+                }
+            }
+        }
+    }
 }

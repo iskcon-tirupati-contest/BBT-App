@@ -29,7 +29,7 @@ enum class LiveTab { Home, Sell, Stock, Reports }
 enum class AdminTab { Home, Stock, Staff, Shifts, Books, Stalls, Reports, Profile, Payroll, Orders, Purchases }
 
 enum class InventorySection(val label: String) {
-    Stock("Stock"), Receive("Receive"), Dispatch("Dispatch"), Challans("Challans"), Counts("Counts"), Changes("Changes"), Ledger("Ledger"), Barcodes("Barcodes")
+    Stock("Stock"), Stalls("Stalls"), Receive("Receive"), Dispatch("Dispatch"), Challans("Challans"), Counts("Counts"), Changes("Changes"), Ledger("Ledger"), Barcodes("Barcodes")
 }
 
 enum class ReportsSection { SalesHistory, Performance, Incentives, Returns }

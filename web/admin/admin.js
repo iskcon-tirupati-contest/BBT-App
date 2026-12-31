@@ -561,7 +561,7 @@ function ledgerDrawer(locationId, bookId, title) {
 // ===================== Stock =====================
 const keeper = () => ['super_admin', 'godown_manager'].includes(S.me.role);
 route('inventory', { label: 'Inventory', roles: ['super_admin', 'auditor', 'godown_manager'], render: params => tabbed(params,
-  [['stock', 'Stock'], keeper() ? ['receive', 'Receive'] : null, ['dispatch', 'Dispatch'], ['challans', 'Challans'], ['counts', 'Counts'], ['ledger', 'Ledger'], keeper() ? ['codes', 'Barcodes'] : null, ['adjust', 'Changes']].filter(Boolean), {
+  [['stock', 'Stock'], ['stalls', 'Stalls'], keeper() ? ['receive', 'Receive'] : null, ['dispatch', 'Dispatch'], ['challans', 'Challans'], ['counts', 'Counts'], ['ledger', 'Ledger'], keeper() ? ['codes', 'Barcodes'] : null, ['adjust', 'Changes']].filter(Boolean), {
   ledger: async () => {
     const [locs, all] = await Promise.all([locations(), books()]);
     const loc = sel(locs.map(l => [l.id, `${l.name} (${l.kind})`]), locs.find(l => l.kind === 'godown')?.id), title = h('b', null, 'No book chosen');
@@ -569,6 +569,21 @@ route('inventory', { label: 'Inventory', roles: ['super_admin', 'auditor', 'godo
     return panel('Stock history', h('p', { class: 'muted small' }, 'Every copy that came in or went out of one place: received, sent, sold, returned and counted.'),
       h('div', { class: 'row' }, field('Place', loc), bookPicker(b => { book = b; title.textContent = `${b.title} (${b.language})`; }), btn('Show history', () => (book ? ledgerDrawer(loc.value, book.id, `${book.title} · ${locName(locs, loc.value)}`) : toast('Choose a book first', true)))),
       h('p', null, title, ' ', h('span', { class: 'muted small' }, `${n0(all.length)} books to choose from`)));
+  },
+  stalls: async () => {
+    const [locs, rows] = await Promise.all([locations(), api('stock')]);
+    const q = inp({ placeholder: 'Search stall' }), out = h('div');
+    const list = locs.filter(l => l.kind === 'stall').sort((a, b) => a.name.localeCompare(b.name)).map(l => {
+      const here = rows.filter(r => r.location_id === l.id && r.quantity > 0);
+      return { ...l, titles: here.length, books: here.reduce((t, r) => t + r.quantity, 0), value: here.reduce((t, r) => t + r.quantity * Math.max(0, Number(r.effective_price_paise) || 0), 0) };
+    });
+    const sum = k => list.reduce((t, l) => t + l[k], 0);
+    const draw = () => out.replaceChildren(table(list.filter(l => l.name.toLowerCase().includes(q.value.trim().toLowerCase())),
+      [['Stall', l => h('b', null, l.name)], ['Titles', l => n0(l.titles), 'num'], ['Books', l => (l.books ? n0(l.books) : pill('no books', 'warn')), 'num'], ['Value', l => rs(l.value), 'num']],
+      { onRow: l => (location.hash = `#/inventory?tab=stock&location=${l.id}`), empty: 'No stall with this name' }));
+    q.addEventListener('input', draw); draw();
+    return h('div', null, h('div', { class: 'kpis' }, kpi('Stalls', n0(list.length)), kpi('Books at the stalls', n0(sum('books'))), kpi('Empty stalls', n0(list.filter(l => !l.books).length)), kpi('Value', rs(sum('value')))),
+      panel(null, h('p', { class: 'muted small' }, 'Click a stall to see its books, change a count or add stock.'), q), out);
   },
   stock: async p => {
     const [locs, rows, board] = await Promise.all([locations(), api('stock'), isAdmin() ? api('restocks').catch(() => null) : null]);

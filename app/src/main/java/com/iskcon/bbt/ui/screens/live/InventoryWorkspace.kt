@@ -211,6 +211,7 @@ fun InventoryWorkspace(
     val sections = InventorySection.values().filter {
         // Stall-only staff never reach this screen; godown keepers get everything except stall-wide tools they can't use.
         if (it == InventorySection.Changes) session.isSuperAdmin
+        else if (it == InventorySection.Stalls) session.locations.any { l -> l.optString("kind") == "stall" }
         else (it != InventorySection.Receive && it != InventorySection.Barcodes) || session.isSuperAdmin || session.isGodownKeeper
     }
     Column(Modifier.fillMaxSize()) {
@@ -226,6 +227,7 @@ fun InventoryWorkspace(
         androidx.activity.compose.BackHandler(enabled = session.inventorySection != InventorySection.Stock) { session.inventorySection = InventorySection.Stock }
         when (session.inventorySection) {
             InventorySection.Stock -> AdminStockTab(session = session, run = run, submit = submit, onRefresh = { run { refreshAll() } })
+            InventorySection.Stalls -> StallsStockSection(session, run, submit) { run { refreshAll() } }
             InventorySection.Receive -> ReceiveSection(session, run, submit, refreshAll)
             InventorySection.Dispatch -> DispatchSection(session, run, submit, refreshAll)
             InventorySection.Challans -> ChallansSection(session, run, submit, refreshAll)
