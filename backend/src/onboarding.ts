@@ -5,7 +5,7 @@ import { BOOK_BY_CODE, barcodeCandidates, normalizeCode } from './checkout';
 
 const MAX_BARCODE_ROWS = 5000;
 const MAX_STAFF_ROWS = 200;
-const ROLES = ['godown_manager', 'stall_manager', 'seller', 'auditor', 'bbt_admin'];
+const ROLES = ['godown_manager', 'stall_manager', 'allocation_manager', 'seller', 'auditor', 'bbt_admin'];
 
 const cell = (v: any, max = 200): string => (typeof v === 'string' ? v.trim() : v === undefined || v === null ? '' : String(v).trim()).slice(0, max + 1);
 
@@ -100,7 +100,7 @@ export class OnboardingApi {
         if (code && seenCode.has(code.toLowerCase())) problems.push('employee code repeated in file');
         const locationIds: string[] = [];
         for (const n of names) { const lid = byName.get(n); if (lid) locationIds.push(lid); else problems.push(`unknown location "${n}"`); }
-        if (role !== 'auditor' && !locationIds.length && !problems.some(p => p.startsWith('unknown location'))) problems.push('at least one location required');
+        if (!['auditor', 'allocation_manager'].includes(role) && !locationIds.length && !problems.some(p => p.startsWith('unknown location'))) problems.push('at least one location required');
         seenUser.add(username.toLowerCase());
         if (code) seenCode.add(code.toLowerCase());
         if (problems.length) errors.push({ line: i + 1, username, reason: problems.join('; ') });

@@ -13,6 +13,7 @@ import jsQR from 'jsqr';
 import { pool, uuid, qty, auth, admin, access, location, move, operation, tx, num } from './core';
 import type { Actor, PoolClient } from './core';
 import { settleShopByRazorpayOrder } from './shop';
+import { saleMade } from './notifications';
 
 /** max = the customer pays the title's maximum price; the extra goes to free offers and donation. */
 export type SaleLine = { book: string; q: number; max?: boolean };
@@ -225,6 +226,7 @@ export async function insertSale(c: PoolClient, a: Actor, p: {
   } else {
     await c.query(pay, [p.id, p.method, total, p.qrCodeId ?? null, p.razorpayPaymentId ?? null]);
   }
+  await saleMade(c, a.id, p.id);
   return total;
 }
 

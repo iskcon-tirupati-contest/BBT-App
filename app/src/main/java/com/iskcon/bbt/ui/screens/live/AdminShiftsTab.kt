@@ -275,7 +275,8 @@ fun AdminShiftsTab(
                                 ShiftCard(k, selected = dayShift == k, staffCount = count, modifier = Modifier.weight(1f)) { dayShift = k }
                             }
                         }
-                        SegmentedTabs(view) { view = it }
+                        SegmentedTabs(if (session.isAllocator) listOf(AllocView.Stalls, AllocView.Staff, AllocView.Summary) else AllocView.values().toList(), view) { view = it }
+                        if (session.isSuperAdmin) ExtensionInbox(session, run)
                     }
                 }
             }
@@ -585,14 +586,14 @@ private fun ShiftCard(kind: DayShift, selected: Boolean, staffCount: Int, modifi
 
 /** Stalls | Staff | Summary with a navy pill that springs to the chosen tab. */
 @Composable
-private fun SegmentedTabs(selected: AllocView, onSelect: (AllocView) -> Unit) {
+private fun SegmentedTabs(views: List<AllocView>, selected: AllocView, onSelect: (AllocView) -> Unit) {
     Surface(shape = RoundedCornerShape(16.dp), color = Color.White, shadowElevation = 3.dp, modifier = Modifier.fillMaxWidth()) {
         BoxWithConstraints(Modifier.fillMaxWidth().height(56.dp).padding(4.dp)) {
-            val slot = maxWidth / AllocView.values().size
-            val x by animateDpAsState(slot * selected.ordinal, spring(dampingRatio = 0.7f, stiffness = Spring.StiffnessMediumLow), label = "seg")
+            val slot = maxWidth / views.size
+            val x by animateDpAsState(slot * views.indexOf(selected).coerceAtLeast(0), spring(dampingRatio = 0.7f, stiffness = Spring.StiffnessMediumLow), label = "seg")
             Box(Modifier.offset(x = x).width(slot).fillMaxHeight().shadow(4.dp, RoundedCornerShape(12.dp)).clip(RoundedCornerShape(12.dp)).background(Brush.verticalGradient(listOf(NavyMid, NavyDeep))))
             Row(Modifier.fillMaxSize()) {
-                AllocView.values().forEach { v ->
+                views.forEach { v ->
                     val on = v == selected
                     val tint by animateColorAsState(if (on) Color.White else Navy, tween(200), label = "segTint")
                     Column(
@@ -644,7 +645,7 @@ private fun StallTileCard(t: StallTile, modifier: Modifier, onClick: () -> Unit)
 private fun StaffOverview(workers: List<JSONObject>, tiles: List<StallTile>, onOpen: (String) -> Unit) {
     val at = tiles.flatMap { t -> t.memberIds.map { it to t } }.toMap()
     Column(Modifier.padding(horizontal = 14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        if (workers.isEmpty()) EmptyNote("No active sellers or stall managers yet.")
+        if (workers.isEmpty()) EmptyNote("No active sellers yet.")
         workers.sortedBy { if (at.containsKey(it.optString("id"))) 1 else 0 }.forEachIndexed { i, w ->
             val tile = at[w.optString("id")]
             PersonRow(w, Modifier.staggerIn(i.coerceAtMost(10), 30), onClick = tile?.let { { onOpen(it.locationId) } }) {

@@ -270,3 +270,5 @@ details.more{margin-top:10px}details.more summary{cursor:pointer;font-weight:500
 .bars{display:flex;align-items:end;gap:2px;height:110px}.bars i{flex:1;background:var(--navy-2);border-radius:3px 3px 0 0;min-width:2px}.bars i.none{background:var(--line)}
 @media(max-width:900px){.steps{grid-template-columns:1fr 1fr}.shiftCard{grid-template-columns:1fr;padding:12px 14px}.shiftCard em{grid-row:3;grid-column:1}.stallGrid{grid-template-columns:1fr 1fr}.topRight>a{display:none}}
 .picker>input{width:100%}
+.shots{display:flex;gap:6px}.shot{cursor:pointer;width:56px;text-align:center}.shot img{width:56px;height:72px;object-fit:cover;border-radius:8px;border:1px solid var(--line-2);display:block}.shot small{color:var(--muted);font-size:.72rem}
+.installApp[hidden]{display:none}

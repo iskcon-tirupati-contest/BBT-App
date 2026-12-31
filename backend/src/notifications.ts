@@ -35,7 +35,12 @@ async function tell(c: PoolClient, people: string[], by: string | null, m: Messa
     [to, m.kind, m.title.slice(0, 120), m.body.slice(0, 400), m.target, m.ref ?? null, m.once ?? null, m.quiet === true]);
 }
 const ids = (r: { rows: any[] }): string[] => r.rows.map(x => x.id);
-const admins = async (c: PoolClient) => ids(await c.query("SELECT id FROM staff WHERE active AND role='super_admin'"));
+const admins = async (c: PoolClient) => ids(await c.query("SELECT id FROM staff WHERE active AND (role='super_admin' OR full_access)"));
+/** The people who follow the day's work: super admins, people with full access and godown managers. */
+const leaders = async (c: PoolClient) => ids(await c.query("SELECT id FROM staff WHERE active AND (role IN ('super_admin','godown_manager') OR full_access)"));
+const rupees = (paise: any) => '₹' + (num(paise) / 100).toLocaleString('en-IN', { maximumFractionDigits: 2 });
+const span = (min: any) => [Math.floor(num(min) / 60) && `${Math.floor(num(min) / 60)} h`, num(min) % 60 && `${num(min) % 60} min`].filter(Boolean).join(' ');
+const WHO = 'coalesce(p.full_name, w.display_name, w.username)';
 const placed = async (c: PoolClient, locationId: string, role: string) =>
   ids(await c.query('SELECT s.id FROM staff s JOIN staff_locations l ON l.staff_id=s.id WHERE s.active AND s.role=$2 AND l.location_id=$1', [locationId, role]));
 
@@ -54,12 +59,42 @@ export const shiftMembersChanged = (c: PoolClient, by: string, shiftId: string, 
   await change(before.filter(p => !after.includes(p)), 'Shift cancelled', `You are no longer on ${s.name}: ${when}`);
 });
 
-/** Called when a stall's shift closed. Tells the admin only when books were sold, so there is something to pack. */
+/** Every sale at a stall (the online shop tells the admin itself when an order is paid). */
+export const saleMade = (c: PoolClient, by: string, saleId: string) => quietly(c, 'sale', async () => {
+  const s = (await c.query(`SELECT l.name, s.payment_method AS method, w.username, ${WHO} AS seller, (SELECT sum(amount_paise) FROM sale_payments WHERE sale_id=s.id) AS paise,
+      (SELECT sum(quantity) FROM sale_lines WHERE sale_id=s.id) AS units
+    FROM sales s JOIN locations l ON l.id=s.location_id JOIN staff w ON w.id=s.seller_id LEFT JOIN staff_profiles p ON p.staff_id=w.id WHERE s.id=$1`, [saleId])).rows[0];
+  if (s.username === 'online_shop') return;
+  const how: Record<string, string> = { cash: 'cash', upi: 'UPI', mixed: 'cash and UPI', emi: 'EMI' };
+  await tell(c, await leaders(c), by, { kind: 'sale', title: `Sale at ${s.name}: ${rupees(s.paise)}`, body: `${books(s.units)}, ${how[s.method] ?? s.method}, by ${s.seller}`, target: 'reports' });
+});
+
+export const stallOpened = (c: PoolClient, by: string, shiftId: string) => quietly(c, 'stall opened', async () => {
+  const s = (await c.query(`SELECT l.name, ${WHO} AS who FROM shifts s JOIN locations l ON l.id=s.location_id, staff w LEFT JOIN staff_profiles p ON p.staff_id=w.id WHERE s.id=$1 AND w.id=$2`, [shiftId, by])).rows[0];
+  await tell(c, await leaders(c), by, { kind: 'stall', title: `${s.name} is open`, body: `Opened by ${s.who} at ${clock(Date.now())}`, target: 'shifts' });
+});
+
+const EXTENSION = `SELECT e.*, l.name, s.ends_at, ${WHO} AS who FROM shift_extensions e JOIN shifts s ON s.id=e.shift_id JOIN locations l ON l.id=s.location_id
+  JOIN staff w ON w.id=e.staff_id LEFT JOIN staff_profiles p ON p.staff_id=w.id WHERE e.id=$1`;
+export const extensionAsked = (c: PoolClient, by: string, id: string) => quietly(c, 'extension', async () => {
+  const e = (await c.query(EXTENSION, [id])).rows[0];
+  await tell(c, await leaders(c), by, { kind: 'extension', title: `${e.who} asks for ${span(e.minutes)} more`, body: `${e.name}, shift until ${clock(e.ends_at)}${e.reason ? `. ${e.reason}` : ''}`, target: 'shifts' });
+});
+export const extensionDecided = (c: PoolClient, by: string, id: string) => quietly(c, 'extension decision', async () => {
+  const e = (await c.query(EXTENSION, [id])).rows[0], yes = e.status === 'approved';
+  const until = new Date(new Date(e.ends_at).getTime() + e.minutes * 60000);
+  await tell(c, [e.staff_id], by, { kind: 'extension', title: yes ? `Extra time approved: ${span(e.minutes)}` : 'Extra time not approved', body: `${e.name}: ${yes ? `you can work until ${clock(until)}` : `your shift ends at ${clock(e.ends_at)}`}${e.note ? `. ${e.note}` : ''}`, target: 'home' });
+  await tell(c, (await leaders(c)).filter(x => x !== e.staff_id), by, { kind: 'extension', title: `${e.who}: extra time ${yes ? 'approved' : 'declined'}`, body: `${e.name}, ${span(e.minutes)}`, target: 'shifts' });
+});
+
+/** Called when a stall's shift closed: the day's result, and whether there are books to pack for the next day. */
 export const stallClosed = (c: PoolClient, by: string | null, shiftId: string, auto: boolean) => quietly(c, 'stall closed', async () => {
-  const l = (await c.query(`SELECT l.name FROM shifts s JOIN locations l ON l.id=s.location_id
-    JOIN restocks r ON r.location_id=s.location_id AND r.status='pending' AND r.updated_at=now() WHERE s.id=$1`, [shiftId])).rows[0];
+  const l = (await c.query(`SELECT l.name, coalesce(k.expected_cash_paise,0)+coalesce(k.expected_upi_paise,0) AS paise,
+      (SELECT coalesce(sum(x.quantity),0) FROM live_sales v JOIN sale_lines x ON x.sale_id=v.id WHERE v.shift_id=s.id) AS units,
+      EXISTS(SELECT 1 FROM restocks r WHERE r.location_id=s.location_id AND r.status='pending' AND r.updated_at=now()) AS pack
+    FROM shifts s JOIN locations l ON l.id=s.location_id LEFT JOIN shift_closings k ON k.shift_id=s.id WHERE s.id=$1`, [shiftId])).rows[0];
   // The automatic closing at 23:59 does not ring phones at midnight; it is only listed.
-  if (l) await tell(c, await admins(c), by, { kind: 'restock', title: `${l.name} is closed`, body: 'Books to pack for this stall are ready to check.', target: 'restock', quiet: auto });
+  await tell(c, await leaders(c), by, { kind: 'restock', title: `${l.name} is closed`, body: `${books(l.units)} sold, ${rupees(l.paise)}.${l.pack ? ' Books to pack for this stall are ready to check.' : ''}`, target: l.pack ? 'restock' : 'shifts', quiet: auto });
 });
 
 const TRANSFER = `SELECT t.*, a.name AS from_name, a.kind AS from_kind, b.name AS to_name, b.kind AS to_kind,
@@ -96,11 +131,12 @@ export const ticketResolved = (c: PoolClient, by: string, ticketId: string) => q
 
 export const orderSubmitted = (c: PoolClient, by: string, poId: string) => quietly(c, 'purchase order', async () => {
   const p = (await c.query('SELECT p.po_no, s.name FROM purchase_orders p JOIN suppliers s ON s.id=p.supplier_id WHERE p.id=$1', [poId])).rows[0];
-  await tell(c, await admins(c), by, { kind: 'purchase', title: 'Purchase order to approve', body: `Order ${num(p.po_no)} for ${p.name}`, target: 'purchases' });
+  await tell(c, await leaders(c), by, { kind: 'purchase', title: 'Purchase order to approve', body: `Order ${num(p.po_no)} for ${p.name}`, target: 'purchases' });
 });
 export const orderDecided = (c: PoolClient, by: string, poId: string) => quietly(c, 'purchase decision', async () => {
   const p = (await c.query('SELECT p.po_no, p.status, p.submitted_by, p.decision_note, s.name FROM purchase_orders p JOIN suppliers s ON s.id=p.supplier_id WHERE p.id=$1', [poId])).rows[0];
   await tell(c, [p.submitted_by], by, { kind: 'purchase', title: `Order ${num(p.po_no)} is ${p.status === 'approved' ? 'approved' : 'sent back'}`, body: p.decision_note || p.name, target: 'purchases' });
+  await tell(c, (await leaders(c)).filter(x => x !== p.submitted_by), by, { kind: 'purchase', title: `Order ${num(p.po_no)} is ${p.status === 'approved' ? 'approved' : 'sent back'}`, body: p.name, target: 'purchases' });
 });
 
 export const onlineOrderPaid = (c: PoolClient, orderId: string) => quietly(c, 'online order', async () => {
@@ -125,13 +161,14 @@ export const salaryPaid = (c: PoolClient, by: string, people: string[], month: s
 export async function sendReminders() {
   await tx(async c => {
     const people = async (sql: string, m: (r: any) => Message) => { for (const r of (await c.query(sql)).rows) await tell(c, [r.id], null, m(r)); };
+    const approved = `coalesce((SELECT sum(e.minutes) FROM shift_extensions e WHERE e.shift_id=s.id AND e.staff_id=m.staff_id AND e.status='approved'),0)::int`;
     const MEMBER = `SELECT m.staff_id AS id, s.id AS shift, s.starts_at, s.ends_at, l.name FROM shifts s JOIN shift_members m ON m.shift_id=s.id
       JOIN locations l ON l.id=s.location_id LEFT JOIN shift_attendance a ON a.shift_id=s.id AND a.staff_id=m.staff_id WHERE s.status IN ('scheduled','open')`;
     await people(`${MEMBER} AND a.staff_id IS NULL AND s.starts_at>now() AND s.starts_at<=now()+interval '30 minutes'`,
       r => ({ kind: 'reminder', title: `Your shift starts at ${clock(r.starts_at)}`, body: `${r.name}. Tap Open Shift when you are at the stall.`, target: 'home', once: 'start:' + r.shift }));
     await people(`${MEMBER} AND a.staff_id IS NULL AND now()<s.ends_at AND s.starts_at BETWEEN now()-interval '2 hours' AND now()-interval '15 minutes'`,
       r => ({ kind: 'reminder', title: 'Your shift has started', body: `${r.name} from ${clock(r.starts_at)}. Tap Open Shift now, or you are marked absent.`, target: 'home', once: 'late:' + r.shift }));
-    await people(`${MEMBER} AND a.checkout_at IS NULL AND NOT a.auto_closed AND s.ends_at BETWEEN now()-interval '2 hours' AND now()`,
+    await people(`${MEMBER} AND a.checkout_at IS NULL AND NOT a.auto_closed AND s.ends_at + make_interval(mins => ${approved}) BETWEEN now()-interval '2 hours' AND now()`,
       r => ({ kind: 'reminder', title: 'Your shift is over', body: `${r.name}: tap Close Shift before you leave.`, target: 'home', once: 'end:' + r.shift }));
     await people(`${MEMBER} AND a.checkout_at IS NULL AND NOT a.auto_closed AND s.ends_at<now()-interval '30 minutes' AND now() BETWEEN ${DAY_END}-interval '45 minutes' AND ${DAY_END}`,
       r => ({ kind: 'reminder', title: 'Close your shift now', body: `${r.name}: after 11:59 PM this day counts as absent.`, target: 'home', once: 'last:' + r.shift }));
@@ -204,7 +241,7 @@ export async function sendWaiting(): Promise<number> {
     const last = g[g.length - 1], same = g.every(x => x.title === last.title);
     const m = g.length === 1 ? last : { ...last, title: same ? `${last.title} (${g.length})` : `${g.length} new messages`,
       body: g.slice(0, 5).map(x => same ? x.body : `${x.title}. ${x.body}`).join('\n') + (g.length > 5 ? `\nand ${g.length - 5} more` : '') };
-    const phones = (await pool.query('SELECT d.token FROM push_devices d JOIN sessions s ON s.token_hash=d.session_hash JOIN staff w ON w.id=s.staff_id WHERE s.staff_id=$1 AND s.expires_at>now() AND w.active', [last.staff_id])).rows;
+    const phones = (await pool.query('SELECT d.token FROM push_devices d JOIN staff w ON w.id=d.staff_id WHERE d.staff_id=$1 AND w.active', [last.staff_id])).rows;
     let again = false;
     for (const { token } of phones) {
       const r = await push(token, { ...m, id: num(m.id) }).catch(e => { console.error('[notify] not sent:', e?.message); return 'retry' as const; });
@@ -234,13 +271,13 @@ export function startNotifier() {
 
 @Controller()
 export class NotificationsApi {
-  /** This phone wants notifications for the person logged in on it. Its token moves along when someone else logs in. */
+  /** This phone wants notifications for the person logged in on it, until they log out (not only while the 12-hour login lasts). Its token moves along when someone else logs in. */
   @Post('me/device')
   async device(@Headers('authorization') h: string, @Body() b: any) {
-    await auth(h);
+    const a = await auth(h);
     const token = str(b?.token, 4096);
     if (/\s/.test(token)) throw new BadRequestException('Invalid token');
-    await pool.query('INSERT INTO push_devices(token,session_hash) VALUES($1,$2) ON CONFLICT (token) DO UPDATE SET session_hash=EXCLUDED.session_hash, updated_at=now()', [token, hash(h.slice(7))]);
+    await pool.query('INSERT INTO push_devices(token,session_hash,staff_id) VALUES($1,$2,$3) ON CONFLICT (token) DO UPDATE SET session_hash=EXCLUDED.session_hash, staff_id=EXCLUDED.staff_id, updated_at=now()', [token, hash(h.slice(7)), a.id]);
     return { ok: true };
   }
 

@@ -189,6 +189,7 @@ fun AdminHomeTab(
             }
             val joining = session.registrations.size
             val alerts = buildList {
+                if (session.extensions.isNotEmpty()) add(Triple("${session.extensions.size} asking for more time", session.extensions.joinToString(", ") { it.optString("staffName") + " at " + it.optString("locationName") }, AdminTab.Shifts))
                 if (joining > 0) add(Triple("$joining new staff registration${if (joining == 1) "" else "s"}", "Check the details and approve: " + session.registrations.joinToString(", ") { it.optString("full_name") }, AdminTab.Staff))
                 if (toApprove > 0) add(Triple("$toApprove purchase order${if (toApprove == 1) "" else "s"} waiting for your approval", "The BBT admin can't send it to the supplier until you approve.", AdminTab.Purchases))
                 if (booksUnpriced > 0) add(Triple("$booksUnpriced books have no price", "Sellers can't sell them. Set prices.", AdminTab.Books))

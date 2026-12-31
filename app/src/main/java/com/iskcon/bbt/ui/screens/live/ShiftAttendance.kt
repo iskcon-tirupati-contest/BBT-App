@@ -224,12 +224,13 @@ private fun ShiftCardBanner(session: LiveSession, s: JSONObject, phase: String, 
                 "can_open" -> "Open before ${clock(end)} or you'll be marked absent • ${inText((end?.toEpochMilli() ?: now) - now)} left" to Color.White
                 "on_duty" -> "On duty since ${clock(inAt)} • Close Shift unlocks at ${clock(end)}" to GoldSoft
                 "can_close" -> "Close by 11:59 PM, otherwise today counts as absent • ${inText((deadline?.toEpochMilli() ?: now) - now)} left" to Color.White
-                "done" -> "In ${clock(inAt)} • Out ${clock(outAt)} • ${inText((outAt?.toEpochMilli() ?: 0L) - (inAt?.toEpochMilli() ?: 0L))} worked" to Color(0xFF7BE0A4)
+                "done" -> "In ${clock(inAt)} • Out ${clock(outAt)} • ${inText((outAt?.toEpochMilli() ?: 0L) - (inAt?.toEpochMilli() ?: 0L))} worked" + (if (s.optInt("extraMinutes") > 0) ", ${minutesText(s.optInt("extraMinutes"))} extra" else "") to Color(0xFF7BE0A4)
                 "missed" -> "The shift was not opened before ${clock(end)}." to Color(0xFFFFC2C2)
                 else -> "The shift was not closed by 11:59 PM." to Color(0xFFFFC2C2)
             }
             Text(hint, color = hintColor, style = MaterialTheme.typography.bodySmall)
             if (phase in setOf("before", "can_open", "on_duty", "can_close")) {
+                ExtensionLine(session, s)
                 Spacer(Modifier.height(12.dp))
                 val closing = phase == "on_duty" || phase == "can_close"
                 val enabled = (phase == "can_open" || phase == "can_close") && !session.busy && session.attendanceAction == null

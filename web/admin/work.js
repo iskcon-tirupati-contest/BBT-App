@@ -36,7 +36,7 @@ const saveStall = (stallId, staffIds, day = A.day, k = A.shift) => mutate('shift
 /** Day chooser, the two shift cards and, below the content, the counts with Auto Allocate and Copy Yesterday. */
 async function allocateFrame(content, { shiftCards = true, strip = true } = {}) {
   A.day ||= istDay();
-  const d = await allocateData(), past = A.day < istDay(), admin = isAdmin();
+  const d = await allocateData(), past = A.day < istDay(), admin = canAllocate();
   const go = day => { if (/^\d{4}-\d{2}-\d{2}$/.test(day)) { A.day = day; reload(); } };
   const day = inp({ type: 'date', value: A.day, onchange: e => go(e.target.value) });
   const tiles = d.tiles(A.shift), busy = new Set(tiles.flatMap(t => t.members)), free = d.workers.filter(w => !busy.has(w.id));
@@ -50,7 +50,7 @@ async function allocateFrame(content, { shiftCards = true, strip = true } = {}) 
       }, 'primary'))));
   };
   const canPlan = admin && !past;
-  return h('div', null,
+  return h('div', null, strip ? await extensionInbox() : null,
     panel(null, h('div', { class: 'row' }, btn('◀', () => go(addDays(A.day, -1)), 'ghost', { 'aria-label': 'Day before' }), field('Day', day), btn('▶', () => go(addDays(A.day, 1)), 'ghost', { 'aria-label': 'Next day' }),
       A.day === istDay() ? pill('Today', 'ok') : btn('Today', () => go(istDay()), 'ghost'), past ? pill('View only: this day is over', 'warn') : null)),
     shiftCards ? h('div', { class: 'shiftCards' }, Object.entries(DAY_SHIFTS).map(([k, s]) => h('button', { type: 'button', class: 'shiftCard ' + k + (k === A.shift ? ' on' : ''), 'aria-pressed': String(k === A.shift), onclick: () => { A.shift = k; reload(); } },
@@ -80,7 +80,7 @@ async function allocateFrame(content, { shiftCards = true, strip = true } = {}) 
 
 /** One stall: who works there in this shift. */
 function stallAllocDrawer(d, stallId, past) {
-  const tiles = d.tiles(A.shift), tile = tiles.find(t => t.id === stallId), open = !tile.shift || ['scheduled', 'open'].includes(tile.shift.status), editable = isAdmin() && !past && open;
+  const tiles = d.tiles(A.shift), tile = tiles.find(t => t.id === stallId), open = !tile.shift || ['scheduled', 'open'].includes(tile.shift.status), editable = canAllocate() && !past && open;
   const elsewhere = new Map(tiles.filter(t => t.id !== stallId).flatMap(t => t.members.map(id => [id, t.name])));
   let draft = [...tile.members], filter = 'free';
   const q = inp({ placeholder: 'Search name, mobile or code' }), box = h('div'), chips = h('div', { class: 'chips' }), list = h('div', { class: 'people' });
@@ -110,9 +110,9 @@ function stallAllocDrawer(d, stallId, past) {
   draw();
 }
 
-route('allocate', { label: 'Allocate', title: 'Allocate staff', roles: ['super_admin', 'auditor'], render: params => {
+route('allocate', { label: 'Allocate', title: 'Allocate staff', roles: ['super_admin', 'auditor', 'allocation_manager'], render: params => {
   if (params.get('day')) A.day = params.get('day');
-  return tabbed(params, [['stalls', 'Stalls'], ['staff', 'Staff'], ['summary', 'Summary'], ['attendance', 'Attendance'], ['restock', 'Restock'], ['roster', 'Shift list'], ['incentives', 'Incentives']], {
+  return tabbed(params, [['stalls', 'Stalls'], ['staff', 'Staff'], ['summary', 'Summary'], ...(S.me.role === 'allocation_manager' ? [] : [['attendance', 'Attendance'], ['restock', 'Restock'], ['roster', 'Shift list'], ['incentives', 'Incentives']])], {
     stalls: () => allocateFrame((d, tiles, _free, past) => (tiles.length ? h('div', { class: 'stallGrid' }, tiles.map(t => h('button', { type: 'button', class: 'stallTile ' + (t.members.length ? 'ok' : 'empty_'), onclick: () => stallAllocDrawer(d, t.id, past) },
       h('b', null, t.name), t.shift?.status === 'open' ? pill('live', 'ok') : t.members.length ? pill(plural(t.members.length, 'person', 'people'), 'info') : pill('unallocated', 'bad'),
       h('small', null, t.members.length ? t.members.map(d.label).join(', ') : 'Nobody yet')))) : h('div', { class: 'empty' }, 'No active stalls yet. Add them under Stalls.'))),
@@ -141,7 +141,7 @@ async function attendanceBoard() {
   return h('div', null, h('div', { class: 'kpis' }, kpi('Present', count('present'), null, 'good'), kpi('On duty', count('on_duty')), kpi('Absent', count('absent'), null, count('absent') ? 'alert' : ''), kpi('Did not close', count('absent_not_closed'), null, count('absent_not_closed') ? 'alert' : ''), kpi('Not yet', count('not_yet'))),
     table(rows, [['Stall', x => x.locationName], ['Staff', x => h('b', null, x.staffName)], ['Shift', x => `${time(x.startsAt)} – ${time(x.endsAt)}`], ['Status', x => statusPill(x.status)],
       ['In', x => (x.checkin ? `${time(x.checkin.at)}${x.lateMinutes ? ` (${x.lateMinutes} min late)` : ''}` : '')], ['Out', x => (x.checkout ? time(x.checkout.at) + (x.checkout.byOther ? ' (by other)' : '') : '')],
-      ['Worked', x => (x.workedMinutes != null ? `${Math.floor(x.workedMinutes / 60)}h ${x.workedMinutes % 60}m` : '')]],
+      ['Worked', x => (x.workedMinutes != null ? `${Math.floor(x.workedMinutes / 60)}h ${x.workedMinutes % 60}m` : '')], ['Extra (approved)', x => (x.extraMinutes ? minutesText(x.extraMinutes) : x.approvedMinutes ? `up to ${minutesText(x.approvedMinutes)}` : '')]],
     { onRow: x => openDrawer(`${x.staffName} · ${x.locationName}`, h('div', { class: 'cols2' }, ...[['Check-in', x.checkin], ['Check-out', x.checkout]].map(([t, c]) => panel(t, c ? h('div', null,
       c.photoId ? h('div', { class: 'photos' }, authImg('attendance/photo/' + c.photoId, t)) : null,
       h('dl', { class: 'kv' }, h('dt', null, 'Time'), h('dd', null, fmt(c.at)), h('dt', null, 'Distance'), h('dd', null, c.distanceM != null ? `${Math.round(c.distanceM)} m from the stall` : 'Stall not pinned'), h('dt', null, 'GPS accuracy'), h('dd', null, c.accuracyM != null ? `${Math.round(c.accuracyM)} m` : '—')),
@@ -247,7 +247,7 @@ function packDrawer(id) {
 }
 
 // ===================== Notifications =====================
-const TARGET_PAGE = { approvals: 'staff?tab=approvals', restock: 'allocate?tab=restock', shifts: 'allocate', purchases: 'purchases', orders: 'orders', challans: 'inventory?tab=challans', stock: 'inventory?tab=challans', pay: 'payroll', profile: 'profile' };
+const TARGET_PAGE = { reports: 'reports?tab=stalls', approvals: 'staff?tab=approvals', restock: 'allocate?tab=restock', shifts: 'allocate', purchases: 'purchases', orders: 'orders', challans: 'inventory?tab=challans', stock: 'inventory?tab=challans', pay: 'payroll', profile: 'profile' };
 const bellCount = n => { const e = $('bellCount'); e.textContent = n > 99 ? '99+' : n; e.hidden = !n; };
 let watchTimer, lastWork = '';
 /** Once a minute: the bell, the red numbers, and the open page when a new restock, ticket or order came in. */
@@ -258,7 +258,7 @@ function watchNotifications() {
     try {
       bellCount((await api('me/notifications')).unread);
       let now = '';
-      if (canSee('allocate')) { const b = await api('restocks'), t = b.tickets.filter(x => x.status === 'open'); badge('allocate', b.pending.length + t.length); now += b.pending.map(r => r.id + r.revision).join() + '|' + t.map(x => x.id).join(); }
+      if (canSee('allocate') && S.me.role !== 'allocation_manager') { const b = await api('restocks'), t = b.tickets.filter(x => x.status === 'open'), more = isAdmin() ? await api('extensions?status=pending') : []; badge('allocate', b.pending.length + t.length + more.length); now += more.map(x => x.id).join() + '|' + b.pending.map(r => r.id + r.revision).join() + '|' + t.map(x => x.id).join(); }
       if (canSee('purchases')) { const p = await api('purchasing/summary'); badge('purchases', p.pending_approval); now += '|' + [p.drafts, p.pending_approval, p.to_receive, p.payouts_to_match].join(); }
       const typing = ['INPUT', 'TEXTAREA', 'SELECT'].includes(document.activeElement?.tagName);
       if (lastWork && now !== lastWork && !typing && !$('drawer').classList.contains('open') && (currentRoute === 'home' || location.hash.includes('tab=restock') || (currentRoute === 'purchases' && !location.hash.includes('tab=suppliers')))) reload();
@@ -293,17 +293,15 @@ const OPEN_FIELDS = new Set(['maritalStatus', 'dependentsCount', 'presentAddress
 route('profile', { label: 'Profile', title: 'My profile', render: async () => {
   const d = await api('me/profile'), p = d.profile, photo = d.documents.find(x => x.kind === 'photo'), boss = isAdmin();
   const setPhoto = async (file, name) => { if (d.verified) throw new Error('Your photo is locked. Ask the admin to unlock your profile'); await mutate('staff/documents', { kind: 'photo', name, file }); toast('Photo saved'); reload(); };
-  const head = h('div', { class: 'who' }, photoCircle(nameOf(p), photo ? 'staff/documents/' + photo.id : null, setPhoto), h('div', null, h('b', null, nameOf(p)), h('div', { class: 'muted' }, `@${S.me.username}`), pill(ROLES[S.me.role] || S.me.role, 'gold'), ' ', boss ? null : d.verified ? pill('verified and locked', 'ok') : pill('not verified yet', 'warn')));
+  const head = h('div', { class: 'who' }, photoCircle(nameOf(p), photo ? 'staff/documents/' + photo.id : null, setPhoto), h('div', null, h('b', null, nameOf(p)), h('div', { class: 'muted' }, `@${S.me.username}`), pill(ROLES[S.me.realRole || S.me.role] || S.me.role, 'gold'), ' ', boss ? null : d.verified ? pill('verified and locked', 'ok') : pill('not verified yet', 'warn')));
   const save = async (e, body) => { const r = await run(e.target, () => mutate('me/profile', body), 'Profile saved'); if (r) { S.me.displayName = r.displayName; $('meName').textContent = r.displayName; forget('staff'); reload(); } };
   if (boss) {
-    const f = { fullName: inp({ value: p.full_name || '' }), mobile: inp({ value: p.mobile || '', inputmode: 'tel' }), dob: inp({ type: 'date', value: p.date_of_birth || '' }), now: inp({ type: 'password', autocomplete: 'current-password' }), next: inp({ type: 'password', autocomplete: 'new-password' }), again: inp({ type: 'password', autocomplete: 'new-password' }) };
+    const f = { fullName: inp({ value: p.full_name || '' }), mobile: inp({ value: p.mobile || '', inputmode: 'tel' }), dob: inp({ type: 'date', value: p.date_of_birth || '' }), now: inp({ type: 'password', autocomplete: 'current-password' }) };
     return h('div', null, head, panel('My details', h('div', { class: 'cols3' }, field('Name *', f.fullName), field('Mobile * (WhatsApp, also for login)', f.mobile), field('Date of birth (optional)', f.dob)),
-      h('h3', { style: 'margin-top:18px' }, 'Change password'), h('div', { class: 'cols3' }, field('New password (8 or more)', f.next), field('New password again', f.again), field('Current password', f.now)),
-      h('p', { class: 'muted small' }, 'The current password is needed only to change the mobile number or the password.'),
+      h('div', { class: 'cols3', style: 'margin-top:12px' }, field('Current password (only to change the mobile number)', f.now)),
       h('div', { class: 'actions' }, btn('Save', e => {
-        if (f.next.value !== f.again.value) return toast('The two new passwords are not the same', true);
-        save(e, { fullName: f.fullName.value.trim(), mobile: f.mobile.value.trim(), dateOfBirth: f.dob.value || null, currentPassword: f.now.value || undefined, newPassword: f.next.value || undefined });
-      }, 'primary'))));
+        save(e, { fullName: f.fullName.value.trim(), mobile: f.mobile.value.trim(), dateOfBirth: f.dob.value || null, currentPassword: f.now.value || undefined });
+      }, 'primary'))), passwordPanel());
   }
   const form = profileInputs(p), before = form.values();
   return h('div', null, head, d.verified ? h('p', { class: 'warnBox' }, 'The admin has checked your details. You can still change your address, other mobile, blood group, marital status, dependents and two-wheeler. For the rest, ask the admin to unlock your profile.') : null,
@@ -312,5 +310,5 @@ route('profile', { label: 'Profile', title: 'My profile', render: async () => {
       if (!Object.keys(body).length) return toast('Nothing was changed');
       if (d.verified && Object.keys(body).some(k => !OPEN_FIELDS.has(k))) return toast('One of these details is locked. Ask the admin to unlock your profile', true);
       save(e, body);
-    }, 'primary'))), docsPanel(d, undefined, reload, true));
+    }, 'primary'))), docsPanel(d, undefined, reload, true), passwordPanel());
 } });

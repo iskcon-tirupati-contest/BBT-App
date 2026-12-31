@@ -19,7 +19,8 @@ import { pool, auth, admin, uuid, money, operation, str, num } from './core';
 import type { PoolClient } from './core';
 import { SHIFT_MONEY_SQL } from './shared';
 import { recordRestock } from './restock';
-import { stallClosed } from './notifications';
+import { stallOpened, stallClosed } from './notifications';
+import { approvedMinutes, extraMinutes } from './extensions';
 
 const PHOTO_DIR = process.env.PHOTO_DIR || join(process.cwd(), 'uploads', 'attendance');
 const MAX_PHOTO = 1_500_000;
@@ -166,7 +167,8 @@ export class AttendanceApi {
     const rows = (await pool.query(
       `SELECT s.id, s.location_id, l.name AS location_name, to_char(s.business_date,'YYYY-MM-DD') AS business_date, s.starts_at, s.ends_at, s.status,
               ${DAY_END_SQL} AS close_deadline, (l.latitude IS NOT NULL) AS pinned,
-              a.checkin_at, a.checkout_at, a.auto_closed,
+              a.checkin_at, a.checkout_at, a.auto_closed, ${approvedMinutes('m.staff_id')} AS approved_minutes, ${extraMinutes('m.staff_id')} AS extra_minutes,
+              (SELECT json_build_object('minutes',e.minutes,'status',e.status,'note',e.note) FROM shift_extensions e WHERE e.shift_id=s.id AND e.staff_id=m.staff_id ORDER BY e.requested_at DESC LIMIT 1) AS extension,
               (SELECT COUNT(*) FROM shift_attendance o WHERE o.shift_id=s.id AND o.staff_id<>$1 AND o.checkout_at IS NULL AND NOT o.auto_closed)::int AS others_on_duty
          FROM shift_members m JOIN shifts s ON s.id=m.shift_id JOIN locations l ON l.id=s.location_id
          LEFT JOIN shift_attendance a ON a.shift_id=s.id AND a.staff_id=m.staff_id
@@ -185,6 +187,7 @@ export class AttendanceApi {
         shiftId: r.id, locationId: r.location_id, locationName: r.location_name, businessDate: r.business_date,
         startsAt: r.starts_at, endsAt: r.ends_at, closeDeadline: r.close_deadline, shiftStatus: r.status, stallPinned: r.pinned,
         checkinAt: r.checkin_at, checkoutAt: r.checkout_at, phase,
+        extension: r.extension, approvedMinutes: r.approved_minutes, extraMinutes: r.extra_minutes,
         lastToClose: r.others_on_duty === 0 && r.status === 'open',
       };
     }).filter(x => x.businessDate === new Date(now + 19800000).toISOString().slice(0, 10) || x.phase === 'can_close');
@@ -229,6 +232,7 @@ export class AttendanceApi {
           note = 'The previous shift at this stall is still open. Selling starts for you when it is closed.';
         } else {
           await openShiftTx(c, s);
+          await stallOpened(c, a.id, sid);
           shiftOpened = true;
         }
       }
@@ -283,7 +287,7 @@ export class AttendanceApi {
               w.id AS staff_id, COALESCE(p.full_name, w.display_name, w.username) AS staff_name, w.employee_code,
               a.checkin_at, a.checkin_photo, a.checkin_distance_m, a.checkin_accuracy_m, a.checkin_device_time,
               a.checkout_at, a.checkout_photo, a.checkout_distance_m, a.checkout_accuracy_m, a.checkout_device_time,
-              a.checkout_by, a.auto_closed, (l.latitude IS NOT NULL) AS pinned, now() >= ${DAY_END_SQL} AS day_over
+              a.checkout_by, a.auto_closed, ${approvedMinutes('m.staff_id')} AS approved_minutes, ${extraMinutes('m.staff_id')} AS extra_minutes, (l.latitude IS NOT NULL) AS pinned, now() >= ${DAY_END_SQL} AS day_over
          FROM shifts s JOIN locations l ON l.id=s.location_id
          JOIN shift_members m ON m.shift_id=s.id JOIN staff w ON w.id=m.staff_id
          LEFT JOIN staff_profiles p ON p.staff_id=w.id
@@ -305,6 +309,7 @@ export class AttendanceApi {
           shiftId: r.shift_id, locationId: r.location_id, locationName: r.location_name, startsAt: r.starts_at, endsAt: r.ends_at, shiftStatus: r.shift_status,
           staffId: r.staff_id, staffName: r.staff_name, employeeCode: r.employee_code, stallPinned: r.pinned, status, lateMinutes: late,
           workedMinutes: r.checkin_at && r.checkout_at ? Math.round((new Date(r.checkout_at).getTime() - new Date(r.checkin_at).getTime()) / 60000) : null,
+          approvedMinutes: r.approved_minutes, extraMinutes: r.extra_minutes,
           checkin: r.checkin_at ? { at: r.checkin_at, photoId: r.checkin_photo, distanceM: r.checkin_distance_m, accuracyM: r.checkin_accuracy_m, deviceTime: r.checkin_device_time } : null,
           checkout: r.checkout_at ? { at: r.checkout_at, photoId: r.checkout_photo, distanceM: r.checkout_distance_m, accuracyM: r.checkout_accuracy_m, deviceTime: r.checkout_device_time, byOther: r.checkout_by && r.checkout_by !== r.staff_id } : null,
         };

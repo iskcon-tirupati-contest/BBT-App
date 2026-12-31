@@ -69,7 +69,6 @@ internal fun MyProfileScreen(session: LiveSession, run: (suspend () -> Unit) -> 
     var error by remember { mutableStateOf("") }
     var attempt by remember { mutableIntStateOf(0) }
     var password by remember { mutableStateOf("") }
-    var newPassword by remember { mutableStateOf("") }
     var leaving by remember { mutableStateOf(false) }
 
     /** [fresh] also refills the form; after an upload only the documents change, so typed text stays. */
@@ -83,7 +82,6 @@ internal fun MyProfileScreen(session: LiveSession, run: (suspend () -> Unit) -> 
             saved = f.putInto(JSONObject(), false).toString()
             savedMobile = f.mobile
             password = ""
-            newPassword = ""
         }
     }
     LaunchedEffect(attempt) {
@@ -95,8 +93,8 @@ internal fun MyProfileScreen(session: LiveSession, run: (suspend () -> Unit) -> 
     val d = data
     val locked = d?.optBoolean("verified") == true
     val boss = session.isSuperAdmin
-    val dirty = f != null && (newPassword.isNotEmpty() || f.putInto(JSONObject(), false).toString() != saved)
-    val needsPassword = boss && f != null && (newPassword.isNotEmpty() || f.mobile.trim() != savedMobile)
+    val dirty = f != null && f.putInto(JSONObject(), false).toString() != saved
+    val needsPassword = boss && f != null && f.mobile.trim() != savedMobile
     fun back() { if (dirty) leaving = true else { session.message = ""; onClose() } }
     BackHandler { back() }
 
@@ -133,6 +131,7 @@ internal fun MyProfileScreen(session: LiveSession, run: (suspend () -> Unit) -> 
                         }
                     }
                 }
+                PasswordPanel(session, run)
                 if (locked) Text("The admin has checked your details. Fields with a lock and all documents can be changed only after the admin unlocks them.", color = Muted2, style = MaterialTheme.typography.bodySmall)
                 else RequiredLegend()
 
@@ -142,7 +141,6 @@ internal fun MyProfileScreen(session: LiveSession, run: (suspend () -> Unit) -> 
                         RoyalField(f.fullName, { f.fullName = it }, "Name *")
                         RoyalField(f.mobile, { f.mobile = it }, "Mobile * (WhatsApp number, also for login)", keyboard = KeyboardType.Phone)
                         RoyalDateField("Date of birth (optional)", f.dob, { f.dob = it }, Modifier.fillMaxWidth(), clearable = true, maxDate = todayIst())
-                        RoyalPasswordField(newPassword, { newPassword = it }, "New password (optional, 8 or more characters)")
                         if (needsPassword) RoyalPasswordField(password, { password = it }, "Current password * (needed for this change)")
                     }
                 } else {
@@ -161,7 +159,6 @@ internal fun MyProfileScreen(session: LiveSession, run: (suspend () -> Unit) -> 
             }
             val problem = when {
                 !dirty || locked -> null
-                newPassword.isNotEmpty() && newPassword.length < 8 -> "New password needs at least 8 characters"
                 needsPassword && password.isEmpty() -> f.problem(true) ?: "Type your current password to save this change"
                 else -> f.problem(true)
             }
@@ -171,17 +168,48 @@ internal fun MyProfileScreen(session: LiveSession, run: (suspend () -> Unit) -> 
                 run {
                     val body = f.putInto(JSONObject().put("requestId", newRequestId()), locked)
                     if (password.isNotEmpty()) body.put("currentPassword", password)
-                    if (newPassword.isNotEmpty()) body.put("newPassword", newPassword)
                     val r = JSONObject(request("/me/profile", session.token, body))
                     r.clean("displayName").takeIf { it.isNotEmpty() }?.let { session.displayName = it }
                     load(true)
                     session.message = "Profile saved"
                 }
-            }, onCancel = { form = StaffForm(p); password = ""; newPassword = "" })
+            }, onCancel = { form = StaffForm(p); password = "" })
         }
     }
     if (leaving) RoyalDialog(
         kicker = "My profile", title = "Leave without saving?", onDismiss = { leaving = false },
         confirm = "Leave", onConfirm = { leaving = false; session.message = ""; onClose() }, dismiss = "Stay"
     ) { Text("The changes you typed are not saved yet.", color = Muted2) }
+}
+
+/** Everyone changes their own password here. It is saved by its own button, apart from the rest of the profile. */
+@Composable
+private fun PasswordPanel(session: LiveSession, run: (suspend () -> Unit) -> Unit) {
+    var open by remember { mutableStateOf(false) }
+    var now by remember { mutableStateOf("") }
+    var new by remember { mutableStateOf("") }
+    var again by remember { mutableStateOf("") }
+    val problem = when {
+        new.isEmpty() -> ""
+        new.length < 8 -> "At least 8 characters"
+        new.trim() != new -> "No space at the start or end"
+        again.isNotEmpty() && again != new -> "The two new passwords are not the same"
+        else -> ""
+    }
+    RoyalPanel("Password", icon = Icons.Filled.Lock, action = { TextButton(onClick = { open = !open }) { Text(if (open) "Close" else "Change", color = Navy) } }) {
+        if (open) Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            RoyalPasswordField(new, { new = it }, "New password (8 or more characters)")
+            RoyalPasswordField(again, { again = it }, "New password again")
+            RoyalPasswordField(now, { now = it }, "Current password")
+            Text("Forgot the current one, or never had one? Log out, log in with the WhatsApp code, and leave it empty.", color = Muted2, style = MaterialTheme.typography.bodySmall)
+            if (problem.isNotEmpty()) Text(problem, color = Danger, style = MaterialTheme.typography.bodySmall)
+            GoldPill("Change password", enabled = new.isNotEmpty() && again == new && problem.isEmpty() && !session.busy) {
+                run {
+                    request("/me/profile", session.token, JSONObject().put("requestId", newRequestId()).put("newPassword", new).apply { if (now.isNotEmpty()) put("currentPassword", now) })
+                    now = ""; new = ""; again = ""; open = false
+                    session.message = "Password changed. Other phones have to log in again"
+                }
+            }
+        }
+    }
 }

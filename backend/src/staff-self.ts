@@ -62,7 +62,7 @@ export function removeDocFile(id: string, dir = DOC_DIR) {
   try { if (existsSync(f)) unlinkSync(f); } catch (e: any) { console.error('[documents] file not deleted:', e?.message); }
 }
 
-const ROW = `SELECT s.id, s.username, s.display_name, s.employee_code, s.role, s.active,
+const ROW = `SELECT s.id, s.username, s.display_name, s.employee_code, s.role, s.active, s.full_access,
     ARRAY(SELECT location_id FROM staff_locations WHERE staff_id=s.id) AS location_ids,
     ARRAY(SELECT l.name FROM staff_locations x JOIN locations l ON l.id=x.location_id WHERE x.staff_id=s.id ORDER BY l.name) AS location_names,
     ${STAFF_PROFILE_COLS} FROM staff s LEFT JOIN staff_profiles p ON p.staff_id=s.id WHERE s.id=$1`;
@@ -92,14 +92,16 @@ export class StaffSelfApi {
   @Get('me/profile')
   async mine(@Headers('authorization') h: string) { return fullProfile((await auth(h)).id); }
 
-  /** Only the fields that are sent are changed. The super admin can also send newPassword (nobody else can reset it for them). */
+  /**
+   * Only the fields that are sent are changed. newPassword sets the person's own password: it needs currentPassword,
+   * or a login by WhatsApp code in the last 30 minutes (for people who forgot it or never had one).
+   */
   @Post('me/profile')
   async saveMine(@Headers('authorization') h: string, @Body() b: any) {
     const a = await auth(h);
     const { currentPassword, newPassword } = b;
     const body = { ...b, currentPassword: undefined, newPassword: undefined }; // never part of the stored request
     if (newPassword !== undefined) {
-      admin(a);
       if (typeof newPassword !== 'string' || newPassword.trim() !== newPassword || newPassword.length < 8 || newPassword.length > 256)
         throw new BadRequestException('The new password needs at least 8 characters, without a space at the start or end');
     }
@@ -120,19 +122,26 @@ export class StaffSelfApi {
         if (verified_at && LOCKED.includes(k)) throw new ConflictException(LOCK_MSG);
         next[k] = sent[k];
       }
-      if (!next.fullName) throw new BadRequestException('Full name is required');
+      // Changing only the password must work before the profile is filled in.
+      const onlyPassword = newPassword !== undefined && ![...OPEN, ...LOCKED].some(k => k in b);
+      if (!onlyPassword && !next.fullName) throw new BadRequestException('Full name is required');
       if (next.mobile !== cur.mobile) {
         next.mobile = await freeMobile(c, next.mobile, a.id, a.role === 'super_admin');
       }
       // Both can be used to log in, so an unlocked phone must not be enough to take over the admin account.
-      if (a.role === 'super_admin' && (next.mobile !== cur.mobile || newPassword !== undefined)) {
+      const newMobile = a.role === 'super_admin' && next.mobile !== cur.mobile;
+      if (newMobile || newPassword !== undefined) {
         const p = (await c.query('SELECT password_hash FROM staff WHERE id=$1', [a.id])).rows[0];
-        if (typeof currentPassword !== 'string' || !verify(currentPassword, p.password_hash)) throw new BadRequestException('Type your current password to change the mobile number or password');
+        const fresh = !newMobile && (await c.query("SELECT 1 FROM sessions WHERE token_hash=$1 AND code_login_at>now()-interval '30 minutes'", [hash(h.slice(7))])).rowCount;
+        if (typeof currentPassword === 'string' && currentPassword ? !verify(currentPassword, p.password_hash) : !fresh)
+          throw new BadRequestException(currentPassword ? 'The current password is not right' : `Type your current password to change the ${newMobile ? 'mobile number' : 'password'}.${newMobile ? '' : ' Forgot it? Log out, log in with a WhatsApp code and set a new one'}`);
       }
       if (newPassword !== undefined) {
         await c.query('UPDATE staff SET password_hash=$2 WHERE id=$1', [a.id, password(newPassword)]);
         await c.query('DELETE FROM sessions WHERE staff_id=$1 AND token_hash<>$2', [a.id, hash(h.slice(7))]); // other phones log in again
+        await c.query('DELETE FROM push_devices WHERE staff_id=$1 AND session_hash<>$2', [a.id, hash(h.slice(7))]);
       }
+      if (onlyPassword) return { id, displayName: (await c.query('SELECT coalesce(display_name, username) AS n FROM staff WHERE id=$1', [a.id])).rows[0].n };
       await upsertStaffProfile(c, a.id, next);
       await c.query('UPDATE staff SET display_name=$2 WHERE id=$1', [a.id, next.fullName]);
       return { id, displayName: next.fullName };

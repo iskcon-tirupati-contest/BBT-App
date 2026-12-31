@@ -622,6 +622,8 @@ private fun OrderTimeline(o: JSONObject, bills: List<JSONObject>) {
 
 /** One order line being typed: a catalogue book (bookId) or another item typed by name (pamphlets, bags…). */
 private class EditLine(val bookId: String?, val title: String, val sub: String, qty: Int, cost: String, val uom: String = "Nos", val hsn: String = "", tax: String = "") {
+    /** What we know when no rate is typed: the last cost from this supplier, or the selling price. */
+    var hint = ""
     var qty by mutableStateOf(qty)
     var cost by mutableStateOf(cost)
     var tax by mutableStateOf(tax) // GST %
@@ -685,7 +687,10 @@ private fun OrderEditor(
     fun addBook(b: JSONObject, cost: Long) {
         val id = b.optString("book_id").ifBlank { b.optString("id") }
         val have = lines.firstOrNull { it.bookId == id }
-        if (have != null) have.qty += 1 else lines.add(EditLine(id, b.txt("title"), "${b.txt("language")} • ${b.txt("sku")}", 1, rupeesText(cost)))
+        if (have != null) have.qty += 1 else lines.add(EditLine(id, b.txt("title"), "${b.txt("language")} • ${b.txt("sku")}", 1, rupeesText(cost)).apply {
+            val price = session.books.firstOrNull { it.optString("id") == id }?.let { effectivePricePaise(it) } ?: 0
+            hint = listOf(if (cost > 0) "last cost ${formatRupees(cost)}" else "", if (price > 0) "sells at ${formatRupees(price)}" else "").filter { it.isNotEmpty() }.joinToString(" • ")
+        })
     }
     val total = lines.sumOf { l -> (rupeesToPaise(l.cost) ?: 0).toLong() * l.qty * (10000 + (percentToBps(l.tax) ?: 0)) / 10000 }
     val supplier = suppliers.firstOrNull { it.optString("id") == supplierId }
@@ -693,7 +698,7 @@ private fun OrderEditor(
         lines.all { it.qty > 0 && (it.cost.isBlank() || rupeesToPaise(it.cost) != null) && percentToBps(it.tax) != null }
     fun body(): JSONObject {
         val arr = JSONArray()
-        lines.forEach { arr.put(lineJson(it.bookId, it.title, it.uom, it.hsn).put("quantity", it.qty).put("unitCostPaise", rupeesToPaise(it.cost) ?: 0).put("taxRateBps", percentToBps(it.tax) ?: 0)) }
+        lines.forEach { arr.put(lineJson(it.bookId, it.title, it.uom, it.hsn).put("quantity", it.qty).put("unitCostPaise", if (it.cost.isBlank()) JSONObject.NULL else rupeesToPaise(it.cost) ?: 0).put("taxRateBps", percentToBps(it.tax) ?: 0)) }
         return JSONObject().put("requestId", newRequestId()).put("supplierId", supplierId).put("locationId", locationId)
             .put("expectedDate", expected.ifBlank { JSONObject.NULL }).put("notes", notes.trim().ifBlank { JSONObject.NULL }).put("lines", arr)
             .apply { if (o != null) put("id", o.optString("id")) }
@@ -735,6 +740,7 @@ private fun OrderEditor(
                                 Column(Modifier.weight(1f)) {
                                     Text(l.title, color = Navy, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                     Text(l.sub, color = if (l.bookId == null) Saffron else Muted2, style = MaterialTheme.typography.labelSmall)
+                                    if (l.hint.isNotEmpty()) Text(l.hint, color = Success, style = MaterialTheme.typography.labelSmall)
                                 }
                                 Box(Modifier.size(32.dp).clip(CircleShape).bouncyClick { lines.remove(l) }, contentAlignment = Alignment.Center) {
                                     Icon(Icons.Filled.Delete, contentDescription = "Remove", tint = Muted2, modifier = Modifier.size(18.dp))
@@ -743,7 +749,7 @@ private fun OrderEditor(
                             Row(verticalAlignment = Alignment.CenterVertically) {
                                 CountStepper(if (l.uom == "Nos") "Copies" else l.uom, l.qty, min = 1) { l.qty = it }
                                 Spacer(Modifier.width(10.dp))
-                                RoyalField(l.cost, { v -> l.cost = decimalOnly(v) }, "₹ each", Modifier.weight(1f), keyboard = KeyboardType.Decimal)
+                                RoyalField(l.cost, { v -> l.cost = decimalOnly(v) }, "₹ each (optional)", Modifier.weight(1f), keyboard = KeyboardType.Decimal)
                                 Spacer(Modifier.width(8.dp))
                                 RoyalField(l.tax, { v -> l.tax = decimalOnly(v) }, "GST %", Modifier.width(78.dp), keyboard = KeyboardType.Decimal)
                             }
@@ -853,7 +859,9 @@ private fun BookPicker(session: LiveSession, supplierBooks: List<JSONObject>, on
     val theirs = supplierBooks.map { it.optString("book_id") }.toSet()
     fun match(b: JSONObject) = q.isBlank() || listOf("title", "sku", "language", "supplier_code").any { b.txt(it).contains(q.trim(), ignoreCase = true) }
     val fromList = supplierBooks.filter { match(it) }.take(60)
-    val others = if (q.length >= 2) session.books.filter { it.optString("id") !in theirs && match(it) }.take(40) else emptyList()
+    // Suggested at once, also before typing.
+    val others = session.books.filter { it.optString("id") !in theirs && match(it) }.take(40)
+    var newBook by remember { mutableStateOf(false) }
     RoyalDialog("Add books", if (added > 0) "$added added" else "Tap a book to add it", onDismiss = onDismiss, dismiss = "Done") {
         RoyalSearchPill(q, "Search title, SKU or their code", { q = it })
         if (fromList.isNotEmpty()) Text("From this supplier's list", color = Muted2, style = MaterialTheme.typography.labelSmall)
@@ -864,9 +872,11 @@ private fun BookPicker(session: LiveSession, supplierBooks: List<JSONObject>, on
                 }
             }
             if (others.isNotEmpty()) Text("Other books", color = Muted2, style = MaterialTheme.typography.labelSmall, modifier = Modifier.padding(top = 8.dp))
-            others.forEach { b -> PickRow(b.txt("title"), "${b.txt("language")} • ${b.txt("sku")}") { onPick(b, 0); added++ } }
-            if (fromList.isEmpty() && others.isEmpty()) Text(if (q.length < 2) "Type 2 letters to search all books" else "No book found", color = Muted2, modifier = Modifier.padding(8.dp))
+            others.forEach { b -> PickRow(b.txt("title"), listOf(b.txt("language"), b.txt("sku"), effectivePricePaise(b).takeIf { it > 0 }?.let { "sells at ${formatRupees(it)}" }.orEmpty()).filter { it.isNotBlank() }.joinToString(" • ")) { onPick(b, 0); added++ } }
+            if (fromList.isEmpty() && others.isEmpty()) Text("No book found", color = Muted2, modifier = Modifier.padding(8.dp))
         }
+        NewBookLink { newBook = true }
+        if (newBook) NewBookFlow(session, onDismiss = { newBook = false }) { b -> onPick(b, 0); added++; newBook = false }
     }
 }
 

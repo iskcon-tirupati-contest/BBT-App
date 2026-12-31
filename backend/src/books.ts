@@ -111,7 +111,9 @@ export class BooksApi {
   @Post('books/create')
   async create(@Headers('authorization') h: string, @Body() b: any) {
     const a = await auth(h);
-    admin(a);
+    // The godown and the BBT admin meet new titles first; the selling price stays with the super admin.
+    if (!['super_admin', 'bbt_admin', 'godown_manager'].includes(a.role)) throw new ForbiddenException();
+    if (a.role !== 'super_admin' && b.pricePaise) throw new ForbiddenException('Only the super admin sets the selling price');
     const sku = str(b.sku, 64), title = str(b.title), language = str(b.language, 60);
     const isbn = b.isbn ? str(b.isbn, 32) : null;
     const price = b.pricePaise === undefined || b.pricePaise === null || b.pricePaise === 0 ? 0 : qty(b.pricePaise, 1);

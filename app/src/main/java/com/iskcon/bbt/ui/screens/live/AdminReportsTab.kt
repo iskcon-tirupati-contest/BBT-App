@@ -23,6 +23,9 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Storefront
+import androidx.compose.material.icons.filled.Groups
+import androidx.compose.material.icons.automirrored.filled.MenuBook
 import androidx.compose.material.icons.filled.AccountBalanceWallet
 import androidx.compose.material.icons.filled.BugReport
 import androidx.compose.material.icons.filled.Assessment
@@ -66,6 +69,9 @@ import org.json.JSONObject
 
 private enum class AdminReport(val label: String, val icon: ImageVector) {
     Sales("Sales", Icons.Filled.Assessment),
+    Stalls("By stall", Icons.Filled.Storefront),
+    Staff("By staff", Icons.Filled.Groups),
+    Books("By book", Icons.AutoMirrored.Filled.MenuBook),
     StockValue("Stock value", Icons.Filled.Inventory),
     LowStock("Low stock", Icons.Filled.TrendingDown),
     Cash("Cash", Icons.Filled.AccountBalanceWallet),
@@ -108,6 +114,9 @@ fun AdminReportsTab(session: LiveSession, run: (suspend () -> Unit) -> Unit) {
     val loc = locationId.ifBlank { null }
     val path = when (report) {
         AdminReport.Sales -> queryPath("/reports/sales-summary", mapOf("from" to from, "to" to to, "locationId" to loc))
+        AdminReport.Stalls -> queryPath("/reports/stall-days", mapOf("from" to from, "to" to to, "locationId" to loc))
+        AdminReport.Staff -> queryPath("/reports/staff", mapOf("from" to from, "to" to to))
+        AdminReport.Books -> queryPath("/reports/books", mapOf("from" to from, "to" to to, "locationId" to loc))
         AdminReport.StockValue -> "/reports/stock-value"
         AdminReport.LowStock -> queryPath("/reports/low-stock", mapOf("locationId" to loc, "threshold" to threshold.ifBlank { "0" }))
         AdminReport.UpiReview -> "/payments/razorpay/review"
@@ -135,7 +144,7 @@ fun AdminReportsTab(session: LiveSession, run: (suspend () -> Unit) -> Unit) {
 
         RoyalCard {
             when (report) {
-                AdminReport.Sales, AdminReport.Cash -> RoyalDateRange(from, to, { f, t -> from = f; to = t }, maxDays = 92)
+                AdminReport.Sales, AdminReport.Cash, AdminReport.Stalls, AdminReport.Staff, AdminReport.Books -> RoyalDateRange(from, to, { f, t -> from = f; to = t }, maxDays = 92)
                 AdminReport.StockValue -> Muted("Units at every location, valued at today's standard price.")
                 AdminReport.Errors -> {
                     Muted("Crashes and unexpected errors sent by phones (same bug grouped). Tap one to see the technical details.")
@@ -151,7 +160,7 @@ fun AdminReportsTab(session: LiveSession, run: (suspend () -> Unit) -> Unit) {
                     Muted("Titles sold in the last 30 days, with what the godown can send.")
                 }
             }
-            if (report != AdminReport.StockValue && report != AdminReport.UpiReview && report != AdminReport.Errors) {
+            if (report != AdminReport.StockValue && report != AdminReport.Staff && report != AdminReport.UpiReview && report != AdminReport.Errors) {
                 Spacer(Modifier.height(10.dp))
                 LocationChips(stallFilter, locationId) { locationId = it }
             }
@@ -172,6 +181,9 @@ fun AdminReportsTab(session: LiveSession, run: (suspend () -> Unit) -> Unit) {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 when (rep) {
                     AdminReport.Sales -> SalesSummary(r)
+                    AdminReport.Stalls -> StallDaysReport(session, r)
+                    AdminReport.Staff -> StaffListReport(session, r, from, to)
+                    AdminReport.Books -> BooksReport(r, stallFilter.firstOrNull { it.optString("id") == locationId }?.optString("name").orEmpty())
                     AdminReport.StockValue -> StockValue(r)
                     AdminReport.LowStock -> LowStock(r)
                     AdminReport.Cash -> CashDifferences(r)
@@ -207,8 +219,8 @@ private fun ReportTile(r: AdminReport, selected: Boolean, onClick: () -> Unit) {
 
 /** Row with a proportional gold bar behind the figures. */
 @Composable
-private fun BarRow(title: String, sub: String, value: String, fraction: Float, valueColor: Color = Navy) {
-    RoyalCard(padding = 12) {
+internal fun BarRow(title: String, sub: String, value: String, fraction: Float, valueColor: Color = Navy, onClick: (() -> Unit)? = null) {
+    RoyalCard(padding = 12, onClick = onClick) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
                 Text(title, color = Navy, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)

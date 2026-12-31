@@ -383,6 +383,14 @@ export class PurchasingApi {
 
   // ---------- Suppliers ----------
 
+  /** Names only, to suggest while typing (goods receipt, imports). No contact, bank or tax details. */
+  @Get('suppliers/names')
+  async supplierNames(@Headers('authorization') h: string) {
+    const a = await auth(h);
+    if (![...VIEWERS, 'godown_manager'].includes(a.role)) throw new ForbiddenException();
+    return (await pool.query(`SELECT name FROM (SELECT name FROM suppliers WHERE active UNION SELECT DISTINCT trim(supplier) FROM goods_receipts WHERE trim(coalesce(supplier,''))<>'') x ORDER BY lower(name) LIMIT 1000`)).rows.map((r: any) => r.name);
+  }
+
   @Get('suppliers')
   async suppliers(@Headers('authorization') h: string) {
     const a = await auth(h);
@@ -524,7 +532,7 @@ export class PurchasingApi {
     const supplierId = uuid(b.supplierId), locationId = uuid(b.locationId);
     const expected = optDay(b.expectedDate), notes = optText(b.notes);
     if (!Array.isArray(b.lines) || !b.lines.length || b.lines.length > MAX_LINES) throw new BadRequestException('Add at least one book or item');
-    const lines = b.lines.map((x: any) => ({ ...lineIdentity(x), q: qty(x?.quantity), cost: paise(x?.unitCostPaise ?? 0, 'cost') }));
+    const lines = b.lines.map((x: any) => ({ ...lineIdentity(x), q: qty(x?.quantity), cost: x?.unitCostPaise === undefined || x?.unitCostPaise === null ? null : paise(x.unitCostPaise, 'cost') }));
     noDuplicates(lines);
     return operation(a, b, 'poSave', async (c, rid) => {
       await activeSupplier(c, supplierId);
@@ -542,12 +550,14 @@ export class PurchasingApi {
         await c.query('INSERT INTO purchase_orders(id,supplier_id,location_id,expected_date,notes,created_by) VALUES($1,$2,$3,$4,$5,$6)',
           [id, supplierId, locationId, expected, notes, a.id]);
       }
+      // No rate given: the order takes the last known price of this supplier.
+      const known = new Map<string | null, number>((await c.query('SELECT book_id, cost_paise FROM supplier_books WHERE supplier_id=$1', [supplierId])).rows.map((r: any) => [r.book_id, num(r.cost_paise)]));
       for (const l of lines) {
         await c.query('INSERT INTO purchase_order_lines(po_id,book_id,item_name,uom,hsn,tax_rate_bps,quantity,unit_cost_paise) VALUES($1,$2,$3,$4,$5,$6,$7,$8)',
-          [id, l.book, l.item, l.uom, l.hsn, l.tax, l.q, l.cost]);
-        // Remember the book (and latest cost) on the supplier's list.
+          [id, l.book, l.item, l.uom, l.hsn, l.tax, l.q, l.cost ?? known.get(l.book) ?? 0]);
+        // Remember the book on the supplier's list. An order without a rate never wipes the price we already know.
         if (l.book) await c.query(`INSERT INTO supplier_books(supplier_id,book_id,cost_paise) VALUES($1,$2,$3)
-          ON CONFLICT (supplier_id,book_id) DO UPDATE SET cost_paise=EXCLUDED.cost_paise`, [supplierId, l.book, l.cost]);
+          ON CONFLICT (supplier_id,book_id) DO UPDATE SET cost_paise=CASE WHEN EXCLUDED.cost_paise>0 THEN EXCLUDED.cost_paise ELSE supplier_books.cost_paise END`, [supplierId, l.book, l.cost ?? 0]);
       }
       const no = (await c.query('SELECT po_no FROM purchase_orders WHERE id=$1', [id])).rows[0].po_no;
       return { id: rid, poId: id, poLabel: poNo(no) };

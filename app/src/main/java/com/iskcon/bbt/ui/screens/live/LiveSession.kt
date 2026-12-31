@@ -29,7 +29,7 @@ enum class LiveTab { Home, Sell, Stock, Reports }
 enum class AdminTab { Home, Stock, Staff, Shifts, Books, Stalls, Reports, Profile, Payroll, Orders, Purchases }
 
 enum class InventorySection(val label: String) {
-    Stock("Stock"), Receive("Receive"), Dispatch("Dispatch"), Challans("Challans"), Counts("Counts"), Ledger("Ledger"), Barcodes("Barcodes")
+    Stock("Stock"), Receive("Receive"), Dispatch("Dispatch"), Challans("Challans"), Counts("Counts"), Changes("Changes"), Ledger("Ledger"), Barcodes("Barcodes")
 }
 
 enum class ReportsSection { SalesHistory, Performance, Incentives, Returns }
@@ -40,6 +40,8 @@ class LiveSession {
     var username by mutableStateOf("")
     var displayName by mutableStateOf("")
     var role by mutableStateOf("")
+    /** The job itself. [role] is "super_admin" for a manager who was given full access. */
+    var realRole by mutableStateOf("")
     var employeeCode by mutableStateOf("")
 
     var stallId by mutableStateOf("")
@@ -75,6 +77,8 @@ class LiveSession {
     var performance by mutableStateOf<JSONObject?>(null)
 
     var inventorySection by mutableStateOf(InventorySection.Stock)
+    /** Place whose hand-made stock changes are shown; empty = all. */
+    var changesPlace by mutableStateOf("")
     /** All active locations (id, name, kind) from /locations/directory, used for transfer destinations. */
     var directory by mutableStateOf(emptyList<JSONObject>())
     var stockCounts by mutableStateOf(emptyList<JSONObject>())
@@ -178,6 +182,10 @@ class LiveSession {
             return mine.optString("checkinAt").let { it.isNotBlank() && it != "null" }
         }
 
+    /** Sees the staff and puts them on stalls, nothing else. */
+    val isAllocator: Boolean
+        get() = role == "allocation_manager"
+
     val isGodownKeeper: Boolean
         get() = role == "godown_manager"
 
@@ -192,6 +200,10 @@ class LiveSession {
     var restock by mutableStateOf<JSONObject?>(null)
     /** /registrations (admin): people who filled the registration page and wait for approval. */
     var registrations by mutableStateOf(emptyList<JSONObject>())
+    /** /extensions?status=pending (admin): workers who ask for more time. */
+    var extensions by mutableStateOf(emptyList<JSONObject>())
+    /** A report asked for this person's profile in Staff. */
+    var openStaffId by mutableStateOf("")
     /** Home asked for Staff to open on its approvals. */
     var showApprovals by mutableStateOf(false)
     /** Home asked for Allocate to open on its Restock view. */
@@ -254,6 +266,7 @@ class LiveSession {
         username = ""
         displayName = ""
         role = ""
+        realRole = ""
         employeeCode = ""
         stallId = ""
         locations = emptyList()
@@ -277,6 +290,7 @@ class LiveSession {
         ledger = null
         restock = null
         registrations = emptyList()
+        extensions = emptyList()
         showApprovals = false
         clearStaffPhotos()
         showRestock = false
@@ -284,6 +298,7 @@ class LiveSession {
         showNotifications = false
         unread = 0
         inventorySection = InventorySection.Stock
+        changesPlace = ""
         clearCart()
         selectedTab = LiveTab.Home
         adminTab = AdminTab.Home
@@ -294,6 +309,7 @@ class LiveSession {
         token = response.getString("token")
         actorId = response.getString("id")
         role = response.optString("role")
+        realRole = response.clean("realRole").ifBlank { role }
         username = response.optString("username")
         displayName = response.optString("displayName").ifBlank {
             response.optString("display_name").ifBlank { username }
@@ -307,6 +323,7 @@ class LiveSession {
             response.optString("display_name").ifBlank { displayName }
         }
         role = response.optString("role").ifBlank { role }
+        realRole = response.clean("realRole").ifBlank { role }
         employeeCode = response.clean("employeeCode").ifBlank { response.clean("employee_code") }
     }
 

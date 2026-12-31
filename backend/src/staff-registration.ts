@@ -15,7 +15,7 @@ import { StaffProfile, parseStaffProfile, profileRow, upsertStaffProfile } from 
 import { MANY, MAX_MANY, TICK, readUpload, removeDocFile, saveDocFile, sendDocFile } from './staff-self';
 
 const NEEDED: [string, string][] = [['photo', 'your photo'], ['aadhaar', 'your Aadhaar'], ['bank_passbook', 'your bank passbook']];
-const ROLES = ['seller', 'stall_manager', 'godown_manager', 'auditor', 'bbt_admin'];
+const ROLES = ['seller', 'stall_manager', 'godown_manager', 'allocation_manager', 'auditor', 'bbt_admin'];
 const MAX_FILES = 15;
 const LIST_DOCS = 'SELECT id, kind, mime, size_bytes, file_name, uploaded_at FROM staff_registration_documents WHERE registration_id=$1 ORDER BY kind, uploaded_at';
 

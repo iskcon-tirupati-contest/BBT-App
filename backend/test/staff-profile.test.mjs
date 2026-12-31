@@ -139,11 +139,19 @@ test('the admin needs the current password to change the login mobile', async ()
   assert.equal(Number((await db.query("SELECT count(*) AS n FROM operation_requests WHERE response::text LIKE '%TestAdminPass%'")).rows[0].n), 0);
 });
 
-test('the admin changes their own password; other sessions end; staff cannot use this', async () => {
+test('the admin changes their own password; other sessions end; staff do the same with theirs', async () => {
   const other = await adminLogin(), change = (currentPassword, newPassword, token = S.admin) => post('/me/profile', { requestId: rid(), currentPassword, newPassword }, token);
   await status(change('wrong-password', 'NewAdminPass1!'), 400);
   await status(change('TestAdminPass123!', 'short'), 400);
-  await status(change('SpPass123456!', 'NewStaffPass1!', S.one), 403);
+  // Staff change their own, also when their profile is locked; without the old one only right after a login by code.
+  await status(change('wrong-password', 'NewStaffPass1!', S.one), 400);
+  await status(change(undefined, 'NewStaffPass1!', S.one), 400);
+  await ok(change('SpPass123456!', 'NewStaffPass1!', S.one));
+  const mine = (await ok(get('/me', S.one))).id;
+  await db.query("UPDATE sessions SET code_login_at=now()-interval '31 minutes' WHERE staff_id=$1", [mine]);
+  await status(change(undefined, 'SpPass123456!', S.one), 400);
+  await db.query('UPDATE sessions SET code_login_at=now() WHERE staff_id=$1', [mine]);
+  await ok(change(undefined, 'SpPass123456!', S.one));
   await ok(change('TestAdminPass123!', 'NewAdminPass1!'));
   await ok(get('/me', S.admin));
   await status(get('/me', other), 401);

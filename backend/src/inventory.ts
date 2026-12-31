@@ -217,41 +217,70 @@ export class InventoryApi {
       ORDER BY r.created_at DESC LIMIT 200`, [a.id, a.role])).rows;
   }
 
-  // ---------- Adjustments (admin only, reason + notes mandatory) ----------
+  // ---------- Adjustments (admin only) ----------
 
+  /**
+   * Changes quantities by hand and keeps who did it, from what to what.
+   *   lines: [{bookId, delta}]         so many more or less
+   *   lines: [{bookId, to, seen?}]     the new quantity; seen = the quantity the admin saw, refused when it changed meanwhile
+   *   clear: true                      every book of this place becomes 0
+   *   counterpartId                    the books come from, or go back to, this other place (a stall and a godown)
+   */
   @Post('adjustments') async adjust(@Headers('authorization') h: string, @Body() b: any) {
     const a = await auth(h);
     admin(a);
-    const loc = uuid(b.locationId);
+    const loc = uuid(b.locationId), other = b.counterpartId ? uuid(b.counterpartId) : null;
+    if (other === loc) throw new BadRequestException('Choose two different places');
     if (!ADJUST_REASONS.includes(b.reason)) throw new BadRequestException('reason must be one of ' + ADJUST_REASONS.join(', '));
-    const notes = str(b.notes, 2000);
-    if (!Array.isArray(b.lines) || !b.lines.length || b.lines.length > MAX_LINES) throw new BadRequestException('lines required');
-    const lines = b.lines.map((x: any) => {
+    const notes = str(b.notes, 2000), clear = b.clear === true;
+    if (!clear && (!Array.isArray(b.lines) || !b.lines.length || b.lines.length > MAX_LINES)) throw new BadRequestException('lines required');
+    const whole = (v: any) => Number.isInteger(v) && v >= 0 && v <= 1000000;
+    const lines: { book: string; d?: number; to?: number; seen?: number }[] = clear ? [] : b.lines.map((x: any) => {
+      const book = uuid(x?.bookId);
+      if (x.to !== undefined) {
+        if (!whole(x.to) || (x.seen !== undefined && !whole(x.seen))) throw new BadRequestException('The quantity must be 0 or more');
+        return { book, to: x.to, seen: x.seen };
+      }
       const d = x?.delta;
       if (!Number.isInteger(d) || d === 0 || Math.abs(d) > 1000000) throw new BadRequestException('delta must be a non-zero integer');
-      return { book: uuid(x?.bookId), d };
+      return { book, d };
     }).sort((x: any, y: any) => x.book.localeCompare(y.book));
-    if (new Set(lines.map((l: any) => l.book)).size !== lines.length) throw new BadRequestException('Duplicate book in lines');
+    if (new Set(lines.map(l => l.book)).size !== lines.length) throw new BadRequestException('Duplicate book in lines');
     return operation(a, b, 'adjustment', async (c, id) => {
       await locationKind(c, loc);
-      await assertBooks(c, lines.map((l: any) => l.book));
-      await c.query('INSERT INTO stock_adjustments(id,location_id,reason,notes,created_by) VALUES($1,$2,$3,$4,$5)', [id, loc, b.reason, notes, a.id]);
-      for (const l of lines) {
-        await c.query('INSERT INTO stock_adjustment_lines(adjustment_id,book_id,delta) VALUES($1,$2,$3)', [id, l.book, l.d]);
+      if (other) await locationKind(c, other);
+      if (!clear) await assertBooks(c, lines.map(l => l.book));
+      const now = new Map<string, number>((await c.query('SELECT book_id, quantity FROM stock WHERE location_id=$1 AND ($3 OR book_id=ANY($2::uuid[])) ORDER BY book_id FOR UPDATE',
+        [loc, lines.map(l => l.book), clear])).rows.map((r: any) => [r.book_id, num(r.quantity)]));
+      const todo = clear ? [...now].filter(([, q]) => q > 0).map(([book, q]) => ({ book, d: -q })) : lines.map(l => {
+        const q = now.get(l.book) ?? 0;
+        if (l.seen !== undefined && l.seen !== q) throw new ConflictException(`The stock changed meanwhile: it is ${q} now, not ${l.seen}. Check it and save again`);
+        return { book: l.book, d: l.to !== undefined ? l.to - q : l.d! };
+      }).filter(l => l.d !== 0);
+      if (!todo.length) throw new BadRequestException(clear ? 'There is no stock to clear here' : 'Nothing changed');
+      await c.query('INSERT INTO stock_adjustments(id,location_id,reason,notes,created_by,counterpart_id) VALUES($1,$2,$3,$4,$5,$6)', [id, loc, b.reason, notes, a.id, other]);
+      for (const l of todo) {
+        const q = now.get(l.book) ?? 0;
         await move(c, a, loc, l.book, l.d, 'adjustment', id);
+        if (other) await move(c, a, other, l.book, -l.d, 'adjustment', id);
+        await c.query('INSERT INTO stock_adjustment_lines(adjustment_id,book_id,delta,from_qty,to_qty) VALUES($1,$2,$3,$4,$5)', [id, l.book, l.d, q, q + l.d]);
       }
-      return { id, lineCount: lines.length, netDelta: lines.reduce((s: number, l: any) => s + l.d, 0) };
+      return { id, lineCount: todo.length, netDelta: todo.reduce((n, l) => n + l.d, 0) };
     });
   }
 
-  @Get('adjustments') async adjustments(@Headers('authorization') h: string) {
+  /** History of changes by hand. ?locationId= for one place (as either side of a move). */
+  @Get('adjustments') async adjustments(@Headers('authorization') h: string, @Query('locationId') place?: string) {
     const a = await auth(h);
     if (!['super_admin', 'auditor'].includes(a.role)) throw new ForbiddenException();
-    return (await pool.query(`SELECT j.*, l.name AS location_name, w.username AS created_by_username,
-        coalesce((SELECT json_agg(json_build_object('bookId',x.book_id,'title',bk.title,'delta',x.delta) ORDER BY bk.title)
+    return (await pool.query(`SELECT j.*, l.name AS location_name, o.name AS counterpart_name, w.username AS created_by_username,
+        coalesce(p.full_name, w.display_name, w.username) AS created_by_name,
+        coalesce((SELECT json_agg(json_build_object('bookId',x.book_id,'title',bk.title,'language',bk.language,'delta',x.delta,'from',x.from_qty,'to',x.to_qty) ORDER BY bk.title)
           FROM stock_adjustment_lines x JOIN books bk ON bk.id=x.book_id WHERE x.adjustment_id=j.id),'[]') AS lines
-      FROM stock_adjustments j JOIN locations l ON l.id=j.location_id JOIN staff w ON w.id=j.created_by
-      ORDER BY j.created_at DESC LIMIT 200`)).rows;
+      FROM stock_adjustments j JOIN locations l ON l.id=j.location_id LEFT JOIN locations o ON o.id=j.counterpart_id
+      JOIN staff w ON w.id=j.created_by LEFT JOIN staff_profiles p ON p.staff_id=w.id
+      WHERE $1::uuid IS NULL OR $1 IN (j.location_id, j.counterpart_id)
+      ORDER BY j.created_at DESC LIMIT 200`, [place ? uuid(place) : null])).rows;
   }
 
   // ---------- Physical stock counts ----------

@@ -135,7 +135,10 @@ fun ReportsTab(
             }
         }
         when (section) {
-            ReportsSection.SalesHistory -> SalesHistory(session, run, submit, refreshAll, onReload = { load() })
+            ReportsSection.SalesHistory -> {
+                MyReportButtons(session, from, to)
+                SalesHistory(session, run, submit, refreshAll, onReload = { load() })
+            }
             ReportsSection.Performance -> Performance(session.performance)
             ReportsSection.Incentives -> MyPayMonth(session)
             ReportsSection.Returns -> ReturnsSection(session, run, submit, refreshAll)

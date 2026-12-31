@@ -82,6 +82,7 @@ fun LiveScreen() {
             .putString("token", session.token)
             .putString("id", session.actorId)
             .putString("role", session.role)
+            .putString("realRole", session.realRole)
             .putString("username", session.username)
             .putString("displayName", session.displayName)
             .putString("employeeCode", session.employeeCode)
@@ -132,9 +133,20 @@ fun LiveScreen() {
             me.await()?.let { session.applyMe(it) }
             return@coroutineScope
         }
+        // The stall manager needs only the people, the stalls and who works where.
+        if (session.isAllocator) {
+            val places = async { rows(request("/locations", t)) }
+            val shifts = async { rows(request("/shifts", t)) }
+            val people = async { rows(request("/staff", t)) }
+            val me = async { runCatching { JSONObject(request("/me", t)) }.getOrNull() }
+            session.locations = places.await(); session.shifts = shifts.await(); session.staff = people.await()
+            me.await()?.let { session.applyMe(it) }
+            return@coroutineScope
+        }
         val purchasing = if (admin) async { runCatching { JSONObject(request("/purchasing/summary", t)) }.getOrNull() } else null
         val restock = if (admin) async { runCatching { JSONObject(request("/restocks", t)) }.getOrNull() } else null
         val joining = if (admin) async { runCatching { rows(request("/registrations", t)) }.getOrNull() } else null
+        val extensions = if (admin) async { runCatching { rows(request("/extensions?status=pending", t)) }.getOrNull() } else null
         val locations = async { rows(request("/locations", t)) }
         val stock = async { rows(request("/stock", t)) }
         val transfers = async { rows(request("/transfers", t)) }
@@ -167,6 +179,7 @@ fun LiveScreen() {
         purchasing?.await()?.let { session.purchasing = it }
         restock?.await()?.let { session.restock = it }
         joining?.await()?.let { session.registrations = it }
+        extensions?.await()?.let { session.extensions = it }
         me.await()?.let { session.applyMe(it) } // /me may lag behind login response fields
         // Role became known only from /me: load the admin lists now (still in parallel).
         if (session.isSuperAdmin && session.staff.isEmpty()) {
@@ -178,7 +191,7 @@ fun LiveScreen() {
     }
 
     suspend fun refreshDashboard() {
-        if (session.isSuperAdmin || session.isGodownKeeper) return
+        if (session.isSuperAdmin || session.isGodownKeeper || session.isAllocator) return
         if (session.stallId.isEmpty()) {
             session.dashboard = null
             session.incentiveEstimate = null
@@ -234,6 +247,7 @@ fun LiveScreen() {
             }
             clearAuth()
             session.clearSessionData()
+            runCatching { com.iskcon.bbt.Push.forget(context) }
         }
     }
 
@@ -307,6 +321,7 @@ fun LiveScreen() {
             session.token = savedToken
             session.actorId = authPrefs.getString("id", "").orEmpty()
             session.role = authPrefs.getString("role", "").orEmpty()
+            session.realRole = authPrefs.getString("realRole", "").orEmpty()
             session.username = authPrefs.getString("username", "").orEmpty()
             session.displayName = authPrefs.getString("displayName", "").orEmpty()
             session.employeeCode = authPrefs.getString("employeeCode", "").orEmpty()
@@ -372,6 +387,17 @@ fun LiveScreen() {
 
     if (session.isSuperAdmin) {
         AdminShell(
+            session = session,
+            run = ::run,
+            submit = { path, body -> submit(path, body) },
+            refreshAll = { refreshAll() },
+            pending = pendingActions,
+            onLogout = { logout() }
+        )
+        return
+    }
+    if (session.isAllocator) {
+        AllocatorShell(
             session = session,
             run = ::run,
             submit = { path, body -> submit(path, body) },

@@ -107,12 +107,13 @@ function orderForm(d, supplierId) {
     const to = sel(godowns.map(g => [g.id, g.name]), o?.location_id), by = inp({ type: 'date', min: istDay(), value: o?.expected_date || '' }), notes = h('textarea', { rows: 2, value: o?.notes || '' }), info = h('p', { class: 'muted small' }), body = h('div'), known = h('div'), sum = h('b');
     let lines = (d?.lines || []).filter(l => l.quantity > 0).map(l => ({ bookId: l.book_id, title: l.title, sub: subOf(l), qty: l.quantity, cost: rupees(l.unit_cost_paise), tax: l.tax_rate_bps ? String(l.tax_rate_bps / 100) : '', uom: l.uom, hsn: l.hsn }));
     let theirs = [];
+    const priceHint = l => { const last = theirs.find(t => t.book_id === l.bookId)?.cost_paise, p = l.bookId && all.find(b => b.id === l.bookId)?.effective_price_paise; return [last ? 'last cost ' + rs(last) : '', p > 0 ? 'sells at ' + rs(p) : ''].filter(Boolean).join(' · '); };
     const total = () => lines.reduce((n, l) => n + quiet(() => Math.round(l.qty * toPaise(l.cost || 0, true) * (10000 + percent(l.tax)) / 10000)), 0);
     const count = () => (sum.textContent = `${plural(lines.length, 'line')} · ${n0(lines.reduce((n, l) => n + (l.qty || 0), 0))} pieces · ${rs(total())} with GST`);
     const add = l => { const ex = lines.find(x => same(x, l)); if (ex) ex.qty += 1; else lines.push({ qty: 1, cost: '', tax: '', uom: 'Nos', hsn: '', ...l }); drawerDirty = true; draw(); };
     const addBook = b => add({ bookId: b.id || b.book_id, title: b.title, sub: [b.language, b.sku].filter(Boolean).join(' · '), cost: rupees(theirs.find(t => t.book_id === (b.id || b.book_id))?.cost_paise) });
     const num = (l, k, w) => inp({ inputmode: 'decimal', value: l[k], style: `width:${w}px`, 'aria-label': `${k} for ${l.title}`, oninput: e => { l[k] = k === 'qty' ? Number(e.target.value) : e.target.value; count(); } });
-    const draw = () => { body.replaceChildren(table(lines, [['Book or item', lineName], ['How many', l => num(l, 'qty', 80), 'num'], ['₹ each', l => num(l, 'cost', 90), 'num'], ['GST %', l => num(l, 'tax', 70), 'num'], ['', l => btn('Remove', () => { lines = lines.filter(x => x !== l); drawerDirty = true; draw(); }, 'danger sm')]], { empty: sup.value ? 'Add books or other items' : 'Pick the supplier first' })); count(); };
+    const draw = () => { body.replaceChildren(table(lines, [['Book or item', lineName], ['How many', l => num(l, 'qty', 80), 'num'], ['₹ each (optional)', l => h('span', null, num(l, 'cost', 90), priceHint(l) ? h('div', { class: 'muted small' }, priceHint(l)) : null), 'num'], ['GST %', l => num(l, 'tax', 70), 'num'], ['', l => btn('Remove', () => { lines = lines.filter(x => x !== l); drawerDirty = true; draw(); }, 'danger sm')]], { empty: sup.value ? 'Add books or other items' : 'Pick the supplier first' })); count(); };
     const pickSupplier = async () => {
       const s = list.find(x => x.id === sup.value); theirs = [];
       info.textContent = s ? `${plural(s.book_count, 'book')} on their list${s.plan_lead_days != null ? ` · usually ${s.plan_lead_days} days to arrive` : ''}` : '';
@@ -130,7 +131,7 @@ function orderForm(d, supplierId) {
         if (!sup.value) throw new Error('Pick the supplier');
         if (!to.value) throw new Error('Add a godown first');
         if (!lines.length) throw new Error('Add at least one book or item');
-        const out = lines.map(l => { if (!Number.isInteger(l.qty) || l.qty < 1) throw new Error(`How many of ${l.title}?`); return { ...wire(l), quantity: l.qty, unitCostPaise: toPaise(l.cost || 0, true), taxRateBps: percent(l.tax) }; });
+        const out = lines.map(l => { if (!Number.isInteger(l.qty) || l.qty < 1) throw new Error(`How many of ${l.title}?`); return { ...wire(l), quantity: l.qty, unitCostPaise: String(l.cost).trim() ? toPaise(l.cost, true) : null, taxRateBps: percent(l.tax) }; });
         return api('purchase-orders/save', ids({ id: o?.id, supplierId: sup.value, locationId: to.value, expectedDate: by.value || null, notes: orNull(notes), lines: out }));
       }, send ? null : 'Saved as draft');
       if (!r) return;
@@ -139,7 +140,7 @@ function orderForm(d, supplierId) {
       boughtAgain(); orderPage(r.poId);
     };
     return guarded(h('div', null, panel('1. Who are we buying from?', h('div', { class: 'row' }, field('Supplier', sup, 'grow'), field('Deliver to', to), field('Deliver by (optional)', by)), info),
-      panel('2. What, and how many?', h('div', { class: 'row', style: 'margin-bottom:10px' }, bookPicker(addBook)), known, body, otherItem(add), h('p', { class: 'muted small' }, `${n0(all.length)} books in the list. Leave ₹ each empty if you don't know the rate yet.`)),
+      panel('2. What, and how many?', h('div', { class: 'row', style: 'margin-bottom:10px' }, bookPicker(addBook)), known, body, newBookInline(addBook), otherItem(add), h('p', { class: 'muted small' }, `${n0(all.length)} books in the list. Leave ₹ each empty if you don't know the rate yet.`)),
       panel('3. Anything to tell the supplier?', h('div', { class: 'wide' }, notes)), h('div', { class: 'saveBar' }, sum, btn('Save draft', save(false), 'ghost'), btn('Save and send for approval', save(true), 'primary'))));
   });
 }
@@ -318,7 +319,7 @@ function payForm(supplierId, billId) {
 
 // ===================== Printing =====================
 // The browser's print window prints on paper or saves a PDF. Same content as the PDFs of the Android app.
-const PRINT_CSS = `*{box-sizing:border-box}body{font:13px/1.45 "Segoe UI",Roboto,"Noto Sans","Noto Sans Telugu",sans-serif;color:#161b2c;margin:0}section{padding:10mm 6mm;page-break-after:always}section:last-child{page-break-after:auto}
+const PRINT_CSS = `.shots{display:flex;flex-wrap:wrap;gap:8px;margin:6px 0}.shot{width:76px}.shot img{width:76px;height:100px;object-fit:cover;border-radius:4px;display:block}.shot small{font-size:9px}.keep{break-inside:avoid}.graph{display:flex;align-items:end;gap:2px;height:80px;border-bottom:1px solid #999;margin-bottom:10px}.graph i{flex:1;background:#d98a1e;-webkit-print-color-adjust:exact;print-color-adjust:exact}*{box-sizing:border-box}body{font:13px/1.45 "Segoe UI",Roboto,"Noto Sans","Noto Sans Telugu",sans-serif;color:#161b2c;margin:0}section{padding:10mm 6mm;page-break-after:always}section:last-child{page-break-after:auto}
 h1{font:700 24px Georgia,serif;margin:0;color:#13244a}.top{display:flex;justify-content:space-between;border-bottom:3px solid #c9a24e;padding-bottom:10px;margin-bottom:14px}.top p{margin:2px 0;text-align:right}.two{display:grid;grid-template-columns:1fr 1fr;gap:18px;margin-bottom:14px}h2{font-size:12px;text-transform:uppercase;letter-spacing:.08em;color:#9a7629;margin:0 0 3px}pre{font:inherit;white-space:pre-wrap;margin:0}
 table{width:100%;border-collapse:collapse}th{background:#13244a;color:#fff;text-align:left;font-size:11px;-webkit-print-color-adjust:exact;print-color-adjust:exact}th,td{padding:5px 7px;border-bottom:1px solid #ddd;vertical-align:top}tr{break-inside:avoid}.n{text-align:right}.tot{margin:12px 0 0 auto;width:270px}.tot td{padding:3px 7px}.big td{font-weight:700;font-size:15px;border-top:2px solid #13244a}.sign{display:flex;justify-content:space-between;margin-top:22mm}.sign span{border-top:1px solid #333;padding:4px 18px}@page{size:A4;margin:8mm}`;
 function printPages(title, pages) {
@@ -326,8 +327,13 @@ function printPages(title, pages) {
   if (!w) return toast('The browser blocked the print window. Allow pop-ups for this page', true);
   w.document.title = title;
   w.document.head.append(h('meta', { charset: 'utf-8' }), h('style', null, PRINT_CSS));
-  w.document.body.append(...pages);
-  setTimeout(() => { w.focus(); w.print(); }, 300);
+  // Pages can be a promise (photos are fetched first); the window opens at once, or the browser would block it.
+  w.document.body.append(h('p', null, 'Preparing…'));
+  Promise.resolve(pages).then(async list => {
+    w.document.body.replaceChildren(...list);
+    await Promise.all([...w.document.images].map(i => i.decode().catch(() => {})));
+    setTimeout(() => { w.focus(); w.print(); }, 300);
+  }).catch(e => { w.close(); toast(e.message, true); });
 }
 const cells = (tag, list) => h('tr', null, list.map(([v, num]) => h(tag, { class: num ? 'n' : null }, v ?? '')));
 const party = s => [s.name, s.address, [s.phone, s.email].filter(Boolean).join(' · '), s.gstin ? 'GSTIN ' + s.gstin : ''].filter(Boolean).join('\n');

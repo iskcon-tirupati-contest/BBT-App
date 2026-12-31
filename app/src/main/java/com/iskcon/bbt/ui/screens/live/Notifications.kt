@@ -94,7 +94,7 @@ internal fun NotificationsHost(session: LiveSession, ready: Boolean, run: (suspe
     val ask = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {}
     LaunchedEffect(session.token, ready) {
         if (!ready) return@LaunchedEffect
-        if (session.token.isEmpty()) { runCatching { Push.forget(context) }; return@LaunchedEffect }
+        if (session.token.isEmpty()) return@LaunchedEffect // alerts go on when only the login ran out; logging out ends them
         if (Build.VERSION.SDK_INT >= 33 && !Push.allowed(context) && !Push.prefs(context).getBoolean("asked", false)) {
             Push.prefs(context).edit().putBoolean("asked", true).apply()
             ask.launch(android.Manifest.permission.POST_NOTIFICATIONS)
@@ -137,6 +137,7 @@ private fun openTarget(session: LiveSession, target: String) {
             "approvals" -> { session.showApprovals = true; AdminTab.Staff }
             "restock" -> { session.showRestock = true; AdminTab.Shifts }
             "shifts" -> AdminTab.Shifts
+            "reports" -> AdminTab.Reports
             "purchases" -> AdminTab.Purchases
             "orders" -> AdminTab.Orders
             "challans", "stock" -> { session.inventorySection = InventorySection.Challans; AdminTab.Stock }
@@ -159,6 +160,8 @@ private fun look(kind: String): Pair<ImageVector, Color> = when (kind) {
     "shift", "reminder" -> Icons.Filled.Schedule to Navy
     "late", "ticket" -> Icons.Filled.ReportProblem to Danger
     "registration" -> Icons.Filled.HowToReg to Success
+    "sale" -> Icons.Filled.CurrencyRupee to Success
+    "stall", "extension" -> Icons.Filled.Schedule to SaffronDeep
     "restock", "pack" -> Icons.Filled.Inventory2 to SaffronDeep
     "incoming", "delivered", "purchase" -> Icons.Filled.LocalShipping to Success
     "online" -> Icons.Filled.ShoppingCart to SaffronDeep

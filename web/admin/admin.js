@@ -27,7 +27,7 @@ const fmtDay = d => (d ? new Date(String(d).slice(0, 10) + 'T00:00:00').toLocale
 const time = d => (d ? new Date(d).toLocaleTimeString('en-IN', { hour: 'numeric', minute: '2-digit' }) : '—');
 const n0 = v => Number(v || 0).toLocaleString('en-IN');
 const uuid = () => (crypto.randomUUID ? crypto.randomUUID() : 'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g, c => { const r = (Math.random() * 16) | 0; return (c === 'x' ? r : (r & 3) | 8).toString(16); }));
-const ROLES = { super_admin: 'Super admin', godown_manager: 'Godown keeper', stall_manager: 'Stall manager', seller: 'Seller', auditor: 'Auditor', bbt_admin: 'BBT admin' };
+const ROLES = { super_admin: 'Super admin', godown_manager: 'Godown manager', stall_manager: 'Stall in-charge', allocation_manager: 'Stall manager', seller: 'Seller', auditor: 'Auditor', bbt_admin: 'BBT admin' };
 
 let toastT;
 function toast(msg, bad) { const t = $('toast'); t.textContent = msg; t.className = 'toast show' + (bad ? ' bad' : ''); clearTimeout(toastT); toastT = setTimeout(() => (t.className = 'toast'), 3500); }
@@ -139,14 +139,15 @@ function bookPicker(onPick, placeholder = 'Search book by title, SKU or barcode�
   const draw = () => list.replaceChildren(...items.map((b, i) => h('div', { class: i === idx ? 'on' : null, onmousedown: e => { e.preventDefault(); pick(b); } },
     h('b', null, b.title), ' ', h('span', { class: 'muted small' }, `${b.language} · ${b.sku} · ${rs(b.effective_price_paise)} · godown ${n0(b.godown_qty)}`))));
   const pick = b => { onPick(b); input.value = ''; list.hidden = true; input.focus(); };
-  input.addEventListener('input', async () => {
+  const look = async () => {
     const q = input.value.trim().toLowerCase();
-    if (q.length < 2) { list.hidden = true; return; }
     const all = await books();
+    if (q !== input.value.trim().toLowerCase() || document.activeElement !== input) return;
     const code = q.toUpperCase().replace(/[^0-9A-Z]/g, '');
     items = all.filter(b => b.title.toLowerCase().includes(q) || b.sku.toLowerCase().includes(q) || (code.length >= 4 && ((b.isbn || '').toUpperCase().replace(/[^0-9A-Z]/g, '') === code || (b.barcodes || []).includes(code)))).slice(0, 12);
-    idx = 0; draw(); list.hidden = !items.length;
-  });
+    idx = q ? 0 : -1; draw(); list.hidden = !items.length; // nothing is picked by Enter before something is typed
+  };
+  input.addEventListener('input', look); input.addEventListener('focus', look); // books are suggested at once
   input.addEventListener('keydown', e => {
     if (list.hidden) return;
     if (e.key === 'ArrowDown') { idx = Math.min(idx + 1, items.length - 1); draw(); e.preventDefault(); }
@@ -159,7 +160,7 @@ function bookPicker(onPick, placeholder = 'Search book by title, SKU or barcode�
 }
 
 /** Editable list of {book, qty} lines with a picker. signed=true allows negative numbers (adjustments). */
-function lineEditor({ qtyLabel = 'Qty', signed = false, hint } = {}) {
+function lineEditor({ qtyLabel = 'Qty', signed = false, hint, newBook = false } = {}) {
   let lines = [];
   const body = h('div');
   const draw = () => body.replaceChildren(lines.length ? table(lines, [
@@ -169,14 +170,15 @@ function lineEditor({ qtyLabel = 'Qty', signed = false, hint } = {}) {
     [qtyLabel, l => h('input', { type: 'number', value: l.qty, style: 'width:90px', step: 1, min: signed ? null : 0, oninput: e => { l.qty = Number(e.target.value); } }), 'num'],
     ['', l => btn('Remove', () => { lines = lines.filter(x => x !== l); draw(); }, 'danger sm')],
   ].filter(Boolean)) : h('p', { class: 'muted' }, 'Add books with the search box above.'));
-  const picker = bookPicker(b => {
+  const add = b => {
     const ex = lines.find(l => l.book.id === b.id);
     if (ex) ex.qty += signed ? 0 : 1; else lines.push({ book: b, qty: signed ? 0 : 1 });
     draw();
-  });
+  };
+  const picker = bookPicker(add);
   draw();
   return {
-    el: h('div', null, h('div', { class: 'row', style: 'margin-bottom:10px' }, picker), body),
+    el: h('div', null, h('div', { class: 'row', style: 'margin-bottom:10px' }, picker), body, newBook ? newBookInline(add) : null),
     lines: () => {
       const out = lines.filter(l => l.qty !== 0);
       for (const l of out) if (!Number.isInteger(l.qty) || (!signed && l.qty < 0)) throw new Error(`Check the quantity for ${l.book.title}`);
@@ -242,15 +244,15 @@ const reload = () => render();
 
 // ===================== Dashboard =====================
 route('home', { label: 'Home', title: 'Dashboard', roles: ['super_admin', 'auditor'], render: async () => {
-  const [ov, shop, today, week, review, low, joining, board, buying] = await Promise.all([
+  const [ov, shop, today, week, review, low, joining, board, buying, asking] = await Promise.all([
     api('admin/overview'), api('shop/admin/summary').catch(() => null),
     api(`reports/sales-summary?from=${istDay()}&to=${istDay()}`), api(`reports/sales-summary?from=${istDay(-6)}&to=${istDay()}`),
     api('payments/razorpay/review').catch(() => []), api('reports/low-stock?threshold=3').catch(() => ({ rows: [] })), isAdmin() ? api('registrations').catch(() => []) : [],
-    api('restocks').catch(() => null), api('purchasing/summary').catch(() => null),
+    api('restocks').catch(() => null), api('purchasing/summary').catch(() => null), isAdmin() ? api('extensions?status=pending').catch(() => []) : [],
   ]);
   if (isAdmin()) badge('staff', joining.length);
   const toPack = board?.pending || [], tickets = (board?.tickets || []).filter(t => t.status === 'open');
-  badge('allocate', toPack.length + tickets.length); badge('purchases', buying?.pending_approval || 0);
+  badge('allocate', toPack.length + tickets.length + asking.length); badge('purchases', buying?.pending_approval || 0);
   if (shop) badge('orders', shop.to_pack + shop.needs_review);
   const t = today.totals;
   const days = Array.from({ length: 7 }, (_, i) => istDay(i - 6));
@@ -258,6 +260,7 @@ route('home', { label: 'Home', title: 'Dashboard', roles: ['super_admin', 'audit
   for (const r of week.byDay) perDay[r.day] = (perDay[r.day] || 0) + r.total_paise;
   const max = Math.max(1, ...Object.values(perDay));
   const alerts = [
+    asking.length ? [`${asking.length} asking for more time`, asking.map(x => `${x.staffName} at ${x.locationName}`).join(', '), 'allocate'] : null,
     toPack.length ? [`Pack books for ${toPack.length} ${toPack.length === 1 ? 'stall' : 'stalls'}`, toPack.map(r => r.locationName).join(', '), 'allocate?tab=restock'] : null,
     tickets.length ? [`${tickets.length} ${tickets.length === 1 ? 'ticket' : 'tickets'} from stalls`, 'Missing or damaged books at ' + [...new Set(tickets.map(t => t.locationName))].join(', '), 'allocate?tab=restock'] : null,
     joining.length ? [`${joining.length} new staff ${joining.length === 1 ? 'registration' : 'registrations'}`, 'Check the details and approve', 'staff?tab=approvals'] : null,
@@ -341,8 +344,9 @@ function orderDrawer(id) {
 
 // ===================== Sales =====================
 route('reports', { label: 'Reports', roles: ['super_admin', 'auditor'], render: params => tabbed(params,
-  [['summary', 'Sales'], ['value', 'Stock value'], ['low', 'Low stock'], ['cash', 'Cash'], isAdmin() ? ['review', 'UPI review'] : null, isAdmin() ? ['errors', 'App errors'] : null, ['recent', 'Bills']].filter(Boolean), {
+  [['summary', 'Sales'], ['stalls', 'By stall'], ['staff', 'By staff'], ['books', 'By book'], ['value', 'Stock value'], ['low', 'Low stock'], ['cash', 'Cash'], isAdmin() ? ['review', 'UPI review'] : null, isAdmin() ? ['errors', 'App errors'] : null, ['recent', 'Bills']].filter(Boolean), {
   errors: () => appErrors(),
+  stalls: stallReport, staff: staffReport, books: bookReport,
   summary: async p => {
     const from = inp({ type: 'date', value: p.get('from') || istDay(-6) }), to = inp({ type: 'date', value: p.get('to') || istDay() });
     const locs = (await locations()).filter(l => l.kind === 'stall');
@@ -538,7 +542,7 @@ function ledgerDrawer(locationId, bookId, title) {
 // ===================== Stock =====================
 const keeper = () => ['super_admin', 'godown_manager'].includes(S.me.role);
 route('inventory', { label: 'Inventory', roles: ['super_admin', 'auditor', 'godown_manager'], render: params => tabbed(params,
-  [['stock', 'Stock'], keeper() ? ['receive', 'Receive'] : null, ['dispatch', 'Dispatch'], ['challans', 'Challans'], ['counts', 'Counts'], ['ledger', 'Ledger'], keeper() ? ['codes', 'Barcodes'] : null, ['adjust', 'Adjustments']].filter(Boolean), {
+  [['stock', 'Stock'], keeper() ? ['receive', 'Receive'] : null, ['dispatch', 'Dispatch'], ['challans', 'Challans'], ['counts', 'Counts'], ['ledger', 'Ledger'], keeper() ? ['codes', 'Barcodes'] : null, ['adjust', 'Changes']].filter(Boolean), {
   ledger: async () => {
     const [locs, all] = await Promise.all([locations(), books()]);
     const loc = sel(locs.map(l => [l.id, `${l.name} (${l.kind})`]), locs.find(l => l.kind === 'godown')?.id), title = h('b', null, 'No book chosen');
@@ -548,16 +552,17 @@ route('inventory', { label: 'Inventory', roles: ['super_admin', 'auditor', 'godo
       h('p', null, title, ' ', h('span', { class: 'muted small' }, `${n0(all.length)} books to choose from`)));
   },
   stock: async p => {
-    const [locs, rows] = await Promise.all([locations(), api('stock')]);
+    const [locs, rows, board] = await Promise.all([locations(), api('stock'), isAdmin() ? api('restocks').catch(() => null) : null]);
     const loc = sel(locs.map(l => [l.id, `${l.name} (${l.kind})`]), p.get('location') || locs.find(l => l.kind === 'godown')?.id);
     const q = inp({ placeholder: 'Search title or SKU' }), out = h('div');
     const draw = () => {
       const s = q.value.trim().toLowerCase();
       const list = rows.filter(r => r.location_id === loc.value && r.quantity > 0 && (!s || r.title.toLowerCase().includes(s) || r.sku.toLowerCase().includes(s))).sort((a, b) => a.title.localeCompare(b.title));
       const units = list.reduce((t, r) => t + r.quantity, 0), value = list.reduce((t, r) => t + r.quantity * Math.max(0, Number(r.effective_price_paise) || 0), 0);
-      out.replaceChildren(h('div', { class: 'kpis' }, kpi('Titles', n0(list.length)), kpi('Books', n0(units)), kpi('Value', rs(value))),
+      const place = locs.find(l => l.id === loc.value);
+      out.replaceChildren(isAdmin() && place ? placeTools(place, locs, rows, board?.pending || []) : '', h('div', { class: 'kpis' }, kpi('Titles', n0(list.length)), kpi('Books', n0(units)), kpi('Value', rs(value))),
         table(list.slice(0, 500), [['Title', r => r.title], ['Language', r => r.language], ['SKU', r => r.sku], ['Qty', r => n0(r.quantity), 'num'], ['Price', r => (r.effective_price_paise > 0 ? rs(r.effective_price_paise) : pill('no price', 'warn')), 'num']],
-          { onRow: r => ledgerDrawer(r.location_id, r.book_id, `${r.title} · ${locName(locs, r.location_id)}`), empty: 'No stock here' }));
+          { onRow: r => (isAdmin() ? quantityDrawer(r, locs) : ledgerDrawer(r.location_id, r.book_id, `${r.title} · ${locName(locs, r.location_id)}`)), empty: 'No stock here' }));
     };
     loc.addEventListener('change', draw); q.addEventListener('input', draw); draw();
     return h('div', null, panel(null, h('div', { class: 'row' }, field('Location', loc), h('div', { class: 'grow' }, q))), out);
@@ -589,12 +594,12 @@ route('inventory', { label: 'Inventory', roles: ['super_admin', 'auditor', 'godo
   },
   receive: async () => {
     const godowns = (await locations()).filter(l => l.kind === 'godown');
-    const loc = sel(godowns.map(l => [l.id, l.name])), supplier = inp({ placeholder: 'e.g. BBT Mumbai' }), invoice = inp(), notes = inp();
-    const lines = lineEditor({ qtyLabel: 'Books received' });
+    const loc = sel(godowns.map(l => [l.id, l.name])), { input: supplier, list: supplierNames } = supplierInput(), invoice = inp(), notes = inp();
+    const lines = lineEditor({ qtyLabel: 'Books received', newBook: true });
     const list = h('div', null, spinner());
     const loadList = async () => list.replaceChildren(table(await api('receipts'), [['When', r => fmt(r.created_at)], ['Godown', r => r.location_name], ['Supplier', r => r.supplier], ['Invoice', r => r.invoice_ref], ['Titles', r => r.line_count, 'num'], ['Books', r => n0(r.units), 'num'], ['By', r => r.created_by_username]], { empty: 'No receipts yet' }));
     loadList();
-    return h('div', null, panel('New supply into the godown', h('div', { class: 'row' }, field('Godown', loc), field('Supplier', supplier, 'grow'), field('Invoice / DC no.', invoice), field('Notes', notes, 'grow')),
+    return h('div', null, panel('New supply into the godown', h('div', { class: 'row' }, field('Godown', loc), field('Supplier', supplier, 'grow'), field('Invoice / DC no.', invoice), field('Notes', notes, 'grow'), supplierNames),
       h('div', { style: 'margin-top:12px' }, lines.el),
       h('div', { class: 'actions' }, btn('Save receipt', async e => {
         const r = await run(e.target, () => mutate('receipts/batch', { locationId: loc.value, supplier: supplier.value.trim() || undefined, invoiceRef: invoice.value.trim() || undefined, notes: notes.value.trim() || undefined, lines: lines.lines().map(l => ({ bookId: l.book.id, quantity: l.qty })) }), r => `Received ${r.units} books`);
@@ -624,20 +629,20 @@ route('inventory', { label: 'Inventory', roles: ['super_admin', 'auditor', 'godo
       table([...by.values()], [['No.', t => (t.challan_no ? '#' + t.challan_no : '—')], ['When', t => fmt(t.created_at)], ['Kind', t => (t.kind || '').replace('_', ' ')], ['From', t => t.source_name], ['To', t => t.destination_name],
         ['Titles', t => t.titles, 'num'], ['Books', t => n0(t.units), 'num'], ['Received', t => n0(t.received), 'num'], ['', t => (t.closed_at ? pill('closed') : pill('open', 'warn'))]], { onRow: t => transferDrawer(t.id), empty: 'No open challans' }));
   },
-  adjust: async () => {
-    const locs = await locations();
+  adjust: async p => {
+    const locs = await locations(), place = sel([['', 'All places'], ...locs.map(l => [l.id, l.name])], p.get('location') || '');
     const loc = sel(locs.map(l => [l.id, `${l.name} (${l.kind})`])), reason = sel([['damaged', 'Damaged'], ['lost', 'Lost'], ['found', 'Found'], ['correction', 'Correction'], ['other', 'Other']]), notes = inp({ placeholder: 'Required: what happened' });
     const lines = lineEditor({ qtyLabel: '+ / − books', signed: true });
     const list = h('div', null, spinner());
-    const loadList = async () => list.replaceChildren(table(await api('adjustments'), [['When', r => fmt(r.created_at)], ['Location', r => r.location_name], ['Reason', r => r.reason], ['Notes', r => r.notes],
-      ['Books', r => (r.lines || []).map(x => `${x.title} ${x.delta > 0 ? '+' : ''}${x.delta}`).join(', ')], ['By', r => r.created_by_username]], { empty: 'No adjustments' }));
+    const loadList = async () => list.replaceChildren(changesTable(await api('adjustments' + (place.value ? '?locationId=' + place.value : ''))));
+    place.addEventListener('change', () => run(null, loadList));
     loadList();
     return h('div', null, isAdmin() ? panel('Correct stock (admin)', h('p', { class: 'muted small' }, 'Use a minus number to take books off (damaged, lost) and a plus number to add (found).'),
       h('div', { class: 'row' }, field('Location', loc), field('Reason', reason), field('Notes', notes, 'grow')), h('div', { style: 'margin-top:12px' }, lines.el),
       h('div', { class: 'actions' }, btn('Save adjustment', async e => {
         if (!notes.value.trim()) return toast('Write what happened', true);
         if (await run(e.target, () => mutate('adjustments', { locationId: loc.value, reason: reason.value, notes: notes.value.trim(), lines: lines.lines().map(l => ({ bookId: l.book.id, delta: l.qty })) }), 'Stock corrected')) { lines.clear(); forget('books'); loadList(); }
-      }, 'primary'))) : null, panel('History', list));
+      }, 'primary'))) : null, panel('Who changed what', field('Place', place), h('div', { style: 'margin-top:12px' }, list)));
   },
   counts: async () => {
     const [locs, rows] = await Promise.all([locations(), api('stock-counts')]);
@@ -771,10 +776,11 @@ function docsPanel(p, staffId, after, mine) {
         return h('span', null, btn('Upload', () => file.click(), 'ghost sm'), file);
       }]]));
 }
-const roleOptions = [['seller', 'Seller'], ['stall_manager', 'Stall manager'], ['godown_manager', 'Godown keeper'], ['auditor', 'Auditor'], ['bbt_admin', 'BBT admin (buying)']];
+const roleOptions = [['seller', 'Seller'], ['stall_manager', 'Stall in-charge (sells too)'], ['allocation_manager', 'Stall manager (only allocates)'], ['godown_manager', 'Godown manager'], ['auditor', 'Auditor'], ['bbt_admin', 'BBT admin (buying)']];
 const REG_LINK = 'https://brihatmridangavidyalaya.com/staff_registration';
 const registrations = () => cached('registrations', 'registrations', 20000);
-route('staff', { label: 'Staff', title: 'Staff Directory', roles: ['super_admin', 'auditor'], render: async params => {
+route('staff', { label: 'Staff', title: 'Staff Directory', roles: ['super_admin', 'auditor', 'allocation_manager'], render: async params => {
+  if (S.me.role === 'allocation_manager') return allocatorStaff();
   if (!isAdmin()) return staffPage();
   const waiting = (await registrations().catch(() => [])).length;
   badge('staff', waiting);
@@ -896,6 +902,7 @@ function staffDrawer(id, days = 30) {
       h('div', { class: 'kpis' }, kpi('Days worked', a.daysWorked, `${a.shiftsAttended} shifts`), kpi('Attendance', a.attendancePct == null ? '—' : a.attendancePct + '%', `${a.shiftsNotOpened} missed`, a.shiftsNotOpened ? 'alert' : ''),
         kpi('Hours', a.hoursWorked), kpi('Sales (all time)', rs(hist.sales.netPaise), `${hist.sales.count} bills · ${hist.sales.books} books`, 'good'), kpi('Incentive earned', rs(inc.earnedPaise), `${rs(inc.pendingPaise)} not approved`),
         pay ? kpi('This month', rs(pay.totalPaise), `salary ${rs(pay.salaryPaise)} + incentive ${rs(pay.incentivePaise)}`) : null),
+      h('div', { class: 'actions', style: 'margin:0 0 12px' }, btn('Report to print or share', () => staffReportDrawer(id, istDay(1 - days), istDay()), 'ghost')),
       h('div', { class: 'tabs' }, [7, 30, 90].map(n => h('button', { type: 'button', class: n === days ? 'on' : null, onclick: () => staffDrawer(id, n) }, `${n} days`))),
       hist.daily?.some(x => x.salesPaise) ? panel(`Sales, last ${days} days`, dayBars(hist.daily)) : null,
       hist.stalls?.length ? panel('Stalls worked', table(hist.stalls, [['Stall', x => x.name], ['Shifts', x => x.shifts, 'num'], ['Last day', x => fmtDay(x.lastDay)]])) : null,
@@ -903,6 +910,9 @@ function staffDrawer(id, days = 30) {
       panel('Recent shifts', table(hist.recentShifts, [['Day', s => fmtDay(s.day)], ['Stall', s => s.locationName], ['Status', s => statusPill(s.status)], ['In', s => time(s.checkinAt)], ['Out', s => time(s.checkoutAt)],
         ['Attended', s => (s.attended ? '✓' : s.autoClosed ? pill('not closed', 'warn') : '')], ['Incentive', s => (s.incentivePaise == null ? '' : rs(s.incentivePaise)), 'num']], { empty: 'No shifts yet' })),
       admin ? panel('Login and role', h('div', { class: 'cols3' }, field('Role', f.role), field('New password', f.password))) : null,
+      S.me.realRole === 'super_admin' && ['godown_manager', 'bbt_admin'].includes(r.role) ? panel('Full access', h('p', { class: 'muted' }, r.full_access ? 'On: sees and does everything the super admin can.' : `Off: only the ${ROLES[r.role]} sections.`), h('div', { class: 'actions' }, btn(r.full_access ? 'Switch off full access' : 'Give full access', async e => {
+        if (await run(e.target, () => mutate('staff/full-access', { staffId: id, fullAccess: !r.full_access }), 'Saved')) after();
+      }, r.full_access ? 'danger' : 'primary'))) : null,
       admin ? docsPanel(papers, id, after) : null,
       admin ? panel('Profile', prof.node, h('div', { class: 'actions' }, btn('Save staff', async e => {
         if (f.password.value && f.password.value.length < 8) return toast('Password must be 8 or more characters', true);
@@ -1000,13 +1010,13 @@ function signOut(expired) {
 }
 async function start() {
   try { S.me = await api('me'); } catch { signOut(); return; }
-  if (!['super_admin', 'auditor', 'godown_manager', 'bbt_admin'].includes(S.me.role)) { signOut(); $('loginErr').textContent = 'This console is for the admin, the BBT admin, auditors and godown keepers. Sellers use the phone app.'; return; }
+  if (!['super_admin', 'auditor', 'godown_manager', 'bbt_admin', 'allocation_manager'].includes(S.me.role)) { signOut(); $('loginErr').textContent = 'This console is for the admin, the BBT admin, auditors, the stall manager and godown managers. Sellers use the phone app.'; return; }
   $('login').hidden = true; $('app').hidden = false;
-  $('meName').textContent = S.me.displayName; $('meRole').textContent = ROLES[S.me.role] || S.me.role;
+  $('meName').textContent = S.me.displayName; $('meRole').textContent = (ROLES[S.me.realRole || S.me.role] || S.me.role) + (S.me.realRole && S.me.realRole !== S.me.role ? ' · full access' : '');
   buildNav();
   render();
   watchNotifications();
-  if (canSee('allocate')) api('restocks').then(b => badge('allocate', b.pending.length + b.tickets.filter(t => t.status === 'open').length)).catch(() => {});
+  
   if (canSee('purchases')) api('purchasing/summary').then(p => badge('purchases', p.pending_approval)).catch(() => {});
   if (canSee('orders')) api('shop/admin/summary').then(s => badge('orders', s.to_pack + s.needs_review)).catch(() => {});
   // New registrations show in the menu within two minutes, on any page.

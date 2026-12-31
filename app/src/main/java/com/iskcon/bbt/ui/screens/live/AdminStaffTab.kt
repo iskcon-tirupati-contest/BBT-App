@@ -59,7 +59,8 @@ internal data class RoleOption(val label: String, val apiRole: String)
 
 internal val createRoles = listOf(
     RoleOption("Staff (seller)", "seller"),
-    RoleOption("Stall manager", "stall_manager"),
+    RoleOption("Stall in-charge (sells too)", "stall_manager"),
+    RoleOption("Stall manager (only allocates)", "allocation_manager"),
     RoleOption("Godown manager", "godown_manager"),
     RoleOption("Auditor", "auditor"),
     RoleOption("BBT admin (buying)", "bbt_admin")
@@ -78,6 +79,7 @@ fun AdminStaffTab(
 ) {
     var current by remember { mutableStateOf(StaffPage(0)) }
     // A tapped notification asks for the approvals: they are in the list.
+    LaunchedEffect(session.openStaffId) { if (session.openStaffId.isNotEmpty()) { current = StaffPage(1, session.openStaffId); session.openStaffId = "" } }
     LaunchedEffect(session.showApprovals) { if (session.showApprovals) current = StaffPage(0) }
     AnimatedContent(
         targetState = current,

@@ -149,6 +149,8 @@ fun HomeTab(
                 StatTile("Stall sales", formatRupees(dashLong(dash, "todayStallSalesPaise")), Icons.Filled.BarChart, Success, Modifier.weight(1f))
                 StatTile("Books sold", dashInt(dash, "todayBooksDistributed").toString(), Icons.AutoMirrored.Filled.ReceiptLong, SaffronDeep, Modifier.weight(1f))
             }
+            Muted("My sales of today on paper")
+            todayIst().toString().let { MyReportButtons(session, it, it) }
         }
 
         Column(Modifier.staggerIn(5), verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -305,8 +307,9 @@ private fun AccountCard(session: LiveSession, onLogout: () -> Unit) {
 
 fun roleLabel(role: String): String = when (role) {
     "seller" -> "Seller"
-    "stall_manager" -> "Stall manager"
-    "godown_manager" -> "Godown keeper"
+    "stall_manager" -> "Stall in-charge"
+    "allocation_manager" -> "Stall manager"
+    "godown_manager" -> "Godown manager"
     "super_admin" -> "Admin"
     "auditor" -> "Auditor"
     "bbt_admin" -> "BBT admin"

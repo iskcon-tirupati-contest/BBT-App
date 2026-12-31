@@ -118,11 +118,11 @@ internal fun StaffDirectoryList(
     fun matches(w: JSONObject) = query.isBlank() ||
         listOf("full_name", "display_name", "username", "mobile").any { w.optString(it).contains(query.trim(), ignoreCase = true) }
     val active = people.filter { it.optBoolean("active", true) }
-    val managers = active.count { it.optString("role") in setOf("stall_manager", "godown_manager") }
+    val managers = active.count { it.optString("role") in setOf("stall_manager", "allocation_manager", "godown_manager") }
     val shown = when (filter) {
         0 -> active
         1 -> active.filter { it.optString("role") == "seller" }
-        2 -> active.filter { it.optString("role") in setOf("stall_manager", "godown_manager") }
+        2 -> active.filter { it.optString("role") in setOf("stall_manager", "allocation_manager", "godown_manager") }
         3 -> people.filter { !it.optBoolean("active", true) }
         else -> people
     }.filter(::matches).sortedBy { staffLabel(it).lowercase() }
@@ -181,6 +181,7 @@ internal fun StaffDirectoryList(
 private fun roleColor(role: String): Color = when (role) {
     "seller" -> Success
     "stall_manager" -> Saffron
+    "allocation_manager" -> Saffron
     "godown_manager" -> Color(0xFF6B5FD3)
     "auditor" -> Navy
     "bbt_admin" -> Gold
@@ -355,6 +356,16 @@ internal fun StaffProfileScreen(
                     if (isSelf) "You can't switch off your own account" else if (active) "Can sign in and be put on shifts" else "Can't sign in; history is kept",
                     active
                 ) { on -> if (!isSelf && !session.busy && session.pending.isEmpty()) { if (on) setActive(true) else confirmActive = true } }
+                if (session.realRole == "super_admin" && member.optString("role") in setOf("godown_manager", "bbt_admin")) {
+                    val full = member.optBoolean("full_access")
+                    RoyalSwitchRow("Full access", if (full) "Sees and does everything the super admin can" else "Only the ${roleLabel(member.optString("role")).lowercase()} sections", full) { on ->
+                        if (!session.busy) run {
+                            request("/staff/full-access", session.token, JSONObject().put("requestId", UUID.randomUUID().toString()).put("staffId", staffId).put("fullAccess", on))
+                            session.message = if (on) "$name has full access now" else "$name has only their own sections now"
+                            refreshAll()
+                        }
+                    }
+                }
             }
         }
         Spacer(Modifier.height(24.dp))
@@ -482,7 +493,7 @@ private fun ProfileCard(title: String, body: @Composable () -> Unit) {
 
 /** Daily sales bars that grow in; days on duty get a gold bar, other days a faint stub. */
 @Composable
-private fun SalesBars(daily: List<JSONObject>, modifier: Modifier) {
+internal fun SalesBars(daily: List<JSONObject>, modifier: Modifier) {
     val grow = remember(daily) { Animatable(0f) }
     LaunchedEffect(daily) { grow.animateTo(1f, tween(700, easing = FastOutSlowInEasing)) }
     val max = (daily.maxOfOrNull { it.optLong("salesPaise") } ?: 0L).coerceAtLeast(1L)

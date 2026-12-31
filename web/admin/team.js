@@ -1,0 +1,215 @@
+'use strict';
+// Stock changes by hand, more-time requests, the stall / staff / book reports, passwords and installing the admin on a computer.
+// Same rules as the Android admin (StockEdit.kt, Extensions.kt, TeamReports.kt, MyProfile.kt). Helpers are in admin.js.
+
+const minutesText = m => [m >= 60 ? `${Math.floor(m / 60)} h` : '', m % 60 || !m ? `${m % 60} min` : ''].filter(Boolean).join(' ');
+const canAllocate = () => ['super_admin', 'allocation_manager'].includes(S.me.role);
+
+// ===================== Stock by hand =====================
+const REASONS = [['correction', 'Correction'], ['damaged', 'Damaged'], ['lost', 'Lost'], ['found', 'Found'], ['other', 'Other']];
+const stockChanged = () => { forget('books'); closeDrawer(true); reload(); };
+
+/** Buttons above one place's stock: add, clear, and the restock list of the last close. */
+function placeTools(place, locs, rows, pending) {
+  const pack = pending.filter(r => r.locationId === place.id), sold = pack.reduce((n, r) => n + r.lines.reduce((s, l) => s + l.sold, 0), 0);
+  return h('div', null,
+    h('div', { class: 'actions', style: 'margin:0 0 12px' }, btn('+ Add stock', () => addStockDrawer(place, locs, rows), 'primary'), btn('Clear all', () => clearDrawer(place, locs, rows), 'danger'),
+      btn('History of changes', () => (location.hash = `#/inventory?tab=adjust&location=${place.id}`), 'ghost')),
+    pack.length ? h('a', { class: 'alertCard', href: '#/allocate?tab=restock', style: 'display:block;margin-bottom:14px' }, h('b', null, 'Restock for the next day'), h('small', null, `${plural(sold, 'book was', 'books were')} sold here. Check and send the same books`)) : null,
+    h('p', { class: 'muted small' }, 'Click a book to change its quantity or see its history.'));
+}
+function addStockDrawer(place, locs, rows) {
+  const godowns = locs.filter(l => l.kind === 'godown' && l.id !== place.id);
+  const from = sel([...godowns.map(g => [g.id, 'From ' + g.name]), ['', 'Not from a godown (only this place gets more)']], place.kind === 'stall' ? godowns[0]?.id : '');
+  const have = b => (from.value ? n0(rows.find(r => r.location_id === from.value && r.book_id === b.id)?.quantity) : '');
+  const lines = lineEditor({ qtyLabel: 'Add', hint: have });
+  openDrawer('Add stock · ' + place.name, guarded(panel(null, h('div', { class: 'row', style: 'margin-bottom:12px' }, field('Where do the books come from?', from, 'grow')), lines.el, h('div', { class: 'actions' }, btn('Add to ' + place.name, async e => {
+    const src = from.value;
+    if (await run(e.target, async () => mutate('adjustments', { locationId: place.id, counterpartId: src || undefined, reason: src ? 'correction' : 'found', notes: src ? 'Stock added from ' + locName(locs, src) : 'Stock added', lines: lines.lines().map(l => ({ bookId: l.book.id, delta: l.qty })) }), 'Stock added')) stockChanged();
+  }, 'primary')))));
+}
+function clearDrawer(place, locs, rows) {
+  const here = rows.filter(r => r.location_id === place.id && r.quantity > 0), units = here.reduce((n, r) => n + r.quantity, 0);
+  if (!here.length) return toast('There is no stock here');
+  const godowns = locs.filter(l => l.kind === 'godown' && l.id !== place.id);
+  const to = sel([...godowns.map(g => [g.id, 'Put them back in ' + g.name]), ['', 'Only make it 0 (the books are not here)']], godowns[0]?.id ?? '');
+  openDrawer('Clear all stock · ' + place.name, panel(null, h('p', null, h('b', null, `${plural(units, 'book')} of ${plural(here.length, 'title')} become 0 here.`), ' The history keeps what was here.'), field('What happens to the books?', to), h('div', { class: 'actions' }, btn('Clear all', async e => {
+    if (!confirm(`Clear all ${n0(units)} books at ${place.name}?`)) return;
+    if (await run(e.target, () => mutate('adjustments', { locationId: place.id, clear: true, counterpartId: to.value || undefined, reason: 'correction', notes: to.value ? 'All stock sent back to ' + locName(locs, to.value) : 'All stock cleared' }), `${place.name} is empty now`)) stockChanged();
+  }, 'danger'))));
+}
+function quantityDrawer(r, locs) {
+  const qty = inp({ type: 'number', min: 0, step: 1, value: r.quantity, style: 'width:120px' }), why = sel(REASONS), note = inp({ placeholder: 'Optional' }), place = locName(locs, r.location_id);
+  openDrawer(r.title, guarded(panel(place, h('p', null, 'Now ', h('b', null, n0(r.quantity)), ' books'), h('div', { class: 'row' }, field('New quantity', qty), field('Reason', why), field('Note', note, 'grow')), h('div', { class: 'actions' }, btn('Save', async e => {
+    const to = Number(qty.value);
+    if (qty.value === '' || !Number.isInteger(to) || to < 0) return toast('Type the new quantity', true);
+    if (await run(e.target, () => mutate('adjustments', { locationId: r.location_id, reason: why.value, notes: note.value.trim() || 'Quantity changed', lines: [{ bookId: r.book_id, to, seen: r.quantity }] }), `${r.title}: ${r.quantity} → ${to}`)) stockChanged();
+  }, 'primary'), btn('History of this book', () => ledgerDrawer(r.location_id, r.book_id, `${r.title} · ${place}`), 'ghost')))));
+}
+const changeText = l => `${l.title} (${l.language}): ` + (l.from == null ? (l.delta > 0 ? '+' : '') + l.delta : `${n0(l.from)} → ${n0(l.to)}`);
+function changesTable(rows) {
+  return table(rows, [['When', r => fmt(r.created_at)], ['Who', r => h('b', null, r.created_by_name || r.created_by_username)], ['Place', r => r.location_name + (r.counterpart_name ? ' ⇄ ' + r.counterpart_name : '')],
+    ['What changed', r => h('span', null, r.lines.slice(0, 3).map(l => h('div', null, changeText(l))), r.lines.length > 3 ? h('span', { class: 'muted small' }, `and ${r.lines.length - 3} more titles`) : null)],
+    ['Books', r => { const n = r.lines.reduce((s, l) => s + l.delta, 0); return h('b', { style: n < 0 ? 'color:var(--bad)' : 'color:var(--ok)' }, (n > 0 ? '+' : '') + n0(n)); }, 'num'], ['Why', r => [REASONS.find(x => x[0] === r.reason)?.[1], r.notes].filter(Boolean).join(': ')]],
+  { empty: 'No quantity was changed by hand yet', onRow: r => openDrawer(`${r.location_name} · ${fmt(r.created_at)}`, panel(`By ${r.created_by_name || r.created_by_username}`, h('p', null, r.notes), table(r.lines, [['Title', l => l.title], ['Language', l => l.language], ['From', l => (l.from == null ? '' : n0(l.from)), 'num'], ['To', l => (l.to == null ? '' : n0(l.to)), 'num'], ['Change', l => (l.delta > 0 ? '+' : '') + l.delta, 'num']]))) });
+}
+
+/** Supplier field that suggests the names we know. */
+function supplierInput(attrs = {}) {
+  const list = h('datalist', { id: 'dl' + uuid() });
+  api('suppliers/names').then(a => list.append(...a.map(n => h('option', { value: n })))).catch(() => {});
+  const input = inp({ placeholder: 'Type or pick a supplier', autocomplete: 'off', ...attrs });
+  input.setAttribute('list', list.id);
+  return { input, list };
+}
+/** Adds a title that is not in the catalogue yet, right where books are picked. */
+function newBookInline(onAdd) {
+  const f = { title: inp({ placeholder: 'Book name' }), language: inp({ value: 'English' }), price: inp({ inputmode: 'decimal', placeholder: '₹ (can be set later)' }), barcode: inp({ placeholder: 'Optional' }) };
+  const box = h('details', { class: 'more' }, h('summary', null, '+ New book (not in the list)'), h('div', { class: 'row', style: 'margin-top:8px' }, field('Book name', f.title, 'grow'), field('Language', f.language), isAdmin() ? field('Price', f.price) : null, field('Barcode', f.barcode), btn('Add book', async e => {
+    if (!f.title.value.trim()) return toast('Type the book name', true);
+    const r = await run(e.target, async () => mutate('books/create', { title: f.title.value.trim(), language: f.language.value.trim(), sku: 'BBT-' + uuid().replace(/-/g, '').slice(0, 20), pricePaise: isAdmin() && f.price.value.trim() ? toPaise(f.price.value) : undefined, barcode: f.barcode.value.trim() || undefined }), 'Book added');
+    if (!r) return;
+    forget('books'); f.title.value = f.price.value = f.barcode.value = ''; box.open = false;
+    onAdd({ effective_price_paise: 0, ...r.book });
+  }, 'ghost')));
+  return box;
+}
+
+// ===================== More time on a shift =====================
+async function extensionInbox() {
+  const rows = isAdmin() ? await api('extensions?status=pending').catch(() => []) : [];
+  if (!rows.length) return null;
+  const decide = (x, approve, minutes) => async e => { if (await run(e.target, () => mutate('extensions/decide', { extensionId: x.id, approve, minutes: approve ? minutes() : undefined }), approve ? 'Approved' : 'Declined')) reload(); };
+  return panel('Asking for more time', h('div', { class: 'cardGrid' }, rows.map(x => {
+    const m = sel([...new Set([30, 60, 90, 120, 180, x.minutes])].filter(n => n <= x.minutes).sort((a, b) => a - b).map(n => [n, minutesText(n)]), x.minutes);
+    return h('div', { class: 'miniCard' }, h('b', null, `${x.staffName} · ${x.locationName}`), h('small', null, `Asks for ${minutesText(x.minutes)} after ${time(x.endsAt)}, ${fmtDay(x.businessDate)}`), x.reason ? h('p', null, `“${x.reason}”`) : null,
+      h('div', { class: 'actions' }, m, btn('Approve', decide(x, true, () => Number(m.value)), 'primary'), btn('Decline', decide(x, false), 'danger')));
+  })));
+}
+
+// ===================== The stall manager's staff list =====================
+async function allocatorStaff() {
+  const rows = await staffList(), q = inp({ placeholder: 'Search name, code or mobile' }), out = h('div');
+  const draw = () => { const s = q.value.trim().toLowerCase(); out.replaceChildren(table(rows.filter(w => !s || [nameOf(w), w.username, w.mobile, w.employee_code].some(v => String(v || '').toLowerCase().includes(s))), [['Name', w => h('b', null, nameOf(w))], ['Role', w => ROLES[w.role]], ['Mobile', w => (w.mobile ? h('a', { href: 'tel:' + w.mobile }, w.mobile) : '')], ['Stalls they know', w => w.location_names.join(', ')]], { empty: 'Nobody found' })); };
+  q.addEventListener('input', draw); draw();
+  return h('div', null, panel(null, q), out);
+}
+
+// ===================== Reports =====================
+const PRESENCE = { present: 'Present', on_duty: 'On duty', absent: 'Absent', absent_not_closed: 'Absent, not closed', not_yet: 'Not yet' };
+const period = r => (r.from === r.to ? fmtDay(r.from) : `${fmtDay(r.from)} to ${fmtDay(r.to)}`);
+const paper = (title, r, ...kids) => h('section', null, h('div', { class: 'top' }, h('div', null, h('h1', null, 'BBT Tirupati'), h('b', null, title)), h('div', null, h('p', null, h('b', null, period(r))))), ...kids);
+const paperTable = (heads, rows) => h('table', null, cells('th', heads), rows.map(r => cells('td', r)));
+const paperKv = list => h('table', null, h('tr', null, list.map(([k]) => h('th', null, k))), h('tr', null, list.map(([, v]) => h('td', null, h('b', null, v)))));
+
+/** From / To with quick choices; load(from, to) draws below. */
+function periodPage(p, load, { start = istDay(), extra } = {}) {
+  const from = inp({ type: 'date', value: p.get('from') || start, max: istDay() }), to = inp({ type: 'date', value: p.get('to') || istDay(), max: istDay() }), out = h('div', null, spinner());
+  let turn = 0;
+  const show = async () => {
+    const me = ++turn;
+    out.replaceChildren(spinner());
+    try { if (from.value > to.value) throw new Error('"From" is after "To"'); const n = await load(from.value, to.value); if (me === turn) out.replaceChildren(n); } catch (e) { if (me === turn) out.replaceChildren(h('div', { class: 'empty' }, e.message)); }
+  };
+  const quick = (l, f, t) => btn(l, () => { from.value = f; to.value = t; show(); }, 'ghost sm');
+  extra?.addEventListener('change', show); show();
+  return h('div', null, panel(null, h('div', { class: 'row' }, field('From', from), field('To', to), extra ? field('Stall', extra) : null, btn('Show', show)), h('div', { class: 'actions' }, quick('Today', istDay(), istDay()), quick('Yesterday', istDay(-1), istDay(-1)), quick('7 days', istDay(-6), istDay()), quick('This month', istMonth() + '-01', istDay()))), out);
+}
+const stallChoice = async p => sel([['', 'All stalls'], ...(await locations()).filter(l => l.kind === 'stall').map(l => [l.id, l.name])], p.get('location') || '');
+
+async function stallReport(p) {
+  const loc = await stallChoice(p);
+  return periodPage(p, async (from, to) => {
+    const r = await api(`reports/stall-days?from=${from}&to=${to}${loc.value ? '&locationId=' + loc.value : ''}`), t = r.totals;
+    const photo = (id, label) => (id ? h('div', { class: 'shot', onclick: () => openDrawer(label, h('div', { class: 'photos' }, authImg('attendance/photo/' + id, label))) }, authImg('attendance/photo/' + id, label), h('small', null, label)) : null);
+    const counted = d => d.closings.filter(c => c.countedCashPaise != null).map(c => { const diff = c.countedCashPaise - c.expectedCashPaise; return h('p', { class: 'small', style: diff ? 'color:var(--bad)' : 'color:var(--ok)' }, `Cash counted by ${c.closedBy || 'the system'}: ${rs(c.countedCashPaise)}${diff ? ` (${diff > 0 ? '+' : '−'}${rs(Math.abs(diff))})` : ', matches'}`); });
+    return h('div', null, h('div', { class: 'kpis' }, kpi('Sales', rs(t.netPaise), plural(t.sales, 'bill'), 'good'), kpi('Cash', rs(t.cashPaise)), kpi('UPI', rs(t.upiPaise)), kpi('Books sold', n0(t.booksSold), t.freeBooks ? `+ ${t.freeBooks} free` : null), kpi('Books given to stalls', n0(t.booksGiven)), kpi('Returns', rs(t.refundPaise))),
+      r.days.length ? h('div', { class: 'actions', style: 'margin:0 0 14px' }, btn('Print or save as PDF', () => printStalls(r), 'primary')) : h('div', { class: 'empty' }, 'Nothing happened at the stalls in this period'),
+      r.days.map(d => panel(`${d.locationName} · ${fmtDay(d.day)}`, h('div', { class: 'kpis' }, kpi('Sales', rs(d.netPaise), `cash ${rs(d.cashPaise)} · UPI ${rs(d.upiPaise)}`), kpi('Books sold', n0(d.booksSold), plural(d.sales, 'bill')), kpi('Books given', n0(d.booksGiven), d.booksTakenBack ? `${d.booksTakenBack} taken back` : null), kpi('Books left', n0(d.stockEnd))),
+        table(d.people, [['In charge', w => h('b', null, w.name)], ['Attendance', w => statusPill(w.status)], ['In', w => time(w.checkinAt)], ['Out', w => time(w.checkoutAt)], ['Worked', w => (w.workedMinutes ? minutesText(w.workedMinutes) + (w.extraMinutes ? ` (${minutesText(w.extraMinutes)} extra)` : '') : '')], ['Books', w => n0(w.books), 'num'], ['Sales', w => rs(w.salesPaise), 'num'], ['Photos', w => h('div', { class: 'shots' }, photo(w.checkinPhotoId, 'Opening'), photo(w.checkoutPhotoId, 'Closing'))]], { empty: 'Nobody was allocated' }), counted(d))),
+      r.books ? panel('Books at this stall', table(r.books, [['Book', b => b.title], ['Language', b => b.language], ['Given', b => n0(b.given), 'num'], ['Sold', b => n0(b.sold), 'num'], ['Left', b => n0(b.left), 'num']])) : r.days.length ? h('p', { class: 'muted' }, 'Choose one stall and one day to see each book: given, sold and left.') : null);
+  }, { extra: loc });
+}
+function printStalls(r) {
+  const make = async () => {
+    const ids = [...new Set(r.days.flatMap(d => d.people.flatMap(w => [w.checkinPhotoId, w.checkoutPhotoId])).filter(Boolean))].slice(0, 80), pics = {};
+    for (let i = 0; i < ids.length; i += 6) await Promise.all(ids.slice(i, i + 6).map(async id => { try { pics[id] = URL.createObjectURL(await api('attendance/photo/' + id, undefined, { blob: true })); } catch { /* the report goes on without this photo */ } }));
+    const shot = (id, label) => (pics[id] ? h('div', { class: 'shot' }, h('img', { src: pics[id] }), h('small', null, label)) : null), t = r.totals;
+    return [paper('Stall report', r, paperKv([['Sales', rs(t.netPaise)], ['Cash', rs(t.cashPaise)], ['UPI', rs(t.upiPaise)], ['Books sold', n0(t.booksSold)], ['Books given', n0(t.booksGiven)]]),
+      r.days.map(d => h('div', { class: 'keep' }, h('h2', null, `${d.locationName} · ${fmtDay(d.day)}`), h('p', null, `Sales ${rs(d.netPaise)} (cash ${rs(d.cashPaise)}, UPI ${rs(d.upiPaise)}) · ${plural(d.booksSold, 'book')} sold in ${plural(d.sales, 'bill')} · ${n0(d.booksGiven)} given · ${n0(d.stockEnd)} left`),
+        d.people.length ? paperTable([['In charge'], ['Attendance'], ['In'], ['Out'], ['Worked'], ['Books', 1], ['Sales', 1]], d.people.map(w => [[w.name], [PRESENCE[w.status]], [time(w.checkinAt)], [time(w.checkoutAt)], [w.workedMinutes ? minutesText(w.workedMinutes) + (w.extraMinutes ? ` (${minutesText(w.extraMinutes)} extra)` : '') : '—'], [n0(w.books), 1], [rs(w.salesPaise), 1]])) : h('p', null, 'Nobody was allocated'),
+        h('div', { class: 'shots' }, d.people.flatMap(w => [shot(w.checkinPhotoId, 'Open: ' + w.name), shot(w.checkoutPhotoId, 'Close: ' + w.name)])),
+        d.closings.filter(c => c.countedCashPaise != null).map(c => h('p', null, `Cash counted by ${c.closedBy || 'the system'}: ${rs(c.countedCashPaise)}, expected ${rs(c.expectedCashPaise)}`)))),
+      r.books ? [h('h2', null, 'Books at the stall'), paperTable([['Book'], ['Given', 1], ['Sold', 1], ['Left', 1]], r.books.map(b => [[`${b.title} (${b.language})`], [n0(b.given), 1], [n0(b.sold), 1], [n0(b.left), 1]]))] : null)];
+  };
+  printPages('Stall report ' + period(r), make());
+}
+
+async function staffReport(p) {
+  return periodPage(p, async (from, to) => {
+    const r = await api(`reports/staff?from=${from}&to=${to}`), rows = [...r.rows].sort((a, b) => b.salesPaise - a.salesPaise);
+    return table(rows, [['Name', w => h('b', null, w.name)], ['Role', w => ROLES[w.role] || w.role], ['Present', w => w.daysPresent, 'num'], ['Absent', w => w.daysAbsent, 'num'], ['Worked', w => minutesText(w.workedMinutes)], ['Extra', w => (w.extraMinutes ? minutesText(w.extraMinutes) : '')], ['Books', w => n0(w.books), 'num'], ['Sales', w => rs(w.salesPaise), 'num'], ['Incentive', w => rs(w.incentivePaise), 'num'], ['Incentive till now', w => rs(w.incentiveTillNowPaise), 'num']],
+      { onRow: w => staffReportDrawer(w.staffId, from, to), empty: 'No staff yet' });
+  }, { start: istMonth() + '-01' });
+}
+function staffReportDrawer(id, from, to) {
+  wideNext = true;
+  drawerLoad('Staff report', async () => {
+    const r = await api(`reports/staff/${id}?from=${from}&to=${to}`), t = r.totals, days = [...r.days].sort((a, b) => a.day.localeCompare(b.day)), busy = [...days].reverse().filter(d => d.shifts.length || d.books || d.salesPaise);
+    $('drawerTitle').textContent = `${r.staff.name} · ${period(r)}`;
+    return h('div', null, h('div', { class: 'actions', style: 'margin:0 0 14px' }, btn('Print or save as PDF', () => printStaff(r, days), 'primary'), isAdmin() ? btn('Open profile', () => staffDrawer(id), 'ghost') : null),
+      h('div', { class: 'kpis' }, kpi('Present', plural(t.daysPresent, 'day'), null, 'good'), kpi('Absent', plural(t.daysAbsent, 'day'), null, t.daysAbsent ? 'alert' : ''), kpi('Time worked', minutesText(t.workedMinutes), t.extraMinutes ? `${minutesText(t.extraMinutes)} extra` : null), kpi('Sales', rs(t.salesPaise), plural(t.sales, 'bill')), kpi('Books sold', n0(t.books)), kpi('Incentive', rs(t.incentivePaise), 'in this period'), kpi('Incentive till now', rs(t.incentiveTillNowPaise))),
+      days.length > 1 ? panel('Sales by day', dayBars(days)) : null,
+      panel('Day by day', table(busy, [['Day', d => fmtDay(d.day)], ['Stall', d => d.shifts.map(s => s.locationName).join(', ')], ['Attendance', d => h('span', null, d.shifts.map(s => statusPill(s.status)))], ['In', d => d.shifts.map(s => time(s.checkinAt)).join(', ')], ['Out', d => d.shifts.map(s => time(s.checkoutAt)).join(', ')], ['Books', d => n0(d.books), 'num'], ['Sales', d => rs(d.salesPaise), 'num'], ['Incentive', d => rs(d.incentivePaise), 'num']], { empty: 'No shifts or sales in this period' })),
+      r.books.length ? panel('Books sold', table(r.books, [['Book', b => b.title], ['Language', b => b.language], ['Books', b => n0(b.quantity), 'num'], ['Amount', b => rs(b.paise), 'num']])) : null);
+  });
+}
+function printStaff(r, days) {
+  const t = r.totals, max = Math.max(1, ...days.map(d => d.salesPaise)), busy = days.filter(d => d.shifts.length || d.books || d.salesPaise);
+  printPages(`${r.staff.name} ${period(r)}`, [paper(r.staff.name, r, h('p', null, [ROLES[r.staff.role], r.staff.employeeCode, r.staff.mobile].filter(Boolean).join(' · ')),
+    paperKv([['Days present', t.daysPresent], ['Days absent', t.daysAbsent], ['Time worked', minutesText(t.workedMinutes)], ['Extra time', minutesText(t.extraMinutes)]]), paperKv([['Sales', rs(t.salesPaise)], ['Books sold', n0(t.books)], ['Incentive', rs(t.incentivePaise)], ['Incentive till now', rs(t.incentiveTillNowPaise)]]),
+    days.length > 1 ? [h('h2', null, 'Sales by day'), h('div', { class: 'graph' }, days.map(d => h('i', { style: `height:${Math.max(1, (d.salesPaise / max) * 100)}%` })))] : null,
+    busy.length ? [h('h2', null, 'Day by day'), paperTable([['Day'], ['Stall'], ['Attendance'], ['In'], ['Out'], ['Books', 1], ['Sales', 1], ['Incentive', 1]], busy.map(d => [[fmtDay(d.day)], [d.shifts.map(s => s.locationName).join(', ')], [d.shifts.map(s => PRESENCE[s.status]).join(', ')], [d.shifts.map(s => time(s.checkinAt)).join(', ')], [d.shifts.map(s => time(s.checkoutAt)).join(', ')], [n0(d.books), 1], [rs(d.salesPaise), 1], [rs(d.incentivePaise), 1]]))] : null,
+    r.books.length ? [h('h2', null, 'Books sold'), paperTable([['Book'], ['Books', 1], ['Amount', 1]], r.books.map(b => [[`${b.title} (${b.language})`], [n0(b.quantity), 1], [rs(b.paise), 1]]))] : null)]);
+}
+
+const BOOK_ORDERS = { most: ['Most sold first', (a, b) => b.sold - a.sold || b.salesPaise - a.salesPaise], least: ['Least sold first', (a, b) => a.sold - b.sold || b.godownQty - a.godownQty], godown: ['Most in godown first', (a, b) => b.godownQty - a.godownQty], name: ['By name', (a, b) => a.title.localeCompare(b.title)] };
+async function bookReport(p) {
+  const loc = await stallChoice(p);
+  return periodPage(p, async (from, to) => {
+    const r = await api(`reports/books?from=${from}&to=${to}${loc.value ? '&locationId=' + loc.value : ''}`);
+    const order = sel(Object.entries(BOOK_ORDERS).map(([k, v]) => [k, v[0]])), only = h('input', { type: 'checkbox' }), q = inp({ placeholder: 'Search title, SKU or language' }), out = h('div');
+    let rows = [];
+    const sum = k => rows.reduce((n, b) => n + b[k], 0);
+    const draw = () => {
+      const s = q.value.trim().toLowerCase();
+      rows = r.rows.filter(b => (!only.checked || b.godownQty > 0) && (!s || [b.title, b.sku, b.language].some(v => String(v || '').toLowerCase().includes(s)))).sort(BOOK_ORDERS[order.value][1]);
+      out.replaceChildren(h('div', { class: 'kpis' }, kpi('Books sold', n0(sum('sold')), null, 'good'), kpi('Sales', rs(sum('salesPaise'))), kpi('Titles', n0(rows.length)), kpi('In godown', n0(sum('godownQty'))), kpi('At stalls', n0(sum('stallQty')))),
+        table(rows, [['Title', b => h('b', null, b.title)], ['Language', b => b.language], ['SKU', b => b.sku], ['Sold', b => n0(b.sold), 'num'], ['Sales', b => rs(b.salesPaise), 'num'], ['In godown', b => n0(b.godownQty), 'num'], ['At stalls', b => n0(b.stallQty), 'num']], { empty: 'No book found' }));
+    };
+    for (const e of [order, only, q]) e.addEventListener('input', draw);
+    draw();
+    return h('div', null, panel(null, h('div', { class: 'row' }, h('div', { class: 'grow' }, q), order, h('label', { class: 'chk' }, only, 'Only books in godown'), btn('Print or save as PDF', () => printPages('Book report ' + period(r), [paper('Book report', r, h('p', null, `${loc.selectedOptions[0].textContent} · ${BOOK_ORDERS[order.value][0]}`),
+      paperKv([['Books sold', n0(sum('sold'))], ['Sales', rs(sum('salesPaise'))], ['In godown', n0(sum('godownQty'))], ['At stalls', n0(sum('stallQty'))]]), paperTable([['#'], ['Book'], ['Sold', 1], ['Sales', 1], ['Godown', 1], ['Stalls', 1]], rows.map((b, i) => [[i + 1], [`${b.title} (${b.language})`], [n0(b.sold), 1], [rs(b.salesPaise), 1], [n0(b.godownQty), 1], [n0(b.stallQty), 1]])))]), 'primary'))), out);
+  }, { extra: loc });
+}
+
+// ===================== My password =====================
+function passwordPanel() {
+  const f = { next: inp({ type: 'password', autocomplete: 'new-password' }), again: inp({ type: 'password', autocomplete: 'new-password' }), now: inp({ type: 'password', autocomplete: 'current-password' }) };
+  return panel('Password', h('div', { class: 'cols3' }, field('New password (8 or more)', f.next), field('New password again', f.again), field('Current password', f.now)),
+    h('p', { class: 'muted small' }, 'Forgot the current one, or never had one? Sign out, log in with the WhatsApp code, and leave it empty.'),
+    h('div', { class: 'actions' }, btn('Change password', async e => {
+      if (f.next.value.length < 8) return toast('The new password needs 8 or more characters', true);
+      if (f.next.value !== f.again.value) return toast('The two new passwords are not the same', true);
+      if (await run(e.target, () => mutate('me/profile', { newPassword: f.next.value, currentPassword: f.now.value || undefined }), 'Password changed. Other devices have to log in again')) for (const i of Object.values(f)) i.value = '';
+    }, 'primary')));
+}
+
+// ===================== Installing on a computer =====================
+if ('serviceWorker' in navigator) navigator.serviceWorker.register('/admin/sw.js', { scope: '/admin/' }).catch(() => {});
+let installAsk = null;
+const installButtons = () => document.querySelectorAll('.installApp');
+addEventListener('beforeinstallprompt', e => { e.preventDefault(); installAsk = e; installButtons().forEach(b => (b.hidden = false)); });
+addEventListener('appinstalled', () => { installAsk = null; installButtons().forEach(b => (b.hidden = true)); toast('Installed. Open "BBT Admin" from your apps'); });
+installButtons().forEach(b => (b.onclick = () => { installAsk?.prompt(); }));

@@ -41,11 +41,11 @@ export function otpEnabled(): boolean {
 }
 
 /** Creates the 12-hour session and the reply both kinds of login return. */
-export async function startSession(r: any) {
+export async function startSession(r: any, byCode = false) {
   const token = randomBytes(32).toString('hex');
   await pool.query('DELETE FROM sessions WHERE expires_at<now()');
-  await pool.query("INSERT INTO sessions(token_hash,staff_id,expires_at) VALUES($1,$2,now()+interval '12 hours')", [hash(token), r.id]);
-  return { token, id: r.id, role: r.role, username: r.username, displayName: r.display_name || r.username, employeeCode: r.employee_code || null };
+  await pool.query("INSERT INTO sessions(token_hash,staff_id,expires_at,code_login_at) VALUES($1,$2,now()+interval '12 hours',CASE WHEN $3 THEN now() END)", [hash(token), r.id, byCode]);
+  return { token, id: r.id, role: r.full_access ? 'super_admin' : r.role, realRole: r.role, username: r.username, displayName: r.display_name || r.username, employeeCode: r.employee_code || null };
 }
 
 /** Sends an approved WhatsApp template (language en). [button] fills the link of its one button. Throws with Exotel's reason. */
@@ -137,6 +137,6 @@ export class LoginOtpApi {
     const staffId = await useCode('login', mobile, code);
     const s = (await pool.query('SELECT * FROM staff WHERE id=$1 AND active', [staffId])).rows[0];
     if (!s) throw new HttpException('This account is switched off', 403);
-    return startSession(s);
+    return startSession(s, true);
   }
 }

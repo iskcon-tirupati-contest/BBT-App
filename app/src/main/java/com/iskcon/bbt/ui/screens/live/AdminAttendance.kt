@@ -173,7 +173,7 @@ private fun clockWarning(o: JSONObject?): String? {
 }
 
 @Composable
-private fun Thumb(session: LiveSession, photoId: String?, tag: String, onClick: () -> Unit) {
+internal fun Thumb(session: LiveSession, photoId: String?, tag: String, onClick: () -> Unit) {
     val img = rememberPhoto(session, photoId)
     Box(
         Modifier.size(56.dp).clip(RoundedCornerShape(12.dp)).background(GoldSoft.copy(alpha = 0.35f))
@@ -204,7 +204,7 @@ private fun rememberPhoto(session: LiveSession, photoId: String?): ImageBitmap? 
 }
 
 @Composable
-private fun PhotoViewer(session: LiveSession, r: JSONObject, checkout: Boolean, onClose: () -> Unit) {
+internal fun PhotoViewer(session: LiveSession, r: JSONObject, checkout: Boolean, onClose: () -> Unit) {
     val o = r.optJSONObject(if (checkout) "checkout" else "checkin") ?: return
     val img = rememberPhoto(session, o.optString("photoId"))
     Dialog(onDismissRequest = onClose, properties = DialogProperties(usePlatformDefaultWidth = false)) {

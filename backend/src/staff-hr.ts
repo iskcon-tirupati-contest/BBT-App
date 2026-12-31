@@ -139,6 +139,7 @@ export function mapStaffRow(r: any) {
     employee_code: r.employee_code,
     role: r.role,
     active: r.active,
+    full_access: r.full_access === true,
     incentive_rate_bps: r.incentive_rate_bps ?? null,
     location_ids: r.location_ids || [],
     location_names: r.location_names || [],

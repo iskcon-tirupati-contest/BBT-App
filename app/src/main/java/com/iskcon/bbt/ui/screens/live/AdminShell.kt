@@ -156,6 +156,11 @@ fun AdminShell(
                 session.registrations = list
                 list.firstOrNull { it.optString("id") !in known }?.let { session.message = "New staff registration: ${it.optString("full_name")}. See Staff, Pending approvals" }
             }
+            runCatching { rows(request("/extensions?status=pending", session.token)) }.getOrNull()?.let { list ->
+                val known = session.extensions.map { it.optString("id") }.toSet()
+                session.extensions = list
+                list.firstOrNull { it.optString("id") !in known }?.let { session.message = "${it.optString("staffName")} asks for more time. See Allocate" }
+            }
             val fresh = runCatching { JSONObject(request("/restocks", session.token)) }.getOrNull() ?: continue
             val had = session.restock?.let { keys(it).toSet() }
             session.restock = fresh
@@ -192,7 +197,7 @@ fun AdminShell(
                         session.adminTab == AdminTab.Reports -> 3
                         else -> 4
                     },
-                    waiting = session.restockList("pending").size + session.openTickets.size,
+                    waiting = session.restockList("pending").size + session.openTickets.size + session.extensions.size,
                     joining = session.registrations.size,
                     onSelect = { i ->
                         session.adminTab = when (i) {

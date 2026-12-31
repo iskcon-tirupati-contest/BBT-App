@@ -30,6 +30,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.requiredSize
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
@@ -340,7 +341,8 @@ internal fun RoyalDialog(
         ) {
             Column(Modifier.verticalScroll(rememberScrollState())) {
                 Box(Modifier.fillMaxWidth().background(RoyalNavy)) {
-                    RotatingMandala(Modifier.size(170.dp).align(Alignment.TopEnd).offset(x = 60.dp, y = (-40).dp), alpha = 0.12f)
+                    // In a box of its own, so the drawing does not make the header taller than its text.
+                    Box(Modifier.matchParentSize()) { RotatingMandala(Modifier.align(Alignment.TopEnd).offset(x = 60.dp, y = (-10).dp).requiredSize(170.dp), alpha = 0.12f) }
                     Row(Modifier.padding(18.dp), verticalAlignment = Alignment.CenterVertically) {
                         headerExtra?.let { it(); Spacer(Modifier.width(14.dp)) }
                         Column {

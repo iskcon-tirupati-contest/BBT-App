@@ -18,17 +18,17 @@ import java.io.File
  * Files go to the app cache and are shared with any app (WhatsApp, Gmail, print).
  */
 internal object PurchasePdf {
-    private const val W = 595 // A4 in points
-    private const val H = 842
-    private const val M = 40f
+    internal const val W = 595 // A4 in points
+    internal const val H = 842
+    internal const val M = 40f
 
-    private val title = Paint(Paint.ANTI_ALIAS_FLAG).apply { textSize = 20f; typeface = Typeface.create(Typeface.SERIF, Typeface.BOLD); color = 0xFF14213D.toInt() }
-    private val head = Paint(Paint.ANTI_ALIAS_FLAG).apply { textSize = 10.5f; typeface = Typeface.DEFAULT_BOLD; color = 0xFF14213D.toInt() }
-    private val body = Paint(Paint.ANTI_ALIAS_FLAG).apply { textSize = 10f; color = 0xFF222222.toInt() }
-    private val small = Paint(Paint.ANTI_ALIAS_FLAG).apply { textSize = 8.5f; color = 0xFF666666.toInt() }
-    private val red = Paint(Paint.ANTI_ALIAS_FLAG).apply { textSize = 10f; color = 0xFFB3261E.toInt() }
-    private val rule = Paint().apply { color = 0xFFC9982F.toInt(); strokeWidth = 1.2f }
-    private val thin = Paint().apply { color = 0xFFDDDDDD.toInt(); strokeWidth = 0.6f }
+    internal val title = Paint(Paint.ANTI_ALIAS_FLAG).apply { textSize = 20f; typeface = Typeface.create(Typeface.SERIF, Typeface.BOLD); color = 0xFF14213D.toInt() }
+    internal val head = Paint(Paint.ANTI_ALIAS_FLAG).apply { textSize = 10.5f; typeface = Typeface.DEFAULT_BOLD; color = 0xFF14213D.toInt() }
+    internal val body = Paint(Paint.ANTI_ALIAS_FLAG).apply { textSize = 10f; color = 0xFF222222.toInt() }
+    internal val small = Paint(Paint.ANTI_ALIAS_FLAG).apply { textSize = 8.5f; color = 0xFF666666.toInt() }
+    internal val red = Paint(Paint.ANTI_ALIAS_FLAG).apply { textSize = 10f; color = 0xFFB3261E.toInt() }
+    internal val rule = Paint().apply { color = 0xFFC9982F.toInt(); strokeWidth = 1.2f }
+    internal val thin = Paint().apply { color = 0xFFDDDDDD.toInt(); strokeWidth = 0.6f }
 
     private fun JSONArray?.objects(): List<JSONObject> = if (this == null) emptyList() else (0 until length()).mapNotNull { optJSONObject(it) }
     private fun JSONObject.s(k: String): String = optString(k).takeIf { it.isNotBlank() && it != "null" }.orEmpty()
@@ -36,14 +36,14 @@ internal object PurchasePdf {
     private fun pct(bps: Int): String = if (bps <= 0) "-" else (bps / 100.0).toString().removeSuffix(".0") + "%"
 
     /** Cuts text to fit a column width. */
-    private fun fit(text: String, paint: Paint, width: Float): String {
+    internal fun fit(text: String, paint: Paint, width: Float): String {
         if (paint.measureText(text) <= width) return text
         var t = text
         while (t.isNotEmpty() && paint.measureText("$t…") > width) t = t.dropLast(1)
         return "$t…"
     }
 
-    private class Pager(val doc: PdfDocument, val footer: String) {
+    internal class Pager(val doc: PdfDocument, val footer: String) {
         var page: PdfDocument.Page? = null
         var c: Canvas? = null
         var y = 0f
@@ -64,7 +64,7 @@ internal object PurchasePdf {
         fun need(h: Float, onNewPage: () -> Unit) { if (y + h > H - 60f) { newPage(); onNewPage() } }
     }
 
-    private fun brand(c: Canvas, y0: Float, heading: String, right: String): Float {
+    internal fun brand(c: Canvas, y0: Float, heading: String, right: String): Float {
         var y = y0
         c.drawText("BBT Tirupati", M, y + 14f, small)
         c.drawText(heading, M, y + 36f, title)
@@ -81,7 +81,7 @@ internal object PurchasePdf {
         return y
     }
 
-    private fun right(c: Canvas, text: String, x: Float, y: Float, p: Paint) = c.drawText(text, x - p.measureText(text), y, p)
+    internal fun right(c: Canvas, text: String, x: Float, y: Float, p: Paint) = c.drawText(text, x - p.measureText(text), y, p)
 
     /** The purchase order the supplier receives. Only approved (or later) orders are allowed. */
     fun orderPdf(context: Context, detail: JSONObject): File {

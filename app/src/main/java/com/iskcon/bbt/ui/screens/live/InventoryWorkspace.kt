@@ -44,6 +44,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshots.SnapshotStateList
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import com.iskcon.bbt.ui.theme.Danger
@@ -149,8 +150,10 @@ fun BookLinePicker(
     defaultQty: (BookOption) -> String = { "1" }
 ) {
     var search by remember { mutableStateOf("") }
-    OutlinedTextField(search, { search = it }, label = { Text("Search title / SKU / language") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-    if (search.isNotBlank()) {
+    var focused by remember { mutableStateOf(false) }
+    OutlinedTextField(search, { search = it }, label = { Text("Add a book: title, SKU or language") }, singleLine = true, modifier = Modifier.fillMaxWidth().onFocusChanged { focused = it.isFocused })
+    // Titles are suggested as soon as the field is tapped, before anything is typed.
+    if (search.isNotBlank() || focused) {
         val q = search.trim().lowercase()
         val chosen = lines.map { it.bookId }.toSet()
         val matches = options.asSequence()
@@ -207,7 +210,8 @@ fun InventoryWorkspace(
 ) {
     val sections = InventorySection.values().filter {
         // Stall-only staff never reach this screen; godown keepers get everything except stall-wide tools they can't use.
-        (it != InventorySection.Receive && it != InventorySection.Barcodes) || session.isSuperAdmin || session.isGodownKeeper
+        if (it == InventorySection.Changes) session.isSuperAdmin
+        else (it != InventorySection.Receive && it != InventorySection.Barcodes) || session.isSuperAdmin || session.isGodownKeeper
     }
     Column(Modifier.fillMaxSize()) {
         Row(
@@ -221,11 +225,12 @@ fun InventoryWorkspace(
         // Back from any section returns to Stock first (then the shell takes over).
         androidx.activity.compose.BackHandler(enabled = session.inventorySection != InventorySection.Stock) { session.inventorySection = InventorySection.Stock }
         when (session.inventorySection) {
-            InventorySection.Stock -> AdminStockTab(session = session, onRefresh = { run { refreshAll() } })
+            InventorySection.Stock -> AdminStockTab(session = session, run = run, submit = submit, onRefresh = { run { refreshAll() } })
             InventorySection.Receive -> ReceiveSection(session, run, submit, refreshAll)
             InventorySection.Dispatch -> DispatchSection(session, run, submit, refreshAll)
             InventorySection.Challans -> ChallansSection(session, run, submit, refreshAll)
             InventorySection.Counts -> CountsSection(session, run, submit, refreshAll)
+            InventorySection.Changes -> ChangesSection(session)
             InventorySection.Ledger -> LedgerSection(session, run)
             InventorySection.Barcodes -> BarcodesSection(session, run, submit, refreshAll)
         }
@@ -253,14 +258,22 @@ private fun ReceiveSection(
     var invoice by remember { mutableStateOf("") }
     var notes by remember { mutableStateOf("") }
     val lines = remember { mutableStateListOf<LineDraft>() }
+    var newBook by remember { mutableStateOf(false) }
     ScrollColumn {
         Text("Receive new stock", style = MaterialTheme.typography.headlineSmall)
         Muted("Books arriving at the godown from a supplier or BBT. Adds to godown stock.")
         if (godowns.isEmpty()) { Muted("No godown assigned to you."); return@ScrollColumn }
         LocationChips(godowns, godownId) { godownId = it }
-        OutlinedTextField(supplier, { supplier = it }, label = { Text("Supplier (optional)") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+        SupplierNameField(session, supplier) { supplier = it }
         OutlinedTextField(invoice, { invoice = it }, label = { Text("Invoice / DC number (optional)") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-        BookLinePicker(bookOptionsFromCatalog(session, godownId), lines, capToAvailable = false)
+        val options = remember(session.books, session.stock, godownId) { bookOptionsFromCatalog(session, godownId) }
+        BookLinePicker(options, lines, capToAvailable = false)
+        NewBookLink { newBook = true }
+        if (newBook) NewBookFlow(session, onDismiss = { newBook = false }) { b ->
+            lines.add(LineDraft(b.optString("id"), b.optString("title"), b.optString("language"), null, "1"))
+            session.message = "New book added: ${b.optString("title")}. Set how many came."
+            newBook = false
+        }
         OutlinedTextField(notes, { notes = it }, label = { Text("Notes (optional)") }, modifier = Modifier.fillMaxWidth())
         Button(
             enabled = !session.busy && session.pending.isEmpty() && godownId.isNotEmpty() && lines.isNotEmpty(),

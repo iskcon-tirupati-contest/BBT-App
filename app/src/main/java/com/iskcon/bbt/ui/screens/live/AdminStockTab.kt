@@ -33,6 +33,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import org.json.JSONObject
 import com.iskcon.bbt.ui.theme.Danger
 import com.iskcon.bbt.ui.theme.Ivory
 import com.iskcon.bbt.ui.theme.Navy
@@ -43,6 +44,8 @@ import com.iskcon.bbt.ui.theme.Success
 @Composable
 fun AdminStockTab(
     session: LiveSession,
+    run: (suspend () -> Unit) -> Unit,
+    submit: suspend (String, JSONObject) -> JSONObject,
     onRefresh: () -> Unit
 ) {
     var filterId by rememberSaveable { mutableStateOf("all") }
@@ -60,6 +63,9 @@ fun AdminStockTab(
             ok && (search.isBlank() || listOf("title", "sku", "isbn", "language").any { row.optString(it).contains(search, ignoreCase = true) })
         }.sortedBy { it.optString("title") }
     }
+    // The super admin changes stock here: tap a book for its quantity, or use the buttons when one place is chosen.
+    val chosen = locationById[filterId]?.takeIf { session.isSuperAdmin }
+    var changing by remember { mutableStateOf<JSONObject?>(null) }
     val totalQty = filtered.sumOf { it.optInt("quantity") }
     val totalValue = filtered.sumOf { it.optInt("quantity").toLong() * effectivePricePaise(it) }
 
@@ -80,6 +86,9 @@ fun AdminStockTab(
                 Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     AdminChip("All", filterId == "all") { filterId = "all" }
                     AdminChip("Godown", filterId == "godown") { filterId = "godown" }
+                    session.locations.filter { it.optString("kind") == "godown" }.takeIf { it.size > 1 || session.isSuperAdmin }?.forEach { loc ->
+                        AdminChip(loc.optString("name"), filterId == loc.optString("id")) { filterId = loc.optString("id") }
+                    }
                     session.locations.filter { it.optString("kind") == "stall" }.forEach { loc ->
                         AdminChip(loc.optString("name"), filterId == loc.optString("id")) { filterId = loc.optString("id") }
                     }
@@ -90,12 +99,13 @@ fun AdminStockTab(
                 }
             }
         }
+        if (chosen != null) item { PlaceStockTools(session, chosen, run, submit) }
         if (filtered.isEmpty()) item { RoyalEmpty(Icons.Filled.Inventory, "No stock for this filter") }
         items(filtered, key = { it.optString("location_id") + ":" + it.optString("book_id") }) { row ->
             val loc = locationById[row.optString("location_id")]
             val price = effectivePricePaise(row)
             val qty = row.optInt("quantity")
-            RoyalCard(padding = 12) {
+            RoyalCard(padding = 12, onClick = if (session.isSuperAdmin) ({ session.message = ""; changing = row }) else null) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     BookTile(row.optString("title"), row.optString("language"), 40.dp, dimmed = qty <= 0)
                     Column(Modifier.weight(1f).padding(start = 10.dp)) {
@@ -114,4 +124,5 @@ fun AdminStockTab(
             }
         }
     }
+    changing?.let { row -> QuantityDialog(session, row, run, submit) { changing = null } }
 }

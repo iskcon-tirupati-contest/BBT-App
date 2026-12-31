@@ -17,14 +17,14 @@ import { join } from 'node:path';
 import { DOC_DIR } from './staff-self';
 
 /** Test data is recognised by name (seed script + anything testers add the same way). The dry run lists every match. */
-export const TEST_LOCATION = '^Test ';      // Test Godown, Test Stall A/B/C, Test Stall D…
-export const TEST_USER = '^t_';             // t_seller1, t_extra1…
+export const TEST_LOCATION = '^(Test |TEST (STALL|GODOWN) RZP|P10 Phone Test$|P15 UI Test$)';      // Test Godown, Test Stall A/B/C, Test Stall D…
+export const TEST_USER = '^(t_|p10_|p15_)';             // t_seller1, t_extra1…
 export const TEST_SKU = '^TST-[0-9]+$';     // TST-001…
 
 /** Everything that is history, not setup. Nothing in the setup tables references these. */
 const HISTORY = [
   'sale_return_lines', 'sale_returns', 'sale_payments', 'sale_offer_lines', 'sale_lines', 'razorpay_orders', 'sales',
-  'incentive_allocations', 'shift_closings', 'shift_attendance', 'shift_member_rates', 'shift_members', 'shifts',
+  'incentive_allocations', 'shift_closings', 'shift_extensions', 'shift_attendance', 'shift_member_rates', 'shift_members', 'shifts',
   'daily_closings', 'payslips', 'payroll_runs',
   'stock_tickets', 'restocks', 'inventory_movements', 'transfer_lines', 'transfers', 'goods_receipt_lines', 'goods_receipts',
   'stock_adjustment_lines', 'stock_adjustments', 'stock_count_lines', 'stock_counts',

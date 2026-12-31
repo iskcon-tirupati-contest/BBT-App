@@ -157,7 +157,7 @@ private fun languagesOf(books: List<JSONObject>): List<String> =
         .map { it.key }
 
 /** The book code is internal: new titles get one automatically, in the same style as the imported catalogue. */
-private fun newSku() = "BBT-" + UUID.randomUUID().toString().replace("-", "").take(20)
+internal fun newSku() = "BBT-" + UUID.randomUUID().toString().replace("-", "").take(20)
 
 private fun paiseToRupeesText(p: Int) = if (p > 0) (p / 100.0).toString().removeSuffix(".0") else ""
 
@@ -908,7 +908,7 @@ private fun LanguagePicker(value: String, options: List<String>, onChange: (Stri
  * then name, language, price and an optional barcode. Pops in with a spring.
  */
 @Composable
-private fun AddBookDialog(languages: List<String>, onDismiss: () -> Unit, onSave: (String, String, Int?, String, Bitmap?) -> Unit) {
+internal fun AddBookDialog(languages: List<String>, onDismiss: () -> Unit, askPrice: Boolean = true, problem: String? = null, onSave: (String, String, Int?, String, Bitmap?) -> Unit) {
     val context = LocalContext.current
     var title by remember { mutableStateOf("") }
     var language by remember { mutableStateOf(languages.firstOrNull().orEmpty()) }
@@ -957,7 +957,7 @@ private fun AddBookDialog(languages: List<String>, onDismiss: () -> Unit, onSave
                 Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     RoyalField(title, { title = it }, "Book name")
                     LanguagePicker(language, languages, onChange = { language = it })
-                    RoyalField(price, { v -> price = v.filter { it.isDigit() || it == '.' } }, "Price (₹)", keyboard = KeyboardType.Decimal)
+                    if (askPrice) RoyalField(price, { v -> price = v.filter { it.isDigit() || it == '.' } }, "Price (₹), can be set later", keyboard = KeyboardType.Decimal)
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         RoyalField(barcode, { barcode = it }, "Barcode (optional)", Modifier.weight(1f))
                         Spacer(Modifier.width(8.dp))
@@ -973,7 +973,7 @@ private fun AddBookDialog(languages: List<String>, onDismiss: () -> Unit, onSave
                             contentAlignment = Alignment.Center
                         ) { Icon(Icons.Filled.QrCodeScanner, contentDescription = "Scan barcode", tint = Navy) }
                     }
-                    note?.let { Text(it, color = Danger, style = MaterialTheme.typography.bodySmall) }
+                    (problem ?: note)?.let { Text(it, color = Danger, style = MaterialTheme.typography.bodySmall) }
 
                     Row(Modifier.fillMaxWidth().padding(top = 4.dp), verticalAlignment = Alignment.CenterVertically) {
                         TextButton(onClick = onDismiss) { Text("Cancel", color = Muted2) }

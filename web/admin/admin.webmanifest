@@ -1,0 +1,16 @@
+{
+  "id": "/admin/",
+  "name": "BBT Tirupati Admin",
+  "short_name": "BBT Admin",
+  "description": "Stalls, stock, staff and reports of BBT Tirupati",
+  "start_url": "/admin/",
+  "scope": "/admin/",
+  "display": "standalone",
+  "background_color": "#fbf8f1",
+  "theme_color": "#0a1430",
+  "icons": [
+    { "src": "/admin/icon-192.png", "sizes": "192x192", "type": "image/png" },
+    { "src": "/admin/icon-512.png", "sizes": "512x512", "type": "image/png" },
+    { "src": "/admin/icon-mask.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
+  ]
+}

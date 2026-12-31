@@ -33,7 +33,7 @@ function bps(v: any, label: string): number {
 }
 const reader = (a: Actor) => { if (!['super_admin', 'auditor'].includes(a.role)) throw new ForbiddenException(); };
 const currentMonth = async (q: Q = pool): Promise<string> => (await q.query(`SELECT ${IST_MONTH} AS m`)).rows[0].m;
-const incentiveOf = (excess: bigint, rate: number) => (excess * BigInt(rate) + 5000n) / 10000n;
+export const incentiveOf = (excess: bigint, rate: number) => (excess * BigInt(rate) + 5000n) / 10000n;
 
 export async function payrollSettings(q: Q = pool) {
   const s = (await q.query('SELECT * FROM payroll_settings')).rows[0];
