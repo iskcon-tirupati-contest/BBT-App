@@ -26,6 +26,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Storefront
 import androidx.compose.material.icons.filled.Groups
 import androidx.compose.material.icons.automirrored.filled.MenuBook
+import androidx.compose.material.icons.automirrored.filled.ReceiptLong
 import androidx.compose.material.icons.filled.AccountBalanceWallet
 import androidx.compose.material.icons.filled.BugReport
 import androidx.compose.material.icons.filled.Assessment
@@ -72,6 +73,7 @@ private enum class AdminReport(val label: String, val icon: ImageVector) {
     Stalls("By stall", Icons.Filled.Storefront),
     Staff("By staff", Icons.Filled.Groups),
     Books("By book", Icons.AutoMirrored.Filled.MenuBook),
+    Bills("Bills", Icons.AutoMirrored.Filled.ReceiptLong),
     StockValue("Stock value", Icons.Filled.Inventory),
     LowStock("Low stock", Icons.Filled.TrendingDown),
     Cash("Cash", Icons.Filled.AccountBalanceWallet),
@@ -94,7 +96,7 @@ private fun signedRupees(paise: Long): String = when {
  * results are cached for this visit, so switching back and forth is instant.
  */
 @Composable
-fun AdminReportsTab(session: LiveSession, run: (suspend () -> Unit) -> Unit) {
+fun AdminReportsTab(session: LiveSession, run: (suspend () -> Unit) -> Unit, submit: suspend (String, JSONObject) -> JSONObject, refreshAll: suspend () -> Unit) {
     var report by rememberSaveable { mutableStateOf(AdminReport.Sales) }
     val today = remember { todayIst().toString() }
     var from by rememberSaveable { mutableStateOf(today) }
@@ -103,6 +105,7 @@ fun AdminReportsTab(session: LiveSession, run: (suspend () -> Unit) -> Unit) {
     var threshold by rememberSaveable { mutableStateOf("3") }
     var onlyMismatch by rememberSaveable { mutableStateOf(true) }
     var errorDays by rememberSaveable { mutableIntStateOf(7) }
+    var bill by rememberSaveable { mutableStateOf<String?>(null) }
     var reload by remember { mutableIntStateOf(0) }
     var loading by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf("") }
@@ -117,6 +120,7 @@ fun AdminReportsTab(session: LiveSession, run: (suspend () -> Unit) -> Unit) {
         AdminReport.Stalls -> queryPath("/reports/stall-days", mapOf("from" to from, "to" to to, "locationId" to loc))
         AdminReport.Staff -> queryPath("/reports/staff", mapOf("from" to from, "to" to to))
         AdminReport.Books -> queryPath("/reports/books", mapOf("from" to from, "to" to to, "locationId" to loc))
+        AdminReport.Bills -> "/sales?limit=100"
         AdminReport.StockValue -> "/reports/stock-value"
         AdminReport.LowStock -> queryPath("/reports/low-stock", mapOf("locationId" to loc, "threshold" to threshold.ifBlank { "0" }))
         AdminReport.UpiReview -> "/payments/razorpay/review"
@@ -130,7 +134,7 @@ fun AdminReportsTab(session: LiveSession, run: (suspend () -> Unit) -> Unit) {
         loading = true
         runCatching {
             val raw = request(path, session.token)
-            if (report == AdminReport.UpiReview) JSONObject().put("rows", JSONArray(raw)) else JSONObject(raw)
+            if (report == AdminReport.UpiReview || report == AdminReport.Bills) JSONObject().put("rows", JSONArray(raw)) else JSONObject(raw)
         }.onSuccess { cache[path] = it }.onFailure { error = it.message ?: "Could not load report" }
         loading = false
     }
@@ -145,6 +149,7 @@ fun AdminReportsTab(session: LiveSession, run: (suspend () -> Unit) -> Unit) {
         RoyalCard {
             when (report) {
                 AdminReport.Sales, AdminReport.Cash, AdminReport.Stalls, AdminReport.Staff, AdminReport.Books -> RoyalDateRange(from, to, { f, t -> from = f; to = t }, maxDays = 92)
+                AdminReport.Bills -> Muted("Find any bill to take books back from a customer, or to void it while its shift is open.")
                 AdminReport.StockValue -> Muted("Units at every location, valued at today's standard price.")
                 AdminReport.Errors -> {
                     Muted("Crashes and unexpected errors sent by phones (same bug grouped). Tap one to see the technical details.")
@@ -160,7 +165,7 @@ fun AdminReportsTab(session: LiveSession, run: (suspend () -> Unit) -> Unit) {
                     Muted("Titles sold in the last 30 days, with what the godown can send.")
                 }
             }
-            if (report != AdminReport.StockValue && report != AdminReport.Staff && report != AdminReport.UpiReview && report != AdminReport.Errors) {
+            if (report != AdminReport.Bills && report != AdminReport.StockValue && report != AdminReport.Staff && report != AdminReport.UpiReview && report != AdminReport.Errors) {
                 Spacer(Modifier.height(10.dp))
                 LocationChips(stallFilter, locationId) { locationId = it }
             }
@@ -184,6 +189,7 @@ fun AdminReportsTab(session: LiveSession, run: (suspend () -> Unit) -> Unit) {
                     AdminReport.Stalls -> StallDaysReport(session, r)
                     AdminReport.Staff -> StaffListReport(session, r, from, to)
                     AdminReport.Books -> BooksReport(r, stallFilter.firstOrNull { it.optString("id") == locationId }?.optString("name").orEmpty())
+                    AdminReport.Bills -> BillsReport(session, r.optJSONArray("rows").objects(), bill, { bill = it; if (it == null) reload++ }, run, submit, refreshAll)
                     AdminReport.StockValue -> StockValue(r)
                     AdminReport.LowStock -> LowStock(r)
                     AdminReport.Cash -> CashDifferences(r)

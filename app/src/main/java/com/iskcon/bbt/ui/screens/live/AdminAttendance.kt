@@ -30,6 +30,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
@@ -75,7 +76,7 @@ private val AttAmber = Color(0xFFF2A100)
 private val photoCache = mutableStateMapOf<String, ImageBitmap>()
 
 @Composable
-internal fun AttendanceBoard(session: LiveSession, date: LocalDate, inShift: (String) -> Boolean) {
+internal fun AttendanceBoard(session: LiveSession, date: LocalDate, run: (suspend () -> Unit) -> Unit, submit: suspend (String, JSONObject) -> JSONObject, refreshAll: suspend () -> Unit, inShift: (String) -> Boolean) {
     var data by remember { mutableStateOf<JSONObject?>(null) }
     var error by remember { mutableStateOf("") }
     var reload by remember { mutableIntStateOf(0) }
@@ -101,7 +102,12 @@ internal fun AttendanceBoard(session: LiveSession, date: LocalDate, inShift: (St
         if (data != null && rows.isEmpty()) Text("No one is allocated to this shift.", color = Muted2, modifier = Modifier.padding(8.dp))
         if (data == null && error.isEmpty()) repeat(3) { Box(Modifier.fillMaxWidth().height(84.dp).clip(RoundedCornerShape(16.dp)).shimmer()) }
         rows.groupBy { it.optString("locationName") }.forEach { (stall, people) ->
-            Text(stall, color = Navy, fontWeight = FontWeight.Bold, fontFamily = FontFamily.Serif, style = MaterialTheme.typography.titleSmall, modifier = Modifier.padding(top = 4.dp))
+            Row(Modifier.fillMaxWidth().padding(top = 4.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text(stall, color = Navy, fontWeight = FontWeight.Bold, fontFamily = FontFamily.Serif, style = MaterialTheme.typography.titleSmall, modifier = Modifier.weight(1f))
+                people.distinctBy { it.optString("shiftId") }.forEach { s ->
+                    key(s.optString("shiftId")) { ShiftSwitchPill(session, s, run, submit) { reload++; refreshAll() } }
+                }
+            }
             if (!people.first().optBoolean("stallPinned")) Text("Stall not GPS-pinned yet (More → Stalls → Pin here)", color = AttAmber, style = MaterialTheme.typography.labelSmall)
             people.forEachIndexed { i, r -> AttendanceRow(session, r, Modifier.staggerIn(i.coerceAtMost(8), 40)) { out -> viewing = r to out } }
         }

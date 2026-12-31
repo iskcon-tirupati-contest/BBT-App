@@ -170,3 +170,26 @@ test('a person whose profile is still empty can change their own password', asyn
   await status(post('/auth/login', { username: 'tm_newpw', password: PASS }), 401);
   await status(change({ mobile: '9000000123' }), 400); // the profile itself still needs a name
 });
+
+test('the super admin opens and closes a shift for someone, and only one can be open at a stall', async () => {
+  const stall = (await ok(post('/locations', { name: 'Tm Second Stall', kind: 'stall' }, S.admin))).id;
+  const who = await person('tm_helped', 'seller', [stall]);
+  const make = async (from, to) => (await ok(post('/shifts/allocate', { requestId: rid(), locationId: stall, businessDate: istDay(), startsAt: iso(from), endsAt: iso(to), staffIds: [who] }, S.admin))).shiftId;
+  const first = await make(-30, 30), second = await make(40, 90);
+  await status(post('/shifts/open', { requestId: rid(), shiftId: first }, S.vijay), 403);
+  await ok(post('/shifts/open', { requestId: rid(), shiftId: first }, S.admin));
+  const row = (await db.query('SELECT status, opened_at FROM shifts WHERE id=$1', [first])).rows[0];
+  assert.equal(row.status, 'open');
+  assert.ok(row.opened_at, 'the time of opening is kept');
+  await status(post('/shifts/open', { requestId: rid(), shiftId: second }, S.admin), 409);
+  assert.equal((await ok(get('/attendance/expected/' + first, S.admin))).expectedCashPaise, 0);
+  await ok(post('/shifts/close', { requestId: rid(), shiftId: first, countedCashPaise: 0, declaredUpiPaise: 0, notes: 'Phone dead' }, S.admin));
+  assert.equal((await db.query('SELECT status FROM shifts WHERE id=$1', [first])).rows[0].status, 'closed');
+});
+
+test('book details carry what the online store shows, also before the book has a price', async () => {
+  const id = (await ok(post('/books/create', { requestId: rid(), sku: 'TM-9', title: 'Tm Unpriced', language: 'English', pricePaise: 0 }, S.admin))).book.id;
+  await ok(post('/shop/admin/books', { requestId: rid(), bookId: id, featured: true, description: 'Soon' }, S.admin));
+  const { book } = await ok(get(`/books/${id}/detail`, S.admin));
+  assert.deepEqual([book.shop_featured, book.description], [true, 'Soon']);
+});

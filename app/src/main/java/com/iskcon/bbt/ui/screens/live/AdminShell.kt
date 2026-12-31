@@ -264,7 +264,7 @@ fun AdminShell(
                     )
                     AdminTab.Books -> AdminBooksTab(session = session, run = run, submit = submit, refreshAll = refreshAll)
                     AdminTab.Stalls -> AdminStallsTab(session = session, run = run, submit = submit, refreshAll = refreshAll)
-                    AdminTab.Reports -> AdminReportsTab(session = session, run = run)
+                    AdminTab.Reports -> AdminReportsTab(session = session, run = run, submit = submit, refreshAll = refreshAll)
                     AdminTab.Payroll -> AdminPayrollTab(session = session, run = run, submit = submit)
                     AdminTab.Orders -> AdminOnlineOrdersTab(session = session, run = run, submit = submit)
                     AdminTab.Purchases -> PurchasingWorkspace(session = session, run = run, submit = submit)

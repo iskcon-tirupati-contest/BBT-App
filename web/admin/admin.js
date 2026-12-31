@@ -412,9 +412,27 @@ route('reports', { label: 'Reports', roles: ['super_admin', 'auditor'], render: 
     return h('div', null, panel(null, h('div', { class: 'row' }, field('From', from), field('To', to), h('label', { class: 'chk' }, only, 'Only shifts that do not match'), btn('Show', load))), out);
   },
 }) });
+/** A customer brings books back: part of a bill, refunded from the shift that is open now at the same stall. */
+function returnPanel(s, after) {
+  const lines = s.lines.filter(l => l.quantity > (l.returnedQty || 0)).map(l => ({ l, left: l.quantity - (l.returnedQty || 0), n: inp({ type: 'number', min: 0, max: l.quantity - (l.returnedQty || 0), value: 0, style: 'width:80px' }) }));
+  if (!lines.length) return null;
+  const method = sel([['cash', 'Cash'], ['upi', 'UPI']]), reason = inp({ placeholder: 'Damaged, duplicate, wrong language…' });
+  if (!s.openShift) return panel('Customer return', h('p', { class: 'muted small' }, `Open a shift at ${s.locationName} to take books back: the refund comes from today's money there.`));
+  return panel('Customer return', h('p', { class: 'muted small' }, 'Write how many copies come back. They return to the stock of this stall. Within 30 days of the sale.'),
+    table(lines, [['Book', x => x.l.title], ['Can return', x => x.left, 'num'], ['Coming back', x => x.n, 'num']]),
+    h('div', { class: 'row' }, field('Refund by', method), field('Reason', reason, 'grow'), btn('Take return', async e => {
+      const back = lines.map(x => ({ bookId: x.l.bookId, quantity: Number(x.n.value || 0), left: x.left }));
+      if (back.some(x => !Number.isInteger(x.quantity) || x.quantity < 0 || x.quantity > x.left)) return toast('Check the numbers', true);
+      const send = back.filter(x => x.quantity).map(({ bookId, quantity }) => ({ bookId, quantity }));
+      if (!send.length) return toast('Write how many copies come back', true);
+      if (!reason.value.trim()) return toast('Write a reason', true);
+      if (await run(e.target, () => mutate('returns', { saleId: s.id, shiftId: s.openShift.id, lines: send, refundMethod: method.value, reason: reason.value.trim() }), r => `Return saved. Give back ${rs(r.refundPaise)} by ${r.refundMethod.toUpperCase()}`)) after();
+    }, 'primary')));
+}
 function saleDrawer(id) {
   drawerLoad('Bill', async () => {
-    const s = await api('sales/' + id);
+    const [s, shifts] = await Promise.all([api('sales/' + id), isAdmin() ? api('shifts') : []]);
+    s.openShift = shifts.find(x => x.location_id === s.locationId && x.status === 'open');
     $('drawerTitle').textContent = `Bill #${s.receiptNo || '—'}`;
     const reason = inp({ placeholder: 'Why is this bill being voided?' });
     return h('div', null,
@@ -426,7 +444,8 @@ function saleDrawer(id) {
         s.voidedAt ? [h('dt', null, 'Voided'), h('dd', { style: 'color:var(--bad)' }, `${fmt(s.voidedAt)} · ${s.voidReason}`)] : null,
         s.returnedPaise ? [h('dt', null, 'Returned'), h('dd', null, rs(s.returnedPaise))] : null),
       panel('Books', table(s.lines, [['Title', l => l.title], ['Qty', l => l.quantity, 'num'], ['Price', l => rs(l.pricePaise), 'num'], ['Total', l => rs(l.lineTotalPaise), 'num'], ['Returned', l => l.returnedQty || '', 'num']])),
-      isAdmin() && !s.voidedAt ? panel('Void this bill', h('p', { class: 'muted small' }, 'Only while the shift is open. The books go back to the stall and the money is shown as refunded.'),
+      isAdmin() && !s.voidedAt ? returnPanel(s, () => { saleDrawer(id); reload(); }) : null,
+      isAdmin() && !s.voidedAt && !s.returnedPaise ? panel('Void this bill', h('p', { class: 'muted small' }, 'Only while the shift is open. The books go back to the stall and the money is shown as refunded.'),
         h('div', { class: 'row' }, h('div', { class: 'grow' }, reason), btn('Void bill', async e => { if (!reason.value.trim()) return toast('Write a reason', true); if (!confirm('Void this whole bill?')) return; if (await run(e.target, () => mutate('sales/void', { saleId: id, reason: reason.value.trim() }), 'Bill voided')) saleDrawer(id); }, 'danger'))) : null);
   });
 }
@@ -501,7 +520,7 @@ function bookDrawer(id) {
       const photo = await fileToJpeg(file.files[0]);
       if (await run(null, () => mutate('books/cover', { bookId: id, photo }), 'Cover saved')) after();
     });
-    const featured = h('input', { type: 'checkbox', checked: !!shopBook?.featured }), desc = h('textarea', { rows: 4, value: shopBook?.description || '', placeholder: 'A few lines about this book for the online store' });
+    const featured = h('input', { type: 'checkbox', checked: !!b.shop_featured }), desc = h('textarea', { rows: 4, value: b.description || '', placeholder: 'A few lines about this book for the online store' });
     const admin = isAdmin();
     return h('div', null,
       h('div', { style: 'display:grid;grid-template-columns:160px 1fr;gap:18px;margin-bottom:18px' },

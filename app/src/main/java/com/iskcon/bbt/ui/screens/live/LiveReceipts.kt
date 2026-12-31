@@ -140,7 +140,7 @@ fun ReceiptPaper(text: String) {
  * (choose how many of each book come back, refund by cash or UPI, reason).
  */
 @Composable
-fun ReturnsSection(session: LiveSession, run: (suspend () -> Unit) -> Unit, submit: suspend (String, JSONObject) -> JSONObject, refreshAll: suspend () -> Unit) {
+fun ReturnsSection(session: LiveSession, run: (suspend () -> Unit) -> Unit, submit: suspend (String, JSONObject) -> JSONObject, refreshAll: suspend () -> Unit, startWith: String? = null) {
     var number by remember { mutableStateOf("") }
     var sale by remember { mutableStateOf<JSONObject?>(null) }
     val back = remember { mutableStateMapOf<String, Int>() }
@@ -152,8 +152,9 @@ fun ReturnsSection(session: LiveSession, run: (suspend () -> Unit) -> Unit, subm
         back.clear(); reason = ""; method = "cash"
     }
 
-    Muted("Customer returning books? Enter the number on their receipt (for example BBT-000123 or 123).")
-    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+    LaunchedEffect(startWith) { if (startWith != null) load(startWith) }
+    if (startWith == null) Muted("Customer returning books? Enter the number on their receipt (for example BBT-000123 or 123).")
+    if (startWith == null) Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         OutlinedTextField(number, { number = it.take(20) }, label = { Text("Receipt number") }, singleLine = true,
             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Ascii), modifier = Modifier.weight(1f))
         Button(enabled = number.isNotBlank() && !session.busy, onClick = { load(number) }) { Text("Find") }
@@ -190,8 +191,9 @@ fun ReturnsSection(session: LiveSession, run: (suspend () -> Unit) -> Unit, subm
                 RoyalChip("UPI", method == "upi") { method = "upi" }
             }
             OutlinedTextField(reason, { reason = it.take(500) }, label = { Text("Reason (damaged, duplicate, wrong language…)") }, modifier = Modifier.fillMaxWidth())
-            val shift = session.openShift
-            if (shift == null) Text("Open a shift at this stall to take a return (the refund comes from today's money).", color = Danger)
+            // The money comes out of the shift that is open now at the stall where the book was sold.
+            val shift = session.shifts.firstOrNull { it.optString("location_id") == s.optString("locationId") && it.optString("status") == "open" }
+            if (shift == null) Text("Open a shift at ${s.optString("locationName")} to take a return (the refund comes from today's money).", color = Danger)
             SaffronButton(
                 "Refund ${formatRupees(refund)}", enabled = refund > 0 && reason.isNotBlank() && shift != null && !session.busy && session.pending.isEmpty(),
                 onClick = {
@@ -201,13 +203,14 @@ fun ReturnsSection(session: LiveSession, run: (suspend () -> Unit) -> Unit, subm
                         .put("lines", ln).put("refundMethod", method).put("reason", reason.trim())
                     run {
                         val r = submit("/returns", body)
-                        session.message = "Return recorded. Give back ${formatRupees(r.optLong("refundPaise"))} by ${r.optString("refundMethod").uppercase()}."
                         refreshAll()
                         sale = JSONObject(request("/sales/${s.optString("id")}/receipt", session.token))
                         back.clear(); reason = ""
+                        session.message = "Return recorded. Give back ${formatRupees(r.optLong("refundPaise"))} by ${r.optString("refundMethod").uppercase()}."
                     }
                 }, icon = null
             )
+            if (session.isSuperAdmin) VoidBill(session, s, run, submit) { refreshAll(); sale = JSONObject(request("/sales/${s.optString("id")}/receipt", session.token)) }
             if (s.has("text")) {
                 var show by remember { mutableStateOf(false) }
                 OutlinedButton(onClick = { show = !show }) { Text(if (show) "Hide receipt" else "Show receipt") }

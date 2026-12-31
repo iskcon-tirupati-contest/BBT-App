@@ -112,7 +112,7 @@ function stallAllocDrawer(d, stallId, past) {
 
 route('allocate', { label: 'Allocate', title: 'Allocate staff', roles: ['super_admin', 'auditor', 'allocation_manager'], render: params => {
   if (params.get('day')) A.day = params.get('day');
-  return tabbed(params, [['stalls', 'Stalls'], ['staff', 'Staff'], ['summary', 'Summary'], ...(S.me.role === 'allocation_manager' ? [] : [['attendance', 'Attendance'], ['restock', 'Restock'], ['roster', 'Shift list'], ['incentives', 'Incentives']])], {
+  return tabbed(params, [['stalls', 'Stalls'], ['staff', 'Staff'], ['summary', 'Summary'], ...(S.me.role === 'allocation_manager' ? [] : [['attendance', 'Attendance'], ['restock', 'Restock'], ['roster', 'Shift list']])], {
     stalls: () => allocateFrame((d, tiles, _free, past) => (tiles.length ? h('div', { class: 'stallGrid' }, tiles.map(t => h('button', { type: 'button', class: 'stallTile ' + (t.members.length ? 'ok' : 'empty_'), onclick: () => stallAllocDrawer(d, t.id, past) },
       h('b', null, t.name), t.shift?.status === 'open' ? pill('live', 'ok') : t.members.length ? pill(plural(t.members.length, 'person', 'people'), 'info') : pill('unallocated', 'bad'),
       h('small', null, t.members.length ? t.members.map(d.label).join(', ') : 'Nobody yet')))) : h('div', { class: 'empty' }, 'No active stalls yet. Add them under Stalls.'))),
@@ -129,7 +129,6 @@ route('allocate', { label: 'Allocate', title: 'Allocate staff', roles: ['super_a
       const rows = d.shifts.filter(s => shiftDay(s) === A.day);
       return h('div', null, h('p', { class: 'muted' }, 'Every shift of the day, also cancelled ones. Open one to change its staff, or to open or close it for a stall that cannot.'), table(rows, [['Stall', s => h('b', null, s.location_name)], ['Time', s => `${time(s.starts_at)} – ${time(s.ends_at)}`], ['Status', s => statusPill(s.status)], ['Staff', s => (s.member_names || []).join(', ')]], { onRow: shiftDrawer, empty: 'No shifts on this day' }));
     }, { shiftCards: false, strip: false }),
-    incentives: () => shiftIncentives(),
   });
 } });
 
@@ -149,7 +148,7 @@ async function attendanceBoard() {
     empty: 'No shifts in this part of the day' }));
 }
 
-// ===================== Shift list and incentives =====================
+// ===================== Shift list =====================
 function shiftDrawer(s) {
   drawerLoad(`${s.location_name} · ${fmtDay(shiftDay(s))}`, async () => {
     const workers = (await staffList()).filter(w => w.active && ['seller', 'stall_manager'].includes(w.role) && w.location_ids.includes(s.location_id));
@@ -163,20 +162,8 @@ function shiftDrawer(s) {
       s.status === 'scheduled' && admin ? panel('Open the shift', h('p', { class: 'muted small' }, 'Normally staff open their own shift with a photo at the stall. Use this only if needed.'), btn('Open shift now', async e => { if (await run(e.target, () => mutate('shifts/open', { shiftId: s.id }), 'Shift opened')) after(); }, 'primary')) : null,
       s.status === 'open' && admin ? panel('Close the shift', exp ? h('p', null, `Expected: cash ${rs(exp.expectedCashPaise)} · UPI ${rs(exp.expectedUpiPaise)}`) : null,
         h('div', { class: 'row' }, field('Cash counted (₹)', cash), field('UPI shown on phone (₹)', upi), field('Notes', notes, 'grow')),
-        h('div', { class: 'actions' }, btn('Close shift', async e => { if (await run(e.target, async () => mutate('shifts/close', { shiftId: s.id, countedCashPaise: toPaise(cash.value, true), declaredUpiPaise: toPaise(upi.value, true), notes: notes.value.trim() || undefined }), 'Shift closed')) after(); }, 'danger'))) : null,
-      s.status === 'closed' && admin ? panel('Incentives', btn('Approve incentives for this shift', async e => { if (await run(e.target, () => mutate('incentives/approve', { shiftId: s.id }), r => `Approved ${r.approved}`)) after(); }, 'primary')) : null);
+        h('div', { class: 'actions' }, btn('Close shift', async e => { if (await run(e.target, async () => mutate('shifts/close', { shiftId: s.id, countedCashPaise: toPaise(cash.value, true), declaredUpiPaise: toPaise(upi.value, true), notes: notes.value.trim() || undefined }), 'Shift closed')) after(); }, 'danger'))) : null);
   });
-}
-async function shiftIncentives() {
-  const [rows, locs, staff] = await Promise.all([api('incentives'), locations(), staffList()]);
-  const rate = inp({ inputmode: 'decimal', placeholder: 'e.g. 4' }), from = inp({ type: 'date', value: istDay() });
-  const who = id => { const s = staff.find(x => x.id === id); return s ? nameOf(s) : '—'; };
-  return h('div', null, isAdmin() ? panel('Default incentive rate for new shifts', h('div', { class: 'row' }, field('Rate %', rate), field('From', from), btn('Set rate', async e => {
-    const n = Number(rate.value);
-    if (!rate.value.trim() || !(n >= 0 && n <= 100)) return toast('Type a rate from 0 to 100', true);
-    await run(e.target, () => mutate('incentive-rules', { rateBps: Math.round(n * 100), effectiveFrom: from.value }), 'Rate saved');
-  }, 'primary'))) : null,
-  table(rows.slice(0, 300), [['Day', r => fmtDay(r.business_date)], ['Stall', r => locName(locs, r.location_id)], ['Staff', r => who(r.staff_id)], ['Sales credit', r => rs(r.sales_credit_paise), 'num'], ['Incentive', r => rs(r.incentive_paise), 'num'], ['', r => (r.approved_at ? pill('approved', 'ok') : pill('to approve', 'warn'))]], { empty: 'No closed shifts yet' }));
 }
 
 // ===================== Restock and tickets =====================

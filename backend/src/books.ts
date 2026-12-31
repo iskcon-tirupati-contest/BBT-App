@@ -31,7 +31,7 @@ export class BooksApi {
     const a = await auth(h);
     if (!['super_admin', 'auditor'].includes(a.role)) throw new ForbiddenException();
     const id = uuid(raw);
-    const book = (await pool.query(`SELECT b.id, b.sku, b.isbn, b.title, b.language, b.edition, b.active, b.cover_id, b.max_price_paise, b.offer_item, b.price_paise AS book_price_paise,
+    const book = (await pool.query(`SELECT b.id, b.sku, b.isbn, b.title, b.language, b.edition, b.active, b.cover_id, b.max_price_paise, b.offer_item, b.shop_featured, b.description, b.price_paise AS book_price_paise,
         coalesce((SELECT pp.price_paise FROM product_prices pp JOIN price_lists pl ON pl.id=pp.price_list_id
           WHERE pp.book_id=b.id AND pl.name='STANDARD' AND pl.active AND pp.effective_from<=${IST_TODAY} ORDER BY pp.effective_from DESC LIMIT 1), b.price_paise) AS effective_price_paise
       FROM books b WHERE b.id=$1`, [id])).rows[0];

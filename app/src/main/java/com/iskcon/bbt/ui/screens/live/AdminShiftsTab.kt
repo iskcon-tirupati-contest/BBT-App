@@ -300,7 +300,7 @@ fun AdminShiftsTab(
                     RestockBoard(session, run, submit, refreshAll) { packing = it }
                 }
                 AllocView.Attendance -> item(span = { GridItemSpan(maxLineSpan) }) {
-                    AttendanceBoard(session, selectedDate) { iso -> runCatching { (istHour(iso) < 14) == (dayShift == DayShift.Morning) }.getOrDefault(true) }
+                    AttendanceBoard(session, selectedDate, run, submit, refreshAll) { iso -> runCatching { (istHour(iso) < 14) == (dayShift == DayShift.Morning) }.getOrDefault(true) }
                 }
             }
 

@@ -618,6 +618,11 @@ private fun BookEditor(
     val currentOffer = book.optBoolean("offer_item")
     var maxRupees by remember(d) { mutableStateOf(paiseToRupeesText(currentMax)) }
     var offerItem by remember(d) { mutableStateOf(currentOffer) }
+    val currentFeatured = book.optBoolean("shop_featured")
+    val currentAbout = book.optString("description").takeIf { it != "null" }.orEmpty()
+    var featured by remember(d) { mutableStateOf(currentFeatured) }
+    var about by remember(d) { mutableStateOf(currentAbout) }
+    val storeChanged = featured != currentFeatured || about.trim() != currentAbout.trim()
     var priceFrom by remember(d) { mutableStateOf(today.toString()) }
     var scan by remember { mutableStateOf("") }
     var confirmOff by remember { mutableStateOf(false) }
@@ -632,7 +637,7 @@ private fun BookEditor(
     val detailsChanged = title.trim() != book.optString("title") || language.trim() != book.optString("language")
     val priceChanged = paise != null && paise >= 1 && paise != currentPrice
     val valid = title.isNotBlank() && language.isNotBlank() && (rupees.isBlank() || (paise != null && paise >= 1)) && maxOk
-    val dirty = detailsChanged || priceChanged || offerChanged
+    val dirty = detailsChanged || priceChanged || offerChanged || storeChanged
 
     val languages = remember(session.books) { languagesOf(session.books) }
     val stock = d.optJSONArray("stock").objects()
@@ -662,6 +667,9 @@ private fun BookEditor(
         if (offerChanged) {
             submit("/books/offer-setup", JSONObject().put("requestId", newRequestId()).put("bookId", bookId)
                 .put("maxPricePaise", if (maxPaise > 0) maxPaise else JSONObject.NULL).put("offerItem", offerItem))
+        }
+        if (storeChanged) {
+            submit("/shop/admin/books", JSONObject().put("requestId", newRequestId()).put("bookId", bookId).put("featured", featured).put("description", about.trim()))
         }
         session.message = if (priceChanged && LocalDate.parse(priceFrom).isAfter(today)) "Saved. New price ${formatRupees(paise!!)} from ${prettyDate(priceFrom)}" else "Saved"
         changed()
@@ -785,6 +793,18 @@ private fun BookEditor(
                 }
             }
 
+            // Online store
+            Column(Modifier.staggerIn(4), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                SectionTitle("Online store")
+                RoyalCard {
+                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Muted(if (active && currentPrice > 0) "Shown on the online store at ${formatRupees(maxOf(currentPrice, currentMax))}." else "Not on the online store: it needs a price and must be on sale.")
+                        RoyalSwitchRow("Show on the store's home page", "Featured books come first", featured) { featured = it }
+                        RoyalField(about, { about = it.take(4000) }, "About this book (for customers)", singleLine = false)
+                    }
+                }
+            }
+
             // Barcodes
             Column(Modifier.staggerIn(4), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 SectionTitle("Barcodes")
@@ -814,7 +834,7 @@ private fun BookEditor(
             Surface(color = Color.White, shadowElevation = 12.dp, shape = RoundedCornerShape(topStart = 22.dp, topEnd = 22.dp)) {
                 Row(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
                     TextButton(onClick = {
-                        title = book.optString("title"); language = book.optString("language"); rupees = paiseToRupeesText(currentPrice); maxRupees = paiseToRupeesText(currentMax); offerItem = currentOffer; priceFrom = today.toString()
+                        title = book.optString("title"); language = book.optString("language"); rupees = paiseToRupeesText(currentPrice); maxRupees = paiseToRupeesText(currentMax); offerItem = currentOffer; featured = currentFeatured; about = currentAbout; priceFrom = today.toString()
                     }) { Text("Undo", color = Muted2) }
                     Spacer(Modifier.weight(1f))
                     SaffronButton("Save changes", enabled = valid && !session.busy && session.pending.isEmpty(), onClick = { save() })
