@@ -16,8 +16,9 @@ import type { Actor, PoolClient } from './core';
 import { rzp, rzpKey, rzpSecret, razorpayEnabled, razorpayMode } from './checkout';
 
 const IST_TODAY = `(now() AT TIME ZONE 'Asia/Kolkata')::date`;
-const PRICE = (b: string) => `coalesce((SELECT pp.price_paise FROM product_prices pp JOIN price_lists pl ON pl.id=pp.price_list_id
-  WHERE pp.book_id=${b}.id AND pl.name='STANDARD' AND pl.active AND pp.effective_from<=${IST_TODAY} ORDER BY pp.effective_from DESC LIMIT 1), ${b}.price_paise)`;
+// The minimum price is what a seller may agree to at the stall. The online store always sells at the maximum (normal) price.
+const PRICE = (b: string) => `greatest(coalesce((SELECT pp.price_paise FROM product_prices pp JOIN price_lists pl ON pl.id=pp.price_list_id
+  WHERE pp.book_id=${b}.id AND pl.name='STANDARD' AND pl.active AND pp.effective_from<=${IST_TODAY} ORDER BY pp.effective_from DESC LIMIT 1), ${b}.price_paise), ${b}.max_price_paise)`;
 const COVER_DIR = process.env.COVER_DIR || join(process.cwd(), 'uploads', 'covers');
 const PAY_MINUTES = 60;
 const MAX_LINE_QTY = 50;

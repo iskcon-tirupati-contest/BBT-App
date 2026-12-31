@@ -146,3 +146,12 @@ test('polling finds a captured payment; sellers cannot see shop admin', async ()
   await ok(post('/shop/admin/books', { requestId: rid(), bookId: S.gita, featured: true, description: 'The timeless dialogue.' }, S.admin));
   assert.ok((await ok(get('/shop/books?featured=1'))).items.some(b => b.id === S.gita));
 });
+
+test('a book with a minimum and a maximum price is sold online at the maximum', async () => {
+  await ok(post('/books/offer-setup', { requestId: rid(), bookId: S.gitaTe, maxPricePaise: 90000 }, S.admin));
+  assert.equal((await ok(get(`/shop/books/${S.gitaTe}`))).price_paise, 90000);
+  assert.equal((await ok(get('/shop/books?limit=60'))).items.find(b => b.id === S.gitaTe)?.price_paise ?? 90000, 90000);
+  await ok(post('/receipts/batch', { requestId: rid(), locationId: S.godown, lines: [{ bookId: S.gitaTe, quantity: 1 }] }, S.admin));
+  assert.equal((await ok(order([{ bookId: S.gitaTe, quantity: 1 }]))).subtotalPaise, 90000);
+  await ok(post('/books/offer-setup', { requestId: rid(), bookId: S.gitaTe, maxPricePaise: null }, S.admin));
+});
