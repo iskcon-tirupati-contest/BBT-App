@@ -271,6 +271,9 @@ addEventListener('beforeinstallprompt', e => { e.preventDefault(); installAsk = 
 addEventListener('appinstalled', () => { installAsk = null; installButtons().forEach(b => (b.hidden = true)); toast('Installed. Open "BBT Admin" from your apps'); });
 installButtons().forEach(b => (b.onclick = () => { installAsk?.prompt(); }));
 
+/** A barcode moved to another title: the one it was on shows as not scanned again. */
+const takeOff = (rows, c) => rows.filter(x => (x.barcodes || []).includes(c)).forEach(x => { x.barcodes = x.barcodes.filter(y => y !== c); x.repaint?.(); });
+
 // ===================== Scan round: book first, then its title (ScanRound.kt in the app) =====================
 /** Scan a book with a USB scanner (or type its number), click its title, scan the next one. Only titles of that place without a barcode are offered. */
 async function scanRound(params) {
@@ -293,6 +296,7 @@ async function scanRound(params) {
     if (!ok) return;
     forget('books');
     const same = stock.filter(x => x.book_id === r.book_id);
+    if (moving) takeOff(stock, c);
     same.forEach(x => { x.barcodes = [...(x.barcodes || []), c]; });
     say('\u2713 ', h('b', null, `${r.title} (${r.language})`), ` is ${c}. Scan the next book. `, btn('Undo', async e => {
       if (!(await run(e.target, () => mutate('barcodes/unlink', { code: c })))) return;
@@ -330,4 +334,47 @@ async function scanRound(params) {
   draw();
   return panel('Scan round', h('p', { class: 'muted small' }, 'Scan a book, click its title, scan the next one. With a phone, use Scan round in the app: the camera stays open.'),
     h('div', { class: 'wideFind' }, field('Place', place), field('Barcode', scan)), h('div', { class: 'actions' }, btn('Find', look, 'primary')), progress, note, pick);
+}
+
+/**
+ * The scan button at the end of every book in the stock list: pale = still to scan, dark = has its barcode (as in the app).
+ * After a scan only this button and the count change; the list, the filters and the scroll stay.
+ */
+function scanButton(r, rows, changed) {
+  const cell = h('span');
+  const same = () => rows.filter(x => x.book_id === r.book_id);
+  const paint = () => {
+    const done = !noBarcode(r);
+    cell.replaceChildren(h('button', { type: 'button', class: 'scanBtn' + (done ? ' done' : ''), title: done ? (r.barcodes || [])[0] || 'ISBN ' + r.isbn : 'No barcode yet', 'aria-label': `${done ? 'Has a barcode' : 'Scan barcode of'}: ${r.title}`, onclick: e => { e.stopPropagation(); open(); } }, done ? '\u2713 Scanned' : 'Scan'));
+    changed();
+  };
+  const saved = () => { forget('books'); paint(); };
+  const open = () => {
+    const code = inp({ placeholder: 'Scan the book, or type its number', autocomplete: 'off' }), said = h('div'), have = h('div');
+    const list = () => have.replaceChildren(...(r.barcodes || []).map(c => h('div', { class: 'row', style: 'align-items:center;margin-bottom:8px' }, h('code', { class: 'grow' }, c), btn('Remove', async e => {
+      if (!(await run(e.target, () => mutate('barcodes/unlink', { code: c }), 'Barcode removed'))) return;
+      same().forEach(x => { x.barcodes = x.barcodes.filter(y => y !== c); }); saved(); list();
+    }, 'danger sm'))), r.isbn ? h('p', { class: 'muted small' }, `ISBN ${r.isbn} (from the catalogue)`) : '');
+    const link = async (c, move, b) => {
+      if (!(await run(b, () => mutate('barcodes', { bookId: r.book_id, code: c, ...(move ? { move: true } : {}) }), `${r.title}: ${c}`))) return;
+      if (move) takeOff(rows, c);
+      same().forEach(x => { x.barcodes = [...(x.barcodes || []), c]; }); saved(); closeDrawer(true);
+    };
+    const look = async () => {
+      const c = code.value.toUpperCase().replace(/[^0-9A-Z]/g, '');
+      if (c.length < 4) return toast('Too short for a barcode', true);
+      let hit = null;
+      try { hit = await api('barcodes/' + encodeURIComponent(c)); } catch (e) { if (!/unknown barcode/i.test(e.message)) return toast(e.message, true); }
+      if (!hit) return link(c, false);
+      if (hit.book_id === r.book_id) return said.replaceChildren(h('p', null, 'This book already has this barcode.'));
+      said.replaceChildren(h('p', null, 'This barcode is on another book: ', h('b', null, `${hit.title} (${hit.language})`)), btn('Move it to this book', e => link(c, true, e.target), 'danger'));
+    };
+    code.addEventListener('keydown', e => { if (e.key === 'Enter') look(); });
+    list();
+    openDrawer(`${r.title} (${r.language})`, field('Barcode', code), h('div', { class: 'actions' }, btn('Save barcode', look, 'primary')), said, have);
+    code.focus();
+  };
+  r.repaint = paint;
+  paint();
+  return cell;
 }

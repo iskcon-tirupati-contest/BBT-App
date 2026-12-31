@@ -83,27 +83,50 @@ internal fun BookFilterBar(rows: List<JSONObject>, filter: BookFilter, hideEmpty
                 Text(if (filter.count > 0) "Filters (${filter.count})" else "Filters", color = Navy, fontWeight = FontWeight.SemiBold, style = MaterialTheme.typography.labelLarge)
             }
         }
-        filter.flags.sortedBy { it.ordinal }.forEach { f -> ClosablePill(f.label) { onChange(filter.flip(f)) } }
-        filter.languages.sorted().forEach { l -> ClosablePill(l) { onChange(filter.flip(l)) } }
-        if (filter.count > 0) TextButton(onClick = { onChange(BookFilter()) }) { Text("Clear filters", color = Navy) }
+        FilterPills(filter, onChange)
     }
-    if (open) {
-        fun count(f: BookFilter) = rows.count { f.matches(it, hideEmpty, quantity) }
-        val shown = count(filter)
-        val languages = remember(rows) { rows.map { it.optString("language").trim() }.filter { it.isNotEmpty() }.distinct().sorted() }
-        RoyalDialog("Filters", if (shown == 1) "1 book" else "%,d books".format(shown), { open = false }, "Show books", onConfirm = { open = false }, dismiss = "Close") {
-            BookFlag.values().groupBy { it.group }.forEach { (group, flags) ->
-                Column {
-                    Text(group, color = Navy, fontWeight = FontWeight.Bold)
-                    flags.forEach { f -> FilterTick(f.label, count(filter.copy(flags = filter.flags + f)), f in filter.flags) { onChange(filter.flip(f)) } }
-                }
-            }
+    if (open) BookFilterDialog(rows, filter, hideEmpty, quantity, onChange) { open = false }
+}
+
+/** The same filters where space is short: a symbol button beside the search box. The pills go in a row of their own. */
+@Composable
+internal fun BookFilterButton(rows: List<JSONObject>, filter: BookFilter, hideEmpty: Boolean, quantity: (JSONObject) -> Int, onChange: (BookFilter) -> Unit) {
+    var open by remember { mutableStateOf(false) }
+    Surface(Modifier.size(46.dp).bouncyClick { open = true }, shape = RoundedCornerShape(50), color = if (filter.count > 0) Navy else MaterialTheme.colorScheme.surface, border = BorderStroke(1.dp, Gold)) {
+        Icon(Icons.Filled.FilterList, contentDescription = if (filter.count > 0) "Filters, ${filter.count} chosen" else "Filters", tint = if (filter.count > 0) GoldSoft else Navy, modifier = Modifier.padding(11.dp))
+    }
+    if (open) BookFilterDialog(rows, filter, hideEmpty, quantity, onChange) { open = false }
+}
+
+@Composable
+internal fun BookFilterPills(filter: BookFilter, onChange: (BookFilter) -> Unit) {
+    if (filter.count > 0) Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) { FilterPills(filter, onChange) }
+}
+
+@Composable
+private fun FilterPills(filter: BookFilter, onChange: (BookFilter) -> Unit) {
+    filter.flags.sortedBy { it.ordinal }.forEach { f -> ClosablePill(f.label) { onChange(filter.flip(f)) } }
+    filter.languages.sorted().forEach { l -> ClosablePill(l) { onChange(filter.flip(l)) } }
+    if (filter.count > 0) TextButton(onClick = { onChange(BookFilter()) }) { Text("Clear filters", color = Navy) }
+}
+
+@Composable
+private fun BookFilterDialog(rows: List<JSONObject>, filter: BookFilter, hideEmpty: Boolean, quantity: (JSONObject) -> Int, onChange: (BookFilter) -> Unit, onClose: () -> Unit) {
+    fun count(f: BookFilter) = rows.count { f.matches(it, hideEmpty, quantity) }
+    val shown = count(filter)
+    val languages = remember(rows) { rows.map { it.optString("language").trim() }.filter { it.isNotEmpty() }.distinct().sorted() }
+    RoyalDialog("Filters", if (shown == 1) "1 book" else "%,d books".format(shown), onClose, "Show books", onConfirm = onClose, dismiss = "Close") {
+        BookFlag.values().groupBy { it.group }.forEach { (group, flags) ->
             Column {
-                Text("Language", color = Navy, fontWeight = FontWeight.Bold)
-                (languages + (filter.languages - languages.toSet())).forEach { l -> FilterTick(l, count(filter.copy(languages = setOf(l))), l in filter.languages) { onChange(filter.flip(l)) } }
+                Text(group, color = Navy, fontWeight = FontWeight.Bold)
+                flags.forEach { f -> FilterTick(f.label, count(filter.copy(flags = filter.flags + f)), f in filter.flags) { onChange(filter.flip(f)) } }
             }
-            if (filter.count > 0) TextButton(onClick = { onChange(BookFilter()) }) { Text("Clear filters", color = Navy) }
         }
+        Column {
+            Text("Language", color = Navy, fontWeight = FontWeight.Bold)
+            (languages + (filter.languages - languages.toSet())).forEach { l -> FilterTick(l, count(filter.copy(languages = setOf(l))), l in filter.languages) { onChange(filter.flip(l)) } }
+        }
+        if (filter.count > 0) TextButton(onClick = { onChange(BookFilter()) }) { Text("Clear filters", color = Navy) }
     }
 }
 

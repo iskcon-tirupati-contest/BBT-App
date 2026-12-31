@@ -12,7 +12,9 @@ import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxHeight
@@ -81,6 +83,10 @@ import org.json.JSONObject
 internal object BarcodeBridge {
     /** Place whose scan round is open. */
     var round by mutableStateOf<JSONObject?>(null)
+    /** One title whose barcode is being scanned. */
+    var one by mutableStateOf<JSONObject?>(null)
+    /** Goes up with every barcode given or taken away: scan buttons draw again, the list itself does not. */
+    var linked by mutableStateOf(0)
     /** Goes up when a round is closed, so lists can load again. */
     var rounds by mutableStateOf(0)
     /** Selling: the unknown barcode waiting for its book, and what to do with the answer. */
@@ -101,18 +107,23 @@ internal suspend fun linkBarcode(session: LiveSession, row: JSONObject, code: St
     val body = JSONObject().put("requestId", newRequestId()).put("bookId", row.optString("book_id")).put("code", code)
     if (move) body.put("move", true)
     request("/barcodes", session.token, body)
+    if (move) dropCode(session, code) // the title it was on is without it now
     // Every place that stocks the title can scan it from now on.
     session.stock.filter { it.optString("book_id") == row.optString("book_id") }.forEach { r ->
         r.put("barcodes", (r.optJSONArray("barcodes") ?: JSONArray()).put(code))
     }
+    BarcodeBridge.linked++
+}
+
+private fun dropCode(session: LiveSession, code: String) = session.stock.forEach { r ->
+    val a = r.optJSONArray("barcodes") ?: return@forEach
+    r.put("barcodes", JSONArray().also { n -> (0 until a.length()).map { a.optString(it) }.filter { it != code }.forEach { n.put(it) } })
 }
 
 internal suspend fun unlinkBarcode(session: LiveSession, code: String) {
     request("/barcodes/unlink", session.token, JSONObject().put("requestId", newRequestId()).put("code", code))
-    session.stock.forEach { r ->
-        val a = r.optJSONArray("barcodes") ?: return@forEach
-        r.put("barcodes", JSONArray().also { n -> (0 until a.length()).map { a.optString(it) }.filter { it != code }.forEach { n.put(it) } })
-    }
+    dropCode(session, code)
+    BarcodeBridge.linked++
 }
 
 /** "Which book is this?": language buttons, search, and the titles still without a barcode. One tap links. */
@@ -260,35 +271,20 @@ internal fun ScanRound(session: LiveSession, place: JSONObject, onClose: () -> U
     }
 
     BackHandler { if (!busy) { if (code != null) code = null else if (typed != null) typed = null else onClose() } }
-    run {
-        val context = LocalContext.current
-        var granted by remember { mutableStateOf(ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED) }
-        val ask = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted = it }
-        LaunchedEffect(Unit) { if (!granted) ask.launch(Manifest.permission.CAMERA) }
-        var camera by remember { mutableStateOf<Camera?>(null) }
-        var torch by remember { mutableStateOf(false) }
-        Box(Modifier.fillMaxSize().background(Color.Black).pointerInput(Unit) { detectTapGestures { } }) {
-            if (granted) { CameraPreview(onCamera = { camera = it }, onCode = ::onScan); ScanOverlay(Modifier.fillMaxSize()) }
-            else Column(Modifier.align(Alignment.Center).padding(32.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                Text("Camera permission is needed to scan books.", color = Color.White)
-                OutlinedButton(onClick = { ask.launch(Manifest.permission.CAMERA) }) { Text("Allow camera", color = GoldSoft) }
+    ScannerFrame("Scan round", "${place.optString("name")} • $done of ${here.size} titles have a barcode", if (here.isEmpty()) 0f else done.toFloat() / here.size, onClose, ::onScan,
+        over = {
+            code?.let { c ->
+                WhichBookPanel(c, wrong?.let { "It is now on ${it.optString("title")} (${it.optString("language")}), which is not at this place. Picking a book moves it." },
+                    left, here.filter { it !in left }, lang, { lang = it }, busy, problem, "Skip", { code = null }, onPick = { row ->
+                        work {
+                            linkBarcode(session, row, c, move = wrong != null)
+                            linked[row.optString("book_id")] = c
+                            last = row to c; code = null; wrong = null; info = null
+                            feedback.success()
+                        }
+                    }, modifier = Modifier.align(Alignment.BottomCenter).fillMaxHeight(0.8f))
             }
-            Column(Modifier.fillMaxWidth().background(NavyDeep.copy(alpha = 0.92f)).statusBarsPadding().padding(start = 4.dp, end = 4.dp, bottom = 12.dp)) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    IconButton(onClick = onClose) { Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back", tint = Color.White) }
-                    Column(Modifier.weight(1f)) {
-                        Text("Scan round", color = Color.White, style = MaterialTheme.typography.titleLarge, fontFamily = FontFamily.Serif)
-                        Text("${place.optString("name")} • $done of ${here.size} titles have a barcode", color = GoldSoft, style = MaterialTheme.typography.bodyMedium)
-                    }
-                    IconButton(enabled = camera?.cameraInfo?.hasFlashUnit() == true, onClick = { torch = !torch; camera?.cameraControl?.enableTorch(torch) }) {
-                        Icon(if (torch) Icons.Filled.FlashOn else Icons.Filled.FlashOff, contentDescription = "Torch", tint = if (torch) Gold else Color.White)
-                    }
-                }
-                LinearProgressIndicator(progress = { if (here.isEmpty()) 0f else done.toFloat() / here.size }, color = Gold, trackColor = Color.White.copy(alpha = 0.2f),
-                    modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp))
-            }
-            Column(Modifier.align(Alignment.BottomCenter).fillMaxWidth().navigationBarsPadding().imePadding().padding(16.dp),
-                horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        }) {
                 last?.let { (row, c) ->
                     Surface(shape = RoundedCornerShape(16.dp), color = Color.White) {
                         Row(Modifier.fillMaxWidth().padding(start = 14.dp, end = 4.dp, top = 6.dp, bottom = 6.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -301,26 +297,102 @@ internal fun ScanRound(session: LiveSession, place: JSONObject, onClose: () -> U
                 Surface(color = Color.Black.copy(alpha = 0.6f), shape = RoundedCornerShape(50)) {
                     Text(info?.second ?: if (left.isEmpty()) "All titles here have a barcode" else "Scan the next book", color = Color.White, modifier = Modifier.padding(horizontal = 18.dp, vertical = 10.dp))
                 }
-                val number = typed
-                val focus = remember { FocusRequester() }
-                LaunchedEffect(number != null) { if (number != null) focus.requestFocus() }
-                if (number != null) OutlinedTextField(number, { typed = it }, placeholder = { Text("Barcode number, then Done") }, singleLine = true, shape = RoundedCornerShape(28.dp),
-                    colors = androidx.compose.material3.OutlinedTextFieldDefaults.colors(focusedContainerColor = Color.White, unfocusedContainerColor = Color.White),
-                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done), keyboardActions = KeyboardActions(onDone = { typed = null; onScan(number) }), modifier = Modifier.fillMaxWidth().focusRequester(focus))
-                else TextButton(onClick = { typed = "" }) { Text("Barcode not reading? Type the number", color = GoldSoft) }
+                TypeNumber(typed, { typed = it }, ::onScan)
                 SaffronButton(text = if (linked.isEmpty()) "Done" else "Done • ${linked.size} linked now", enabled = !busy, onClick = onClose)
-            }
-            code?.let { c ->
-                WhichBookPanel(c, wrong?.let { "It is now on ${it.optString("title")} (${it.optString("language")}), which is not at this place. Picking a book moves it." },
-                    left, here.filter { it !in left }, lang, { lang = it }, busy, problem, "Skip", { code = null }, onPick = { row ->
-                        work {
-                            linkBarcode(session, row, c, move = wrong != null)
-                            linked[row.optString("book_id")] = c
-                            last = row to c; code = null; wrong = null; info = null
-                            feedback.success()
-                        }
-                    }, modifier = Modifier.align(Alignment.BottomCenter).fillMaxHeight(0.8f))
-            }
+    }
+}
+
+/** One title chosen in a list: scan its barcode, and back to the same spot in the list. */
+@Composable
+internal fun ScanOneBook(session: LiveSession, row: JSONObject, onClose: () -> Unit) {
+    var busy by remember { mutableStateOf(false) }
+    var info by remember { mutableStateOf<String?>(null) }
+    var other by remember { mutableStateOf<Pair<JSONObject, String>?>(null) } // the code already sits on another title
+    var typed by remember { mutableStateOf<String?>(null) }
+    val scope = rememberCoroutineScope()
+    val feedback = rememberScanFeedback()
+
+    fun work(block: suspend () -> Unit) {
+        if (busy) return
+        busy = true
+        scope.launch {
+            try { block() }
+            catch (e: kotlinx.coroutines.CancellationException) { throw e }
+            catch (e: Exception) { info = e.message ?: "Connection failed"; feedback.error() }
+            finally { busy = false }
         }
+    }
+    fun save(c: String, move: Boolean) = work { linkBarcode(session, row, c, move); feedback.success(); onClose() }
+    fun onScan(raw: String) {
+        val c = codeOf(raw)
+        if (busy || other != null || typed != null) return
+        if (c.length < 4) { info = "Too short for a barcode"; return }
+        work {
+            val hit = try { JSONObject(request("/barcodes/$c", session.token)) } catch (e: ApiError) { if (e.status == 404) null else throw e }
+            if (hit != null && hit.optString("book_id") != row.optString("book_id")) { other = hit to c; feedback.error() }
+            else { if (hit == null) linkBarcode(session, row, c); feedback.success(); onClose() }
+        }
+    }
+    BackHandler { if (!busy) { if (other != null) other = null else if (typed != null) typed = null else onClose() } }
+    ScannerFrame(row.optString("title"), row.optString("language") + " • scan its barcode", null, onClose, ::onScan) {
+        val taken = other
+        if (taken != null) Surface(shape = RoundedCornerShape(16.dp), color = Color.White) {
+            Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text("This barcode is on another book", color = Navy, style = MaterialTheme.typography.titleMedium)
+                Text("${taken.first.optString("title")} (${taken.first.optString("language")})", color = Navy, fontWeight = FontWeight.SemiBold)
+                info?.let { Text(it, color = Danger) }
+                Row {
+                    TextButton(enabled = !busy, onClick = { save(taken.second, move = true) }) { Text("Move it to this book", color = Danger) }
+                    TextButton(enabled = !busy, onClick = { other = null; info = null }) { Text("Scan again") }
+                }
+            }
+        } else {
+            info?.let { Surface(color = Color.Black.copy(alpha = 0.6f), shape = RoundedCornerShape(50)) { Text(it, color = Color.White, modifier = Modifier.padding(horizontal = 18.dp, vertical = 10.dp)) } }
+            TypeNumber(typed, { typed = it }, ::onScan)
+        }
+    }
+}
+
+@Composable
+private fun TypeNumber(typed: String?, onTyped: (String?) -> Unit, onScan: (String) -> Unit) {
+    val focus = remember { FocusRequester() }
+    LaunchedEffect(typed != null) { if (typed != null) focus.requestFocus() }
+    if (typed != null) OutlinedTextField(typed, onTyped, placeholder = { Text("Barcode number, then Done") }, singleLine = true, shape = RoundedCornerShape(28.dp),
+        colors = androidx.compose.material3.OutlinedTextFieldDefaults.colors(focusedContainerColor = Color.White, unfocusedContainerColor = Color.White),
+        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done), keyboardActions = KeyboardActions(onDone = { onTyped(null); onScan(typed) }), modifier = Modifier.fillMaxWidth().focusRequester(focus))
+    else TextButton(onClick = { onTyped("") }) { Text("Barcode not reading? Type the number", color = GoldSoft) }
+}
+
+/** Full-screen camera with a title bar, a torch and room for buttons below; [over] is drawn on top of everything. */
+@Composable
+private fun ScannerFrame(title: String, sub: String, progress: Float?, onClose: () -> Unit, onCode: (String) -> Unit, over: @Composable BoxScope.() -> Unit = {}, bottom: @Composable ColumnScope.() -> Unit) {
+    val context = LocalContext.current
+    var granted by remember { mutableStateOf(ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED) }
+    val ask = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted = it }
+    LaunchedEffect(Unit) { if (!granted) ask.launch(Manifest.permission.CAMERA) }
+    var camera by remember { mutableStateOf<Camera?>(null) }
+    var torch by remember { mutableStateOf(false) }
+    Box(Modifier.fillMaxSize().background(Color.Black).pointerInput(Unit) { detectTapGestures { } }) {
+        if (granted) { CameraPreview(onCamera = { camera = it }, onCode = onCode); ScanOverlay(Modifier.fillMaxSize()) }
+        else Column(Modifier.align(Alignment.Center).padding(32.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Text("Camera permission is needed to scan books.", color = Color.White)
+            OutlinedButton(onClick = { ask.launch(Manifest.permission.CAMERA) }) { Text("Allow camera", color = GoldSoft) }
+        }
+        Column(Modifier.fillMaxWidth().background(NavyDeep.copy(alpha = 0.92f)).statusBarsPadding().padding(start = 4.dp, end = 4.dp, bottom = 12.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                IconButton(onClick = onClose) { Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back", tint = Color.White) }
+                Column(Modifier.weight(1f)) {
+                    Text(title, color = Color.White, style = MaterialTheme.typography.titleLarge, fontFamily = FontFamily.Serif, maxLines = 2)
+                    Text(sub, color = GoldSoft, style = MaterialTheme.typography.bodyMedium)
+                }
+                IconButton(enabled = camera?.cameraInfo?.hasFlashUnit() == true, onClick = { torch = !torch; camera?.cameraControl?.enableTorch(torch) }) {
+                    Icon(if (torch) Icons.Filled.FlashOn else Icons.Filled.FlashOff, contentDescription = "Torch", tint = if (torch) Gold else Color.White)
+                }
+            }
+            if (progress != null) LinearProgressIndicator(progress = { progress }, color = Gold, trackColor = Color.White.copy(alpha = 0.2f), modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp))
+        }
+        Column(Modifier.align(Alignment.BottomCenter).fillMaxWidth().navigationBarsPadding().imePadding().padding(16.dp),
+            horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(12.dp), content = bottom)
+        over()
     }
 }

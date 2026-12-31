@@ -628,6 +628,7 @@ object LiveSellBridge {
 /** The barcode scan round over the admin and godown screens. */
 @Composable
 private fun ScanRoundHost(session: LiveSession, run: (suspend () -> Unit) -> Unit) {
+    BarcodeBridge.one?.let { row -> ScanOneBook(session, row) { BarcodeBridge.one = null } }
     val place = BarcodeBridge.round ?: return
     ScanRound(session, place) {
         BarcodeBridge.round = null

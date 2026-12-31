@@ -15,9 +15,6 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Add
-import androidx.compose.material.icons.filled.DeleteSweep
-import androidx.compose.material.icons.filled.QrCodeScanner
 import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.Inventory2
 import androidx.compose.material3.MaterialTheme
@@ -60,38 +57,22 @@ private suspend fun saveChange(session: LiveSession, submit: suspend (String, JS
     return r
 }
 
-/** Buttons for one place, above its stock list. */
+/** Shown above a stall's list only when it has books waiting to be packed after its last close. */
 @Composable
-internal fun PlaceStockTools(session: LiveSession, place: JSONObject, run: (suspend () -> Unit) -> Unit, submit: suspend (String, JSONObject) -> JSONObject) {
-    val id = place.optString("id")
-    val stall = place.optString("kind") == "stall"
-    var adding by remember(id) { mutableStateOf(false) }
-    var clearing by remember(id) { mutableStateOf(false) }
-    val pack = session.restockList("pending").filter { it.optString("locationId") == id }
-    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            GoldPill("Add stock", Icons.Filled.Add, enabled = !session.busy) { adding = true }
-            IconPill(Icons.Filled.QrCodeScanner, "Scan round") { BarcodeBridge.round = place }
-            IconPill(Icons.Filled.DeleteSweep, "Clear stock", Danger, enabled = !session.busy) { clearing = true }
-            IconPill(Icons.Filled.History, "History") { session.changesPlace = id; session.inventorySection = InventorySection.Changes }
-        }
-        if (stall && pack.isNotEmpty()) RoyalCard(onClick = { session.showRestock = true; session.adminTab = AdminTab.Shifts }, padding = 12) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Column(Modifier.weight(1f)) {
-                    Text("Restock for the next day", color = Navy, fontWeight = FontWeight.Bold)
-                    Muted("${pack.sumOf { r -> r.optJSONArray("lines").toObjectList().sumOf { it.optInt("sold") } }} books were sold here. Tap to check and send the same books.")
-                }
-                IconPill(Icons.Filled.Inventory2, "Pack") { session.showRestock = true; session.adminTab = AdminTab.Shifts }
+internal fun RestockCard(session: LiveSession, pack: List<JSONObject>) {
+    RoyalCard(onClick = { session.showRestock = true; session.adminTab = AdminTab.Shifts }, padding = 12) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                Text("Restock for the next day", color = Navy, fontWeight = FontWeight.Bold)
+                Muted("${pack.sumOf { r -> r.optJSONArray("lines").toObjectList().sumOf { it.optInt("sold") } }} books were sold here. Tap to check and send the same books.")
             }
+            IconPill(Icons.Filled.Inventory2, "Pack") { session.showRestock = true; session.adminTab = AdminTab.Shifts }
         }
-        Muted("Tap a book to change its quantity or price.")
     }
-    if (adding) AddStockDialog(session, place, run, submit) { adding = false }
-    if (clearing) ClearDialog(session, place, run, submit) { clearing = false }
 }
 
 @Composable
-private fun AddStockDialog(session: LiveSession, place: JSONObject, run: (suspend () -> Unit) -> Unit, submit: suspend (String, JSONObject) -> JSONObject, onClose: () -> Unit) {
+internal fun AddStockDialog(session: LiveSession, place: JSONObject, run: (suspend () -> Unit) -> Unit, submit: suspend (String, JSONObject) -> JSONObject, onClose: () -> Unit) {
     val id = place.optString("id")
     val sources = session.workLocations.filter { it.optString("kind") == "godown" && it.optString("id") != id }
     var from by remember { mutableStateOf(if (place.optString("kind") == "stall") sources.firstOrNull()?.optString("id").orEmpty() else "") }
@@ -124,7 +105,7 @@ private fun AddStockDialog(session: LiveSession, place: JSONObject, run: (suspen
 }
 
 @Composable
-private fun ClearDialog(session: LiveSession, place: JSONObject, run: (suspend () -> Unit) -> Unit, submit: suspend (String, JSONObject) -> JSONObject, onClose: () -> Unit) {
+internal fun ClearDialog(session: LiveSession, place: JSONObject, run: (suspend () -> Unit) -> Unit, submit: suspend (String, JSONObject) -> JSONObject, onClose: () -> Unit) {
     val id = place.optString("id")
     val here = session.stock.filter { it.optString("location_id") == id && it.optInt("quantity") > 0 }
     val godowns = session.workLocations.filter { it.optString("kind") == "godown" && it.optString("id") != id }

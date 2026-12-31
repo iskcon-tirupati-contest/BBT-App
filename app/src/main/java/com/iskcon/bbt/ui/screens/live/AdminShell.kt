@@ -1,5 +1,8 @@
 package com.iskcon.bbt.ui.screens.live
 
+import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.foundation.layout.requiredSize
+import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedContentTransitionScope
 import androidx.compose.animation.ContentTransform
@@ -219,7 +222,8 @@ fun AdminShell(
                 enter = expandVertically() + fadeIn(),
                 exit = shrinkVertically() + fadeOut()
             ) {
-                AdminTopBar(adminTitle(session.adminTab), adminSubtitle(session.adminTab), !session.busy, onBack = { session.adminTab = AdminTab.Home }, onLogout = onLogout)
+                AdminTopBar(adminTitle(session.adminTab), adminSubtitle(session.adminTab), !session.busy, onBack = { session.adminTab = AdminTab.Home }, onLogout = onLogout,
+                    onRefresh = if (session.adminTab == AdminTab.Stock) ({ run { refreshAll() } }) else null)
             }
             if (moreSelected) MoreTabsBar(session.adminTab, session.registrations.size) { t ->
                 moreDir = if (moreTabList.indexOf(t) >= moreTabList.indexOf(session.adminTab)) 1 else -1
@@ -343,9 +347,10 @@ private fun MoreTabChip(text: String, selected: Boolean, onClick: () -> Unit) {
 
 /** Navy bar for inner admin screens: back to Home, serif title with a short subtitle, logout. */
 @Composable
-private fun AdminTopBar(title: String, subtitle: String, enabled: Boolean, onBack: () -> Unit, onLogout: () -> Unit) {
+private fun AdminTopBar(title: String, subtitle: String, enabled: Boolean, onBack: () -> Unit, onLogout: () -> Unit, onRefresh: (() -> Unit)? = null) {
     Box(Modifier.fillMaxWidth().background(Brush.horizontalGradient(listOf(NavyDeep, Navy, NavyDeep)))) {
-        RotatingMandala(Modifier.size(120.dp).align(Alignment.CenterEnd).offset(x = 40.dp), alpha = 0.10f)
+        // In a box of its own, so the drawing does not make the bar taller than its text.
+        Box(Modifier.matchParentSize().clipToBounds()) { RotatingMandala(Modifier.align(Alignment.CenterEnd).offset(x = 40.dp).requiredSize(120.dp), alpha = 0.10f) }
         Column {
             Row(Modifier.fillMaxWidth().padding(start = 4.dp, end = 4.dp, top = 6.dp, bottom = 6.dp), verticalAlignment = Alignment.CenterVertically) {
                 IconButton(onClick = onBack) {
@@ -357,7 +362,8 @@ private fun AdminTopBar(title: String, subtitle: String, enabled: Boolean, onBac
                     Text(title, color = Color.White, style = MaterialTheme.typography.titleLarge, fontFamily = FontFamily.Serif, fontWeight = FontWeight.SemiBold, maxLines = 1)
                     Text(subtitle, color = GoldSoft, style = MaterialTheme.typography.bodySmall, maxLines = 1)
                 }
-                BbtEmblem(Modifier.size(24.dp))
+                if (onRefresh != null) IconButton(enabled = enabled, onClick = onRefresh) { Icon(Icons.Filled.Refresh, contentDescription = "Refresh", tint = GoldSoft) }
+                else BbtEmblem(Modifier.size(24.dp))
                 IconButton(enabled = enabled, onClick = onLogout) {
                     Icon(Icons.AutoMirrored.Filled.Logout, contentDescription = "Logout", tint = GoldSoft)
                 }

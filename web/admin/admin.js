@@ -598,17 +598,17 @@ route('inventory', { label: 'Inventory', roles: ['super_admin', 'auditor', 'godo
     const locs = await locations();
     let [rows, board] = await load();
     const loc = sel(locs.map(l => [l.id, `${l.name} (${l.kind})`]), p.get('location') || locs.find(l => l.kind === 'godown')?.id);
-    const q = inp({ placeholder: 'Search title, language or SKU' }), out = h('div');
+    const q = inp({ placeholder: 'Search title, language or barcode' }), out = h('div');
     const f = facets([...PRICE_FLAGS, { key: 'noqty', label: 'No quantity', group: 'Quantity', test: r => r.quantity <= 0, off: r => r.quantity > 0 }], p, () => { keep(); draw(); });
     const keep = () => history.replaceState(null, '', `#/inventory?tab=stock&location=${loc.value}${f.query() ? '&' + f.query() : ''}`);
     const draw = changed => {
       const s = q.value.trim().toLowerCase();
-      const list = f.apply(rows.filter(r => r.location_id === loc.value && (!s || [r.title, r.language, r.sku].some(v => String(v || '').toLowerCase().includes(s))))).sort((a, b) => a.title.localeCompare(b.title));
+      const list = f.apply(rows.filter(r => r.location_id === loc.value && (!s || [r.title, r.language, r.sku, ...(r.barcodes || [])].some(v => String(v || '').toLowerCase().includes(s))))).sort((a, b) => a.title.localeCompare(b.title));
       const top = changed ? out.querySelector('.tbl')?.scrollTop || 0 : 0;
-      const units = list.reduce((t, r) => t + r.quantity, 0), value = list.reduce((t, r) => t + r.quantity * Math.max(0, Number(r.effective_price_paise) || 0), 0);
       const place = locs.find(l => l.id === loc.value);
-      out.replaceChildren(isAdmin() && place ? placeTools(place, locs, rows, board?.pending || []) : '', h('div', { class: 'kpis' }, kpi('Titles', n0(list.length)), kpi('Books', n0(units)), kpi('Value', rs(value))), f.pills,
-        table(list.slice(0, 500), [['Title', r => r.title], ['Language', r => r.language], ['Barcode', r => (noBarcode(r) ? pill('none', 'warn') : (r.barcodes || [])[0] || 'ISBN')], ['Qty', r => n0(r.quantity), 'num'], ['Minimum', r => (r.effective_price_paise > 0 ? rs(r.effective_price_paise) : pill('no price', 'warn')), 'num'], ['Maximum', r => (r.max_price_paise > r.effective_price_paise ? rs(r.max_price_paise) : ''), 'num']],
+      const left = kpi('No barcode', n0(list.filter(noBarcode).length)), scanned = () => { left.querySelector('b').textContent = n0(list.filter(noBarcode).length); };
+      out.replaceChildren(isAdmin() && place ? placeTools(place, locs, rows, board?.pending || []) : '', h('div', { class: 'kpis' }, kpi('Titles', n0(list.length)), left, kpi('Unpriced', n0(list.filter(noMinimum).length))), f.pills,
+        table(list.slice(0, 500), [['Title', r => r.title], ['Language', r => r.language], ['Qty', r => n0(r.quantity), 'num'], ['Minimum', r => (r.effective_price_paise > 0 ? rs(r.effective_price_paise) : pill('no price', 'warn')), 'num'], ['Maximum', r => (r.max_price_paise > r.effective_price_paise ? rs(r.max_price_paise) : ''), 'num'], ['Barcode', r => (keeper() ? scanButton(r, rows, scanned) : noBarcode(r) ? pill('none', 'warn') : (r.barcodes || [])[0] || 'ISBN'), 'num']],
           { onRow: r => (isAdmin() ? quantityDrawer(r, locs) : ledgerDrawer(r.location_id, r.book_id, `${r.title} · ${locName(locs, r.location_id)}`)), empty: f.query() || s ? 'No books match. Remove a filter to see more.' : 'No stock here' }));
       if (changed) { const t = out.querySelector('.tbl'); t.scrollTop = top; t.querySelectorAll('tbody tr')[list.findIndex(r => r.book_id === changed)]?.classList.add('justSaved'); }
     };

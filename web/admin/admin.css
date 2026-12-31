@@ -287,3 +287,5 @@ tr.justSaved td{animation:justSaved 2.5s ease-out}@keyframes justSaved{from{back
 .wideInput input{width:100%}
 @media(max-width:900px){.withFacets{grid-template-columns:minmax(0,1fr)}.facets{position:static;max-height:none;padding:10px}.facetToggle{display:block;width:100%}.facetList{display:none;padding:12px 6px 0}.facets.open .facetList{display:block}}
 .still .kpi{animation:none} /* the figures do not fly in again on every tick */
+.scanBtn{border:0;border-radius:10px;padding:7px 14px;min-width:92px;font:inherit;font-size:.82rem;font-weight:600;cursor:pointer;background:#dfe7f3;color:#40597f}.scanBtn:hover{background:#cfdbec}
+.scanBtn.done{background:var(--navy);color:var(--gold-3)}.scanBtn.done:hover{background:var(--navy-deep)}
