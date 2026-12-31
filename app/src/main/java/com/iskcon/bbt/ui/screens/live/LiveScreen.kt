@@ -171,6 +171,7 @@ fun LiveScreen() {
         session.directory = directory.await() ?: session.locations
         config.await().let { cfg ->
             session.razorpayEnabled = cfg?.optBoolean("razorpay") ?: false
+            session.emiEnabled = cfg?.optBoolean("emi") ?: false
             if (cfg != null && cfg.has("discountMaxPct")) session.discountMaxPct = cfg.optInt("discountMaxPct", 10)
             if (cfg != null && cfg.has("emiMinPaise")) session.emiMinPaise = cfg.optLong("emiMinPaise", 300_000L)
         }

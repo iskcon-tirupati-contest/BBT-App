@@ -37,6 +37,7 @@ import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.LocalOffer
 import androidx.compose.material.icons.filled.Payments
 import androidx.compose.material.icons.filled.QrCode2
+import androidx.compose.material.icons.filled.Wifi
 import androidx.compose.material.icons.filled.QrCodeScanner
 import androidx.compose.material.icons.filled.Remove
 import androidx.compose.material.icons.filled.ShoppingCart
@@ -80,8 +81,8 @@ import com.iskcon.bbt.ui.theme.SaffronSoft
 import com.iskcon.bbt.ui.theme.Success
 import org.json.JSONObject
 
-/** How the customer pays for the cart. */
-internal enum class PayMode { None, Cash, Upi, Mixed, Emi }
+/** How the customer pays for the cart. Upi = Online (Razorpay confirms it); Offline = the stall's own QR, confirmed by the seller. */
+internal enum class PayMode { None, Cash, Upi, Offline, Mixed, Emi }
 
 private val discountReasons = listOf("Bulk purchase", "Devotee", "Damaged copy", "Festival offer", "Manager approved")
 
@@ -433,13 +434,17 @@ internal fun ViewCartBar(session: LiveSession, onOpen: () -> Unit) {
     }
 }
 
-/** Pay panel under the cart: amount to pay, UPI / Cash / Mixed / EMI and the Complete Sale button. */
+/** Pay panel under the cart: Online / Offline / Cash / Mixed (and EMI when the server has it on) and the Complete Sale button. */
 @Composable
 internal fun CheckoutPanel(session: LiveSession, ready: Boolean, onPay: (PayMode) -> Unit) {
-    var pay by remember { mutableStateOf(PayMode.Upi) }
     val total = session.cartEstimatePaise
-    val emiOk = session.razorpayEnabled && !session.offline && total >= session.emiMinPaise
-    LaunchedEffect(emiOk) { if (pay == PayMode.Emi && !emiOk) pay = PayMode.Upi }
+    val online = session.razorpayEnabled && !session.offline
+    val offlineQr = stallQr(session, session.stallId) != null
+    val emiOk = online && session.emiEnabled && total >= session.emiMinPaise
+    fun can(m: PayMode) = when (m) { PayMode.Upi -> online; PayMode.Offline -> offlineQr; PayMode.Mixed -> online || offlineQr; PayMode.Emi -> emiOk; else -> true }
+    var picked by remember { mutableStateOf<PayMode?>(null) }
+    // Until the seller chooses (or when the choice stops working): the first one that works.
+    val pay = picked?.takeIf(::can) ?: listOf(PayMode.Upi, PayMode.Offline, PayMode.Cash).first(::can)
     Surface(
         color = Color.White, shadowElevation = 14.dp,
         shape = RoundedCornerShape(topStart = 22.dp, topEnd = 22.dp),
@@ -448,19 +453,15 @@ internal fun CheckoutPanel(session: LiveSession, ready: Boolean, onPay: (PayMode
     ) {
         Column(Modifier.padding(horizontal = 16.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).border(1.dp, GoldSoft, RoundedCornerShape(12.dp))) {
-                PayOption(Icons.Filled.QrCode2, if (session.razorpayEnabled && !session.offline) "UPI" else "UPI (QR)", pay == PayMode.Upi, Modifier.weight(1f)) { pay = PayMode.Upi }
-                PayOption(Icons.Filled.Payments, "Cash", pay == PayMode.Cash, Modifier.weight(1f)) { pay = PayMode.Cash }
-                PayOption(Icons.AutoMirrored.Filled.CallSplit, "Mixed", pay == PayMode.Mixed, Modifier.weight(1f)) { pay = PayMode.Mixed }
+                PayOption(Icons.Filled.Wifi, "Online", pay == PayMode.Upi, Modifier.weight(1f), can(PayMode.Upi)) { picked = PayMode.Upi }
+                PayOption(Icons.Filled.QrCode2, "Offline", pay == PayMode.Offline, Modifier.weight(1f), can(PayMode.Offline)) { picked = PayMode.Offline }
+                PayOption(Icons.Filled.Payments, "Cash", pay == PayMode.Cash, Modifier.weight(1f)) { picked = PayMode.Cash }
+                PayOption(Icons.AutoMirrored.Filled.CallSplit, "Mixed", pay == PayMode.Mixed, Modifier.weight(1f), can(PayMode.Mixed)) { picked = PayMode.Mixed }
             }
-            if (session.razorpayEnabled && !session.offline) {
+            if (!offlineQr) Text("Offline needs this stall's QR picture. The admin adds it under Stalls.", color = Muted2, style = MaterialTheme.typography.bodySmall)
+            if (online && session.emiEnabled) {
                 Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).border(1.dp, GoldSoft, RoundedCornerShape(12.dp))) {
-                    PayOption(
-                        Icons.Filled.CreditCard,
-                        if (emiOk) "EMI (card)" else "EMI (min ${formatRupees(session.emiMinPaise)})",
-                        pay == PayMode.Emi,
-                        Modifier.weight(1f),
-                        enabled = emiOk
-                    ) { pay = PayMode.Emi }
+                    PayOption(Icons.Filled.CreditCard, if (emiOk) "EMI (card)" else "EMI (min ${formatRupees(session.emiMinPaise)})", pay == PayMode.Emi, Modifier.weight(1f), enabled = emiOk) { picked = PayMode.Emi }
                 }
             }
             SaffronButton("Complete Sale (${formatRupees(total)})", enabled = ready, onClick = { onPay(pay) })
@@ -487,11 +488,11 @@ private fun PayOption(
         selected -> Color.White
         else -> Navy
     }
-    Row(
-        modifier.height(46.dp).background(bg).clickable(enabled = enabled, onClick = onClick),
-        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.Center
+    Column(
+        modifier.height(56.dp).background(bg).clickable(enabled = enabled, onClick = onClick),
+        horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center
     ) {
         Icon(icon, contentDescription = null, tint = if (selected && enabled) Gold else fg)
-        Text("  $label", color = fg, style = MaterialTheme.typography.titleMedium)
+        Text(label, color = fg, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold, maxLines = 1)
     }
 }

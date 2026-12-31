@@ -25,11 +25,12 @@ import { ShopApi } from './shop';
 import { PurchasingApi } from './purchasing';
 import { ExtensionsApi } from './extensions';
 import { ReportsApi } from './reports';
+import { StallQrApi } from './stall-qr';
 import { NotificationsApi, startNotifier } from './notifications';
 import { pool, hash, uuid, str, qty, day, password, verify, auth, admin, access, assertLocationAccess, tx, operation, location, move, money, lockedShift, equalCredit, num } from './core';
 import type { Actor } from './core';
 // Route order matters: OnboardingApi (barcodes/coverage) must come before CheckoutApi (barcodes/:code).
-@Module({controllers:[CoreApi,SellingApi,ImportsApi,InventoryApi,RestockApi,SalesApi,AfterSalesApi,OnboardingApi,CheckoutApi,PoliciesApi,LoginOtpApi,StaffSelfApi,StaffRegistrationApi,StaffInsightsApi,AttendanceApi,PayrollApi,ClientErrorsApi,BooksApi,ShopApi,PurchasingApi,ExtensionsApi,ReportsApi,NotificationsApi]}) class AppModule{}
+@Module({controllers:[CoreApi,StallQrApi,SellingApi,ImportsApi,InventoryApi,RestockApi,SalesApi,AfterSalesApi,OnboardingApi,CheckoutApi,PoliciesApi,LoginOtpApi,StaffSelfApi,StaffRegistrationApi,StaffInsightsApi,AttendanceApi,PayrollApi,ClientErrorsApi,BooksApi,ShopApi,PurchasingApi,ExtensionsApi,ReportsApi,NotificationsApi]}) class AppModule{}
 const loginLimits=new Map<string,{count:number,until:number}>();
 const LOGIN_LIMIT_MAX_KEYS=5000;
 function clientIp(req:any):string{

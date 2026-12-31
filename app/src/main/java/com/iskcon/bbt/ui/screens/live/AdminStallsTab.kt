@@ -110,7 +110,7 @@ fun AdminStallsTab(
             figures = listOf(
                 HeroFigure(godowns.size.toLong(), "godown"),
                 HeroFigure(0, "pinned", text = "$pinned/${stalls.size}"),
-                HeroFigure(stalls.count { s -> session.qrs.any { it.optString("location_id") == s.optString("id") } }.toLong(), "UPI QR")
+                HeroFigure(stalls.count { s -> stallQr(session, s.optString("id")) != null }.toLong(), "UPI QR")
             ),
             note = if (pinned < stalls.size) "${stalls.size - pinned} stall(s) not GPS-pinned yet" else null,
             modifier = Modifier.staggerIn(0)
@@ -124,6 +124,8 @@ fun AdminStallsTab(
             PlaceCard(
                 session, loc, modifier = Modifier.staggerIn((i + godowns.size + 1).coerceAtMost(12), 50),
                 pinBlock = {
+                    StallQrBlock(session, loc, run, refreshAll)
+                    Spacer(Modifier.height(10.dp))
                     val r = radiusFor(loc)
                     val radii = listOf(100, 150, 300)
                     Text("Geofence radius", color = Muted2, style = MaterialTheme.typography.labelMedium)
@@ -208,7 +210,7 @@ private fun PlaceCard(session: LiveSession, loc: JSONObject, pinBlock: (@Composa
     val active = loc.optBoolean("active", true)
     val stall = loc.optString("kind") == "stall"
     val pinned = loc.has("latitude") && !loc.isNull("latitude")
-    val hasQr = session.qrs.any { it.optString("location_id") == loc.optString("id") }
+    val hasQr = stallQr(session, loc.optString("id")) != null
     val canAct = !session.busy && session.pending.isEmpty()
     var confirmOff by remember { mutableStateOf(false) }
     Surface(
@@ -224,7 +226,7 @@ private fun PlaceCard(session: LiveSession, loc: JSONObject, pinBlock: (@Composa
                     Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
                         if (active) PulseDot(Success, 7.dp)
                         Text(if (active) "Active" else "Inactive", color = if (active) Success else Danger, style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold)
-                        if (stall) RoyalTag(if (hasQr) "UPI QR" else "No UPI QR", if (hasQr) Navy else Muted2)
+                        if (stall) RoyalTag(if (hasQr) "QR added" else "No QR", if (hasQr) Navy else Muted2)
                     }
                 }
                 Switch(

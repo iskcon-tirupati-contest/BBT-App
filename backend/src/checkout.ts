@@ -125,6 +125,9 @@ async function openShiftFor(c: PoolClient, sellerId: string, locationId: string,
  */
 export type PayMethod = 'cash' | 'upi' | 'mixed' | 'emi';
 
+/** EMI is hidden for now; EMI_ENABLED=true brings it back in the app without an update. */
+export const emiEnabled = () => process.env.EMI_ENABLED === 'true';
+
 /** Minimum cart total (paise) for bank/card EMI via Payment Link. Override with EMI_MIN_PAISE. */
 export function emiMinPaise(): number {
   const v = Number(process.env.EMI_MIN_PAISE);
@@ -404,7 +407,7 @@ export class CheckoutApi {
     const a = await auth(h);
     return {
       razorpay: razorpayEnabled(), razorpayMode: razorpayMode(), orderMinutes: ORDER_MINUTES,
-      discountMaxPct: discountMaxPct(a.role), emi: razorpayEnabled(), emiMinPaise: emiMinPaise(),
+      discountMaxPct: discountMaxPct(a.role), emi: razorpayEnabled() && emiEnabled(), emiMinPaise: emiMinPaise(),
     };
   }
 
@@ -490,6 +493,7 @@ export class CheckoutApi {
   @Post('payments/razorpay/emi/start')
   async emiStart(@Headers('authorization') h: string, @Body() b: any) {
     const a = await auth(h);
+    if (!emiEnabled()) throw new BadRequestException('EMI is switched off for now. Use Online, Offline or Cash.');
     const l = uuid(b.locationId), sid = uuid(b.shiftId), lines = parseSaleLines(b.lines);
     const disc = parseDiscount(b), offers = parseOffers(b.offers), customer = parseCustomer(b);
     if (!razorpayEnabled()) throw new ServiceUnavailableException('Razorpay is not configured');

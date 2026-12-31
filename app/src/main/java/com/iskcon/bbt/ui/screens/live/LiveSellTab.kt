@@ -152,8 +152,6 @@ fun SellTab(
     var mode by remember { mutableStateOf(PayMode.None) }
     /** Cash part of a mixed payment (0 = not mixed); the rest is paid by UPI. */
     var mixedCash by remember { mutableStateOf(0L) }
-    /** When Razorpay QR create fails, seller can fall back to the stall's fixed UPI QR for this payment. */
-    var useStallQr by remember { mutableStateOf(false) }
     var receiptFor by remember { mutableStateOf<String?>(null) }
     var flash by remember { mutableStateOf<Pair<Boolean, String>?>(null) }
     var unknownCode by remember { mutableStateOf<String?>(null) }
@@ -164,6 +162,7 @@ fun SellTab(
     val scope = rememberCoroutineScope()
 
     val reason = session.shiftUnavailableReason
+    rememberStallQr(session, session.stallId) // on the phone before it is needed, also for when the network drops
     val canLink = session.role == "stall_manager" || session.isSuperAdmin
     val feedback = rememberScanFeedback()
 
@@ -257,7 +256,7 @@ fun SellTab(
     DisposableEffect(Unit) { onDispose { LiveSellBridge.paying = false } }
     // Back: payment -> checkout -> books. A UPI or EMI payment in progress must be cancelled with its own button.
     BackHandler(enabled = mode == PayMode.None && reason == null && LiveSellBridge.showCart && session.cart.isNotEmpty()) { LiveSellBridge.showCart = false }
-    BackHandler(enabled = mode != PayMode.None) { if (mode == PayMode.Cash || mode == PayMode.Mixed) { mixedCash = 0; mode = PayMode.None } }
+    BackHandler(enabled = mode != PayMode.None) { if (mode == PayMode.Cash || mode == PayMode.Mixed || mode == PayMode.Offline) { mixedCash = 0; mode = PayMode.None } }
 
     Column(Modifier.fillMaxSize().imePadding()) {
     Column(
@@ -291,32 +290,31 @@ fun SellTab(
             PayMode.Mixed -> MixedScreen(
                 session = session,
                 onBack = { mixedCash = 0; mode = PayMode.None },
-                onNext = { cash -> mixedCash = cash; mode = PayMode.Upi }
+                onNext = { cash, rest -> mixedCash = cash; mode = rest }
             )
-            // Razorpay needs the network; offline (or Razorpay off) the UPI part goes to the stall's fixed QR.
-            PayMode.Upi -> if (session.razorpayEnabled && !session.offline && !useStallQr) {
-                RazorpayScreen(
-                    session = session, run = run, submit = submit, cashPaise = mixedCash,
-                    onDone = { saleId ->
-                        mode = PayMode.None; mixedCash = 0; useStallQr = false; session.clearCart(); LiveSellBridge.showCart = false; run { refreshAll() }
-                        if (saleId != null) receiptFor = saleId
-                    },
-                    onCash = { mixedCash = 0; useStallQr = false; mode = PayMode.Cash },
-                    onStallQr = { useStallQr = true },
-                    onBack = { mixedCash = 0; useStallQr = false; mode = PayMode.None }
-                )
-            } else {
-                StallQrScreen(session, cashPaise = mixedCash, onBack = { mixedCash = 0; useStallQr = false; mode = PayMode.None }) { qrId ->
-                    lastChange = 0
-                    val shift = session.openShift ?: return@StallQrScreen
-                    val body = JSONObject().put("requestId", newRequestId()).put("locationId", session.stallId)
-                        .put("shiftId", shift.getString("id")).put("qrCodeId", qrId).put("lines", cartLinesJson(session)).withCartExtras(session)
-                    if (mixedCash > 0) body.put("paymentMethod", "mixed").put("cashPaise", mixedCash) else body.put("paymentMethod", "upi")
-                    onSubmitSale(body)
-                    mixedCash = 0
-                    useStallQr = false
-                    mode = PayMode.None
-                }
+            PayMode.Upi -> RazorpayScreen(
+                session = session, run = run, submit = submit, cashPaise = mixedCash,
+                onDone = { saleId ->
+                    mode = PayMode.None; mixedCash = 0; session.clearCart(); LiveSellBridge.showCart = false; run { refreshAll() }
+                    if (saleId != null) receiptFor = saleId
+                },
+                onCash = { mixedCash = 0; mode = PayMode.Cash },
+                onStallQr = { mode = PayMode.Offline },
+                onBack = { mixedCash = 0; mode = PayMode.None }
+            )
+            PayMode.Offline -> OfflineQrScreen(
+                session, cashPaise = mixedCash,
+                onBack = { mixedCash = 0; mode = PayMode.None },
+                onCancelOrder = { mixedCash = 0; mode = PayMode.None; session.clearCart(); LiveSellBridge.showCart = false; session.message = "Order cancelled" }
+            ) { qrId ->
+                lastChange = 0
+                val shift = session.openShift ?: return@OfflineQrScreen
+                val body = JSONObject().put("requestId", newRequestId()).put("locationId", session.stallId)
+                    .put("shiftId", shift.getString("id")).put("qrCodeId", qrId).put("lines", cartLinesJson(session)).withCartExtras(session)
+                if (mixedCash > 0) body.put("paymentMethod", "mixed").put("cashPaise", mixedCash) else body.put("paymentMethod", "upi")
+                onSubmitSale(body)
+                mixedCash = 0
+                mode = PayMode.None
             }
             PayMode.Emi -> EmiScreen(
                 session = session, run = run, submit = submit,
@@ -402,7 +400,7 @@ fun SellTab(
     ) {
         val ready = session.canRecordSale && !session.busy && session.customerPhoneOk && session.offerUsedPaise <= session.offerPoolPaise &&
             session.cart.all { it.quantity >= 1 && it.quantity + session.offerQty(it.bookId) <= it.stockQty && it.pricePaise > 0 }
-        CheckoutPanel(session, ready, onPay = { m -> mixedCash = 0; mode = m })
+        CheckoutPanel(session, ready, onPay = { m -> mixedCash = 0; session.message = ""; mode = m })
     }
     }
 
@@ -458,13 +456,17 @@ fun SellTab(
     }
 }
 
-/** Split payment: part in cash, the rest by UPI (Razorpay QR, or the stall QR when Razorpay is off / offline). */
+/** Split payment: part in cash, the rest Online (Razorpay) or Offline (the stall's own QR). */
 @Composable
-private fun MixedScreen(session: LiveSession, onBack: () -> Unit, onNext: (Long) -> Unit) {
+private fun MixedScreen(session: LiveSession, onBack: () -> Unit, onNext: (Long, PayMode) -> Unit) {
     val due = session.cartEstimatePaise
     var cashText by remember { mutableStateOf("") }
     val cash = (cashText.toLongOrNull() ?: 0L) * 100
     val upi = due - cash
+    val online = session.razorpayEnabled && !session.offline
+    val offlineQr = stallQr(session, session.stallId) != null
+    var offline by remember { mutableStateOf(!online) }
+    val rest = if ((offline || !online) && offlineQr) PayMode.Offline else PayMode.Upi
     Text("Mixed payment", style = MaterialTheme.typography.titleLarge, color = Navy)
     Muted("Total due")
     Text(formatRupees(due), style = MaterialTheme.typography.displaySmall, fontWeight = FontWeight.Medium)
@@ -474,11 +476,16 @@ private fun MixedScreen(session: LiveSession, onBack: () -> Unit, onNext: (Long)
         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), modifier = Modifier.fillMaxWidth()
     )
     if (cashText.isNotEmpty()) {
-        if (cash in 1 until due) Text("UPI part ${formatRupees(upi)}", style = MaterialTheme.typography.headlineSmall, color = Navy)
+        if (cash in 1 until due) Text("Rest to pay ${formatRupees(upi)}", style = MaterialTheme.typography.headlineSmall, color = Navy)
         else Text("Cash part must be more than ₹0 and less than ${formatRupees(due)}", color = Danger)
     }
-    SaffronButton("Next: UPI ${if (cash in 1 until due) formatRupees(upi) else ""}", enabled = cash in 1 until due && session.canRecordSale && !session.busy,
-        onClick = { onNext(cash) }, icon = Icons.Filled.QrCode2)
+    Text("How is the rest paid?", color = Navy, fontWeight = FontWeight.SemiBold)
+    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        if (online) RoyalChip("Online", rest == PayMode.Upi) { offline = false }
+        if (offlineQr) RoyalChip("Offline (stall QR)", rest == PayMode.Offline) { offline = true }
+    }
+    SaffronButton("Next: collect ${if (cash in 1 until due) formatRupees(upi) else ""}", enabled = cash in 1 until due && session.canRecordSale && !session.busy && (online || offlineQr),
+        onClick = { onNext(cash, rest) }, icon = Icons.Filled.QrCode2)
     TextButton(onClick = onBack) { Text("Back to cart") }
 }
 
@@ -577,24 +584,6 @@ private fun CashScreen(session: LiveSession, onBack: () -> Unit, onConfirm: (Lon
     TextButton(onClick = onBack) { Text("Back to cart") }
 }
 
-@Composable
-private fun StallQrScreen(session: LiveSession, cashPaise: Long, onBack: () -> Unit, onConfirm: (String) -> Unit) {
-    val qrs = session.qrs.filter { it.optString("location_id") == session.stallId && it.optString("purpose") == "books" }
-    var chosen by remember { mutableStateOf(qrs.singleOrNull()?.optString("id").orEmpty()) }
-    Text("UPI with stall QR", style = MaterialTheme.typography.titleLarge)
-    Text(formatRupees(session.cartEstimatePaise - cashPaise), style = MaterialTheme.typography.displaySmall, fontWeight = FontWeight.Medium)
-    if (cashPaise > 0) Muted("Mixed: take ${formatRupees(cashPaise)} in cash too (total ${formatRupees(session.cartEstimatePaise)})")
-    Muted("Check the payment on the stall's UPI app before confirming.")
-    if (qrs.isEmpty()) Text("No QR configured for this stall", color = Danger)
-    qrs.forEach { q ->
-        OutlinedButton(onClick = { chosen = q.optString("id") }) { Text((if (chosen == q.optString("id")) "✓ " else "") + q.optString("qr_identifier")) }
-    }
-    Button(enabled = chosen.isNotEmpty() && !session.busy && session.canRecordSale, onClick = { onConfirm(chosen) }, modifier = Modifier.fillMaxWidth()) {
-        Text("Payment received: confirm")
-    }
-    TextButton(onClick = onBack) { Text("Back to cart") }
-}
-
 /** Draw a scannable QR from a UPI payload — local, ~instant, no banner download. */
 private fun encodeQrBitmap(payload: String, size: Int = 512): Bitmap {
     val bits = com.google.zxing.qrcode.QRCodeWriter().encode(
@@ -645,7 +634,7 @@ private fun RazorpayScreen(
     var secondsLeft by remember { mutableStateOf(0L) }
     var createError by remember { mutableStateOf<String?>(null) }
     val status = order?.optString("status").orEmpty()
-    val hasStallQr = session.qrs.any { it.optString("location_id") == session.stallId && it.optString("purpose") == "books" }
+    val hasStallQr = stallQr(session, session.stallId) != null
     val amount = order?.optLong("amountPaise")?.takeIf { it > 0 } ?: (session.cartEstimatePaise - cashPaise)
 
     fun startOrder() {
@@ -710,9 +699,9 @@ private fun RazorpayScreen(
             }
         } else {
             Text(createError ?: "Couldn't create the Razorpay QR.", color = Danger, fontWeight = FontWeight.Medium)
-            Muted("Use cash or the stall QR until Razorpay QR works.")
+            Muted("Use Cash or Offline until Online works again.")
             Button(enabled = session.pending.isEmpty() && !session.busy, onClick = { startOrder() }, modifier = Modifier.fillMaxWidth()) { Text("Try Razorpay again") }
-            if (hasStallQr) OutlinedButton(onClick = onStallQr, modifier = Modifier.fillMaxWidth()) { Text("Use stall QR instead") }
+            if (hasStallQr) OutlinedButton(onClick = onStallQr, modifier = Modifier.fillMaxWidth()) { Text("Use Offline (stall QR) instead") }
             OutlinedButton(onClick = onCash, modifier = Modifier.fillMaxWidth()) { Text("Take cash instead") }
             TextButton(onClick = onBack) { Text("Back to cart") }
         }

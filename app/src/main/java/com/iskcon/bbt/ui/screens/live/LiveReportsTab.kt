@@ -180,7 +180,7 @@ private fun SalesHistory(
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     RoundIcon(if (upi) Icons.Filled.QrCode2 else Icons.Filled.Payments, gold = !upi)
                     Column(Modifier.weight(1f)) {
-                        Text("${when (method) { "upi" -> "UPI"; "mixed" -> "Cash + UPI"; else -> "Cash" }} • ${istTime(sale.optString("createdAt"))}", fontWeight = FontWeight.Medium)
+                        Text("${when (method) { "upi" -> if (sale.optBoolean("offlineQr")) "Offline QR" else "Online"; "mixed" -> if (sale.optBoolean("offlineQr")) "Cash + Offline QR" else "Cash + Online"; "emi" -> "EMI"; else -> "Cash" }} • ${istTime(sale.optString("createdAt"))}", fontWeight = FontWeight.Medium)
                         if (sale.optLong("receiptNo") > 0) Muted("Receipt BBT-%06d".format(sale.optLong("receiptNo")))
                         if (voided) StatusChip("Voided", Tone.Bad)
                         else if (returned > 0) StatusChip("Returned ${formatRupees(returned)}", Tone.Warn)

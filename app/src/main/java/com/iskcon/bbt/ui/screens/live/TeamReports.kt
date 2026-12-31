@@ -87,6 +87,7 @@ internal fun StallDaysReport(session: LiveSession, r: JSONObject) {
                 Text(formatRupees(d.optLong("netPaise")), color = Navy, fontWeight = FontWeight.Bold, style = MaterialTheme.typography.titleMedium)
             }
             KeyValue("Cash / UPI", "${formatRupees(d.optLong("cashPaise"))} / ${formatRupees(d.optLong("upiPaise"))}")
+            if (d.optLong("offlinePaise") > 0) KeyValue("UPI Online / Offline QR", "${formatRupees(d.optLong("upiPaise") - d.optLong("offlinePaise"))} / ${formatRupees(d.optLong("offlinePaise"))}")
             KeyValue("Books sold", "${d.optInt("booksSold")} in ${d.optInt("sales")} bills" + if (d.optInt("freeBooks") > 0) " + ${d.optInt("freeBooks")} free" else "")
             KeyValue("Books given to the stall", "${d.optInt("booksGiven")}" + if (d.optInt("booksTakenBack") > 0) " (${d.optInt("booksTakenBack")} taken back)" else "")
             KeyValue("Books left at the end", "${d.optInt("stockEnd")}")

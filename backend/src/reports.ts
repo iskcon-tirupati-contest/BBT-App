@@ -52,11 +52,12 @@ const personOut = (r: any) => {
 
 /** Money and books of sales, grouped by [by]. Money is what was paid; free offer items count as books given out, apart. */
 const SOLD = (by: string, where: string) => `SELECT ${by}, count(*)::int AS sales, sum(x.books)::int AS books, sum(x.free)::int AS free_books,
-    sum(x.cash)::bigint AS cash, sum(x.upi)::bigint AS upi FROM (
+    sum(x.cash)::bigint AS cash, sum(x.upi)::bigint AS upi, sum(x.offline)::bigint AS offline FROM (
     SELECT s.*, ${IST('s.created_at')}::text AS day,
       (SELECT coalesce(sum(quantity),0) FROM sale_lines WHERE sale_id=s.id) AS books, (SELECT coalesce(sum(quantity),0) FROM sale_offer_lines WHERE sale_id=s.id) AS free,
       (SELECT coalesce(sum(amount_paise),0) FROM sale_payments WHERE sale_id=s.id AND method='cash') AS cash,
-      (SELECT coalesce(sum(amount_paise),0) FROM sale_payments WHERE sale_id=s.id AND method<>'cash') AS upi
+      (SELECT coalesce(sum(amount_paise),0) FROM sale_payments WHERE sale_id=s.id AND method<>'cash') AS upi,
+      (SELECT coalesce(sum(amount_paise),0) FROM sale_payments WHERE sale_id=s.id AND qr_code_id IS NOT NULL) AS offline
     FROM live_sales s WHERE ${IST('s.created_at')} BETWEEN $1::date AND $2::date AND ${where}) x GROUP BY ${by}`;
 
 const RETURNS = `SELECT r.location_id, ${IST('r.created_at')}::text AS day, sum(r.refund_paise)::bigint AS refund,
@@ -161,7 +162,7 @@ export class ReportsApi {
     if (loc && !names.size) throw new NotFoundException('Unknown stall');
     const at = (d: string, l: string) => {
       const k = d + l;
-      if (!rows.has(k)) rows.set(k, { day: d, locationId: l, locationName: names.get(l)?.name ?? '', people: [], sales: 0, booksSold: 0, freeBooks: 0, cashPaise: 0, upiPaise: 0, refundPaise: 0,
+      if (!rows.has(k)) rows.set(k, { day: d, locationId: l, locationName: names.get(l)?.name ?? '', people: [], sales: 0, booksSold: 0, freeBooks: 0, cashPaise: 0, upiPaise: 0, offlinePaise: 0, refundPaise: 0,
         booksReturned: 0, netPaise: 0, booksGiven: 0, booksTakenBack: 0, stockEnd: 0, closings: [] });
       return rows.get(k);
     };
@@ -176,7 +177,7 @@ export class ReportsApi {
     for (const s of bySeller.values()) {
       if (!names.has(s.location_id)) continue;
       const r = at(s.day, s.location_id);
-      r.sales += s.sales; r.booksSold += num(s.books); r.freeBooks += num(s.free_books); r.cashPaise += num(s.cash); r.upiPaise += num(s.upi);
+      r.sales += s.sales; r.booksSold += num(s.books); r.freeBooks += num(s.free_books); r.cashPaise += num(s.cash); r.upiPaise += num(s.upi); r.offlinePaise += num(s.offline);
     }
     for (const x of (await pool.query(RETURNS, args)).rows) if (names.has(x.location_id)) Object.assign(at(x.day, x.location_id), { refundPaise: num(x.refund), booksReturned: x.books });
     // Books that came to the stall or left it, apart from selling: challans and changes by the admin.
@@ -206,7 +207,7 @@ export class ReportsApi {
       FROM books b LEFT JOIN mv ON mv.book_id=b.id LEFT JOIN la ON la.book_id=b.id LEFT JOIN stock st ON st.book_id=b.id AND st.location_id=$2
       WHERE coalesce(mv.given,0)<>0 OR coalesce(mv.sold,0)<>0 OR coalesce(st.quantity,0)-coalesce(la.d,0)<>0 ORDER BY sold DESC, b.title`, [from, loc])).rows : null;
     return { from, to, locationId: loc, days, books,
-      totals: { sales: sum('sales'), booksSold: sum('booksSold'), freeBooks: sum('freeBooks'), cashPaise: sum('cashPaise'), upiPaise: sum('upiPaise'), refundPaise: sum('refundPaise'), netPaise: sum('netPaise'), booksGiven: sum('booksGiven') } };
+      totals: { sales: sum('sales'), booksSold: sum('booksSold'), freeBooks: sum('freeBooks'), cashPaise: sum('cashPaise'), upiPaise: sum('upiPaise'), offlinePaise: sum('offlinePaise'), refundPaise: sum('refundPaise'), netPaise: sum('netPaise'), booksGiven: sum('booksGiven') } };
   }
 
   /** Everybody's totals for a period. */

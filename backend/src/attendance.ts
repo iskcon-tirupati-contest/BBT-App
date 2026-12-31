@@ -201,7 +201,9 @@ export class AttendanceApi {
     const id = uuid(sid);
     if (!(await pool.query('SELECT 1 FROM shift_members WHERE shift_id=$1 AND staff_id=$2', [id, a.id])).rowCount && a.role !== 'super_admin') throw new ForbiddenException();
     const p = (await pool.query(SHIFT_MONEY_SQL, [id])).rows[0];
-    return { shiftId: id, expectedCashPaise: num(p.cash), expectedUpiPaise: num(p.upi) };
+    // Part of the UPI that sellers confirmed by hand on the stall's own QR: check it in that QR's app.
+    const o = (await pool.query('SELECT coalesce(sum(p.amount_paise),0) AS t FROM sale_payments p JOIN live_sales s ON s.id=p.sale_id WHERE s.shift_id=$1 AND p.qr_code_id IS NOT NULL', [id])).rows[0];
+    return { shiftId: id, expectedCashPaise: num(p.cash), expectedUpiPaise: num(p.upi), expectedOfflinePaise: num(o.t) };
   }
 
   /** Open Shift: photo + GPS, between start and end of the shift. Opens the stall shift if it is the first. */

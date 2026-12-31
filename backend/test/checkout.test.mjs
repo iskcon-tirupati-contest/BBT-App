@@ -257,4 +257,43 @@ test('wrong amount goes to admin review; expiry unblocks shift close; late payme
   await assertLedgerInvariant();
 });
 
+
+test('stall QR picture: one per stall, admin only; an Offline sale is counted apart from Online', async () => {
+  const jpg = n => Buffer.concat([Buffer.from([0xff, 0xd8, 0xff, 0xe0]), Buffer.alloc(200, n)]).toString('base64');
+  const put = (photo, token = S.admin, id = rid()) => post('/locations/qr', { requestId: id, locationId: S.stall, photo }, token);
+  const mine = async () => (await ok(get('/payment-qr-codes', S.seller))).filter(q => q.location_id === S.stall && q.image_id);
+  await status(put(jpg(1), S.seller), 403);
+  await status(put(Buffer.alloc(200, 1).toString('base64')), 400);
+  const once = rid(), first = await ok(put(jpg(1), S.admin, once));
+  assert.deepEqual(await ok(put(jpg(1), S.admin, once)), first); // sent twice, saved once
+  const second = await ok(put(jpg(2)));
+  assert.equal(second.qrCodeId, first.qrCodeId);
+  const qrs = await mine();
+  assert.deepEqual(qrs.map(q => q.image_id), [second.imageId]);
+  const img = await fetch(API + '/locations/qr/' + second.imageId, { headers: { authorization: 'Bearer ' + S.seller } });
+  assert.deepEqual([img.status, img.headers.get('content-type'), Buffer.from(await img.arrayBuffer()).toString('base64')], [200, 'image/jpeg', jpg(2)]);
+  assert.equal((await fetch(API + '/locations/qr/' + second.imageId)).status, 401);
+
+  const now = Date.now(); // the test before this one closed the shift
+  S.shift = (await ok(post('/shifts', { requestId: rid(), locationId: S.stall, businessDate: istDay(), startsAt: new Date(now + 9 * 3600e3).toISOString(), endsAt: new Date(now + 12 * 3600e3).toISOString() }, S.admin))).id;
+  await ok(post('/shifts/members', { requestId: rid(), shiftId: S.shift, staffIds: [S.sellerId] }, S.admin));
+  await ok(post('/shifts/open', { requestId: rid(), shiftId: S.shift }, S.admin));
+  const sum = async () => (await ok(get(`/reports/sales-summary?from=${istDay()}&to=${istDay()}&locationId=${S.stall}`, S.admin))).totals;
+  const expected = () => ok(get('/attendance/expected/' + S.shift, S.seller));
+  const [b, e, stock] = [await sum(), await expected(), await qtyAt(S.stall, S.ssr)];
+  const sale = extra => post('/sales', { requestId: rid(), locationId: S.stall, shiftId: S.shift, qrCodeId: first.qrCodeId, lines: lines([S.ssr, 1]), ...extra }, S.seller);
+  const s1 = await ok(sale({ paymentMethod: 'upi' }));
+  await ok(sale({ paymentMethod: 'mixed', cashPaise: 4000 }));
+  const [b2, e2] = [await sum(), await expected()];
+  assert.deepEqual([b2.upi_paise - b.upi_paise, b2.offline_paise - b.offline_paise, b2.cash_paise - b.cash_paise], [16000, 16000, 4000]);
+  assert.equal(e2.expectedOfflinePaise - e.expectedOfflinePaise, 16000);
+  assert.equal(await qtyAt(S.stall, S.ssr), stock - 2);
+  assert.equal((await ok(get('/sales/mine', S.seller))).find(x => x.id === s1.id).offlineQr, true);
+  assert.ok((await ok(get(`/reports/stall-days?from=${istDay()}&to=${istDay()}&locationId=${S.stall}`, S.admin))).totals.offlinePaise >= 16000);
+
+  await ok(put(null));
+  assert.deepEqual(await mine(), []);
+  await ok(sale({ paymentMethod: 'upi' })); // a sale made without network before the picture was taken off still syncs
+});
+
 test.after(async () => { server.close(); await db.end(); });

@@ -249,6 +249,10 @@ private fun SalesSummary(r: JSONObject) {
         sub = "${t.optInt("books")} books • ${t.optInt("txns")} sales" + (if (t.optInt("voided") > 0) " • ${t.optInt("voided")} voided" else ""),
         figures = listOf("Cash" to formatRupees(t.optLong("cash_paise")), "UPI" to formatRupees(t.optLong("upi_paise")), "Net" to formatRupees(t.optLong("net_paise", t.optLong("total_paise"))))
     )
+    if (t.optLong("offline_paise") > 0) RoyalCard {
+        KeyValue("UPI Online (Razorpay)", formatRupees(t.optLong("upi_paise") - t.optLong("offline_paise")))
+        KeyValue("UPI Offline (stall QR, check in its app)", formatRupees(t.optLong("offline_paise")))
+    }
     if (listOf("discount_paise", "refund_paise", "donation_paise", "offer_value_paise").any { t.optLong(it) > 0 }) RoyalCard {
         if (t.optLong("donation_paise") > 0) KeyValue("Donations (extra from maximum price)", formatRupees(t.optLong("donation_paise")))
         if (t.optLong("offer_value_paise") > 0) KeyValue("Free offer items given", formatRupees(t.optLong("offer_value_paise")))

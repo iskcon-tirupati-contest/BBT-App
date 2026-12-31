@@ -85,6 +85,8 @@ class LiveSession {
     var countDetail by mutableStateOf<JSONObject?>(null)
     var ledger by mutableStateOf<JSONObject?>(null)
     var razorpayEnabled by mutableStateOf(false)
+    /** EMI is hidden until the server switches it on. */
+    var emiEnabled by mutableStateOf(false)
     /** Minimum cart total (paise) for bank/card EMI; from /payments/config. */
     var emiMinPaise by mutableStateOf(300_000L)
 
@@ -259,6 +261,7 @@ class LiveSession {
         attendance = null
         attendanceAction = null
         razorpayEnabled = false
+        emiEnabled = false
         emiMinPaise = 300_000L
         offline = false
         token = ""

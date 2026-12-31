@@ -289,3 +289,4 @@ tr.justSaved td{animation:justSaved 2.5s ease-out}@keyframes justSaved{from{back
 .still .kpi{animation:none} /* the figures do not fly in again on every tick */
 .scanBtn{border:0;border-radius:10px;padding:7px 14px;min-width:92px;font:inherit;font-size:.82rem;font-weight:600;cursor:pointer;background:#dfe7f3;color:#40597f}.scanBtn:hover{background:#cfdbec}
 .scanBtn.done{background:var(--navy);color:var(--gold-3)}.scanBtn.done:hover{background:var(--navy-deep)}
+.qrShot img{display:block;max-width:100%;max-height:340px;margin:0 0 12px;border:1px solid var(--line);border-radius:12px;background:#fff}

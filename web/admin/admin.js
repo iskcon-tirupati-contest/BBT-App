@@ -368,10 +368,10 @@ route('reports', { label: 'Reports', roles: ['super_admin', 'auditor'], render: 
         const r = await api(`reports/sales-summary?from=${from.value}&to=${to.value}${loc.value ? '&locationId=' + loc.value : ''}`);
         const t = r.totals;
         out.replaceChildren(
-          h('div', { class: 'kpis' }, kpi('Sales', rs(t.total_paise), `${t.txns} bills`, 'good'), kpi('Cash', rs(t.cash_paise)), kpi('UPI / EMI', rs(t.upi_paise)), kpi('Books', n0(t.books)),
+          h('div', { class: 'kpis' }, kpi('Sales', rs(t.total_paise), `${t.txns} bills`, 'good'), kpi('Cash', rs(t.cash_paise)), kpi('UPI', rs(t.upi_paise), upiSplit(t.upi_paise, t.offline_paise)), kpi('Books', n0(t.books)),
             kpi('Refunds', rs(t.refund_paise), `${t.books_returned} books back`), kpi('Discounts', rs(t.discount_paise), `${t.discounted} bills`), kpi('Donations', rs(t.donation_paise || 0), `free items ${rs(t.offer_value_paise || 0)}`), kpi('Net', rs(t.net_paise)), kpi('Voided', t.voided, null, t.voided ? 'alert' : '')),
           h('div', { class: 'cols2' },
-            panel('By day and stall', table(r.byDay, [['Day', x => fmtDay(x.day)], ['Stall', x => x.location_name], ['Bills', x => x.txns, 'num'], ['Books', x => x.books, 'num'], ['Cash', x => rs(x.cash_paise), 'num'], ['UPI', x => rs(x.upi_paise), 'num'], ['Net', x => rs(x.net_paise), 'num']])),
+            panel('By day and stall', table(r.byDay, [['Day', x => fmtDay(x.day)], ['Stall', x => x.location_name], ['Bills', x => x.txns, 'num'], ['Books', x => x.books, 'num'], ['Cash', x => rs(x.cash_paise), 'num'], ['UPI', x => rs(x.upi_paise), 'num'], ['Offline QR', x => (x.offline_paise ? rs(x.offline_paise) : ''), 'num'], ['Net', x => rs(x.net_paise), 'num']])),
             panel('Top titles', table(r.byTitle, [['Title', x => x.title], ['Language', x => x.language], ['Books', x => x.books, 'num'], ['Amount', x => rs(x.total_paise), 'num']]))));
       } catch (e) { out.replaceChildren(h('div', { class: 'empty' }, e.message)); }
     };
@@ -385,7 +385,7 @@ route('reports', { label: 'Reports', roles: ['super_admin', 'auditor'], render: 
     const go = async e => { const s = await run(e?.target, () => api('sales/by-receipt/' + encodeURIComponent(no.value.trim()))); if (s) saleDrawer(s.id); };
     no.addEventListener('keydown', e => { if (e.key === 'Enter') go(); });
     return h('div', null, panel(null, h('div', { class: 'row' }, field('Find a bill', no), btn('Open', go))), table(rows, [['Bill', r => r.receipt_no ? '#' + r.receipt_no : '—'], ['When', r => fmt(r.created_at)], ['Stall', r => locName(locs, r.location_id)], ['Seller', r => who(r.seller_id)],
-      ['Pay', r => r.payment_method], ['Total', r => rs(r.total_paise), 'num'], ['', r => (r.voided_at ? pill('voided', 'bad') : null)]], { onRow: r => saleDrawer(r.id) }));
+      ['Pay', payLabel], ['Total', r => rs(r.total_paise), 'num'], ['', r => (r.voided_at ? pill('voided', 'bad') : null)]], { onRow: r => saleDrawer(r.id) }));
   },
   review: async () => {
     const rows = await api('payments/razorpay/review');
@@ -448,7 +448,7 @@ function saleDrawer(id) {
     const reason = inp({ placeholder: 'Why is this bill being voided?' });
     return h('div', null,
       h('dl', { class: 'kv' }, h('dt', null, 'Stall'), h('dd', null, s.locationName), h('dt', null, 'Seller'), h('dd', null, s.seller), h('dt', null, 'When'), h('dd', null, fmt(s.createdAt)),
-        h('dt', null, 'Payment'), h('dd', null, s.payments.map(p => `${p.method} ${rs(p.amountPaise)}`).join(' + ')), h('dt', null, 'Total'), h('dd', null, rs(s.totalPaise), s.discountPaise ? ` (discount ${rs(s.discountPaise)}${s.discountReason ? ': ' + s.discountReason : ''})` : ''),
+        h('dt', null, 'Payment'), h('dd', null, s.payments.map(p => `${p.qrCodeId ? 'Offline QR' : p.method === 'upi' ? 'Online' : p.method === 'emi' ? 'EMI' : 'Cash'} ${rs(p.amountPaise)}`).join(' + ')), h('dt', null, 'Total'), h('dd', null, rs(s.totalPaise), s.discountPaise ? ` (discount ${rs(s.discountPaise)}${s.discountReason ? ': ' + s.discountReason : ''})` : ''),
         s.offers?.length ? [h('dt', null, 'Free items'), h('dd', null, s.offers.map(o => `${o.title} × ${o.quantity}`).join(', '))] : null,
         s.donationPaise ? [h('dt', null, 'Donation'), h('dd', null, `${rs(s.donationPaise)} (included in the total)`)] : null,
         s.customerName || s.customerPhone ? [h('dt', null, 'Customer'), h('dd', null, [s.customerName, s.customerPhone].filter(Boolean).join(' · '))] : null,
@@ -509,7 +509,9 @@ async function fileToJpeg(file, max = 1000) {
   const img = await createImageBitmap(file);
   const k = Math.min(1, max / Math.max(img.width, img.height));
   const c = h('canvas', { width: Math.round(img.width * k), height: Math.round(img.height * k) });
-  c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
+  const g = c.getContext('2d');
+  g.fillStyle = '#fff'; g.fillRect(0, 0, c.width, c.height); // a see-through PNG would turn black
+  g.drawImage(img, 0, 0, c.width, c.height);
   return c.toDataURL('image/jpeg', 0.85);
 }
 function bookDrawer(id) {
@@ -986,11 +988,32 @@ route('stalls', { label: 'Stalls', title: 'Stalls & places', roles: ['super_admi
     table(locs, [['Name', l => h('b', null, l.name)], ['Kind', l => l.kind], ['Books', l => n0(ov.stalls.find(s => s.id === l.id)?.qty ?? (l.kind === 'godown' ? '' : 0)), 'num'],
       ['Staff', l => staff.filter(s => s.active && s.location_ids.includes(l.id)).map(s => s.full_name || s.username).join(', ')],
       ['GPS pin', l => (l.kind === 'stall' ? (l.latitude != null ? pill(`pinned · ${l.geofence_m || 150} m`, 'ok') : pill('not pinned', 'warn')) : '')],
-      ['UPI QR', l => qrs.filter(q => q.location_id === l.id).length || '']], { onRow: l => stallDrawer(l, qrs) }));
+      ['Offline QR', l => (l.kind === 'stall' ? (qrs.some(q => q.location_id === l.id && q.image_id) ? pill('added', 'ok') : pill('no QR', 'warn')) : '')]], { onRow: l => stallDrawer(l, qrs) }));
 } });
+/** The stall's own UPI QR picture: sellers show it for an Offline payment. One per stall. */
+function stallQrPanel(l, qrs, after) {
+  const has = qrs.find(q => q.location_id === l.id && q.image_id), numbers = qrs.filter(q => q.location_id === l.id && !q.qr_identifier.startsWith('STALL-')).map(q => q.qr_identifier);
+  const file = h('input', { type: 'file', accept: 'image/*', style: 'display:none' }), out = h('div');
+  const show = (img, ...more) => out.replaceChildren(h('div', { class: 'qrShot' }, img), ...more);
+  const save = async (b, photo, text) => { if (await run(b, () => mutate('locations/qr', { locationId: l.id, photo }), text)) after(); };
+  const now = () => (has ? show(authImg('locations/qr/' + has.image_id, 'QR of ' + l.name)) : out.replaceChildren(h('p', { class: 'muted' }, 'No QR picture yet. Without it the seller cannot take an Offline payment at this stall.')));
+  file.addEventListener('change', async () => {
+    if (!file.files[0]) return;
+    let photo;
+    try { photo = await fileToJpeg(file.files[0], 1200); } catch { return toast('Could not open that picture', true); }
+    file.value = '';
+    show(h('img', { src: photo, alt: 'New QR' }), h('p', null, `Is this the right QR for ${l.name}? Customers' money goes to this account.`),
+      h('div', { class: 'actions' }, btn('Save QR', e => save(e.target, photo, 'QR saved for ' + l.name), 'primary'), btn('Cancel', now, 'ghost')));
+  });
+  now();
+  return panel('QR for Offline payment', numbers.length ? h('p', { class: 'muted small' }, 'QR number: ' + numbers.join(', ')) : null, out,
+    isAdmin() ? h('div', { class: 'actions' }, btn(has ? 'Choose another picture' : 'Upload the QR picture', () => file.click(), 'ghost'), has ? btn('Remove', e => { if (confirm(`Take the QR off ${l.name}?`)) save(e.target, null, 'QR removed'); }, 'danger') : null, file) : null);
+}
+/** How a bill was paid, from a list row. */
+const payLabel = r => { const upi = r.offline_qr ? 'Offline QR' : 'Online'; return { upi, mixed: 'Cash + ' + upi, emi: 'EMI', cash: 'Cash' }[r.payment_method] || r.payment_method; };
+const upiSplit = (upi, offline) => (offline ? `Online ${rs(upi - offline)} · Offline QR ${rs(offline)}` : null);
 function stallDrawer(l, qrs) {
   const name = inp({ value: l.name }), radius = inp({ type: 'number', value: l.geofence_m || 150, style: 'width:100px' });
-  const qid = inp({ placeholder: 'QR identifier / merchant id' }), upi = inp({ placeholder: 'UPI id (optional)' });
   const after = () => { forget('locations', 'dir'); closeDrawer(); reload(); };
   openDrawer(l.name,
     isAdmin() ? panel('Name', h('div', { class: 'row' }, h('div', { class: 'grow' }, name), btn('Rename', async e => { if (await run(e.target, () => mutate('locations/rename', { locationId: l.id, name: name.value.trim() }), 'Renamed')) after(); }))) : null,
@@ -1004,8 +1027,7 @@ function stallDrawer(l, qrs) {
           after();
         }, err => { e.target.disabled = false; toast(err.message || 'Could not read location', true); }, { enableHighAccuracy: true, timeout: 20000 });
       }, 'primary'))) : null,
-    l.kind === 'stall' ? panel('UPI QR codes for books', table(qrs.filter(q => q.location_id === l.id), [['Identifier', q => q.qr_identifier], ['UPI', q => q.upi_id], ['Purpose', q => q.purpose], ['From', q => fmtDay(q.active_from)]], { empty: 'No QR yet' }),
-      isAdmin() ? h('div', { class: 'row', style: 'margin-top:10px' }, h('div', { class: 'grow' }, qid), upi, btn('Add QR', async e => { if (await run(e.target, () => mutate('payment-qr-codes', { locationId: l.id, qrIdentifier: qid.value.trim(), purpose: 'books', upiId: upi.value.trim() || undefined }), 'QR added')) after(); })) : null) : null,
+    l.kind === 'stall' ? stallQrPanel(l, qrs, after) : null,
     isAdmin() ? h('div', { class: 'actions' }, btn('Switch off this location', async e => { if (confirm(`Switch off ${l.name}? It disappears from lists.`) && await run(e.target, () => mutate('locations/active', { locationId: l.id, active: false }), 'Switched off')) after(); }, 'danger')) : null);
 }
 

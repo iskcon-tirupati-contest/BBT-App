@@ -360,6 +360,7 @@ private fun CashCountDialog(s: JSONObject, exp: JSONObject, onCancel: () -> Unit
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Text("Count the cash in the box and check UPI received. Closing your shift also closes the stall.", style = MaterialTheme.typography.bodyMedium)
                 Text("App expects: cash ${formatRupees(exp.optLong("expectedCashPaise"))} • UPI ${formatRupees(exp.optLong("expectedUpiPaise"))}", color = Navy, fontWeight = FontWeight.SemiBold)
+                if (exp.optLong("expectedOfflinePaise") > 0) Muted("Of the UPI, ${formatRupees(exp.optLong("expectedOfflinePaise"))} came on the stall's own QR (Offline).")
                 OutlinedTextField(cash, { cash = it }, label = { Text("Cash counted (₹)") }, singleLine = true, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal))
                 OutlinedTextField(upi, { upi = it }, label = { Text("UPI received (₹)") }, singleLine = true, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal))
             }

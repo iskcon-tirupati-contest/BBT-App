@@ -90,6 +90,7 @@ private fun CloseShiftDialog(session: LiveSession, r: JSONObject, run: (suspend 
         expected?.let {
             KeyValue("Cash expected", formatRupees(it.optLong("expectedCashPaise")))
             KeyValue("UPI expected", formatRupees(it.optLong("expectedUpiPaise")))
+            if (it.optLong("expectedOfflinePaise") > 0) KeyValue("of it, Offline QR", formatRupees(it.optLong("expectedOfflinePaise")))
         }
         RoyalField(cash, { cash = digits(it) }, "Cash counted (₹)", keyboard = KeyboardType.Decimal)
         RoyalField(upi, { upi = digits(it) }, "UPI received (₹)", keyboard = KeyboardType.Decimal)
@@ -119,7 +120,7 @@ internal fun BillsReport(session: LiveSession, rows: List<JSONObject>, number: S
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                     Text("#${s.optString("receipt_no")} • ${session.locationName(s.optString("location_id"))}", color = Navy, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    Muted("${istTime(s.optString("created_at"))} • ${staff?.let { staffLabel(it) } ?: "—"} • ${s.optString("payment_method").uppercase()}")
+                    Muted("${istTime(s.optString("created_at"))} • ${staff?.let { staffLabel(it) } ?: "—"} • ${payLabel(s)}")
                 }
                 Column(horizontalAlignment = Alignment.End) {
                     Text(formatRupees(s.optLong("total_paise")), color = Navy, fontWeight = FontWeight.Bold)
@@ -153,4 +154,10 @@ internal fun VoidBill(session: LiveSession, sale: JSONObject, run: (suspend () -
         RoyalField(reason, { reason = it.take(500) }, "Reason")
         if (session.message.isNotEmpty()) Text(session.message, color = Danger, style = MaterialTheme.typography.bodySmall)
     }
+}
+
+/** How a bill was paid, from the bills list. */
+private fun payLabel(s: JSONObject): String {
+    val upi = if (s.optBoolean("offline_qr")) "Offline QR" else "Online"
+    return when (s.optString("payment_method")) { "upi" -> upi; "mixed" -> "Cash + $upi"; "emi" -> "EMI"; else -> "Cash" }
 }

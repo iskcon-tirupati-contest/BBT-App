@@ -70,10 +70,11 @@ export class SalesApi {
         count(*) FILTER (WHERE s.voided_at IS NOT NULL)::int AS voided,
         COALESCE(SUM((SELECT SUM(quantity) FROM sale_lines WHERE sale_id=s.id)) FILTER (WHERE s.voided_at IS NULL),0)::int AS books,
         COALESCE(SUM(p.amount_paise) FILTER (WHERE s.voided_at IS NULL AND p.method='cash'),0) AS cash_paise,
-        COALESCE(SUM(p.amount_paise) FILTER (WHERE s.voided_at IS NULL AND p.method IN ('upi','emi')),0) AS upi_paise
+        COALESCE(SUM(p.amount_paise) FILTER (WHERE s.voided_at IS NULL AND p.method IN ('upi','emi')),0) AS upi_paise,
+        COALESCE(SUM(p.amount_paise) FILTER (WHERE s.voided_at IS NULL AND p.qr_code_id IS NOT NULL),0) AS offline_paise
       FROM sales s JOIN locations l ON l.id=s.location_id LEFT JOIN sale_payments p ON p.sale_id=s.id
       WHERE ${where} GROUP BY 1, s.location_id, l.name ORDER BY 1 DESC, l.name`, args)).rows
-      .map((r: any) => ({ ...r, cash_paise: num(r.cash_paise), upi_paise: num(r.upi_paise), total_paise: num(r.cash_paise) + num(r.upi_paise) }));
+      .map((r: any) => ({ ...r, cash_paise: num(r.cash_paise), upi_paise: num(r.upi_paise), offline_paise: num(r.offline_paise), total_paise: num(r.cash_paise) + num(r.upi_paise) }));
     const byTitle = (await pool.query(`SELECT sl.book_id, b.title, b.language, SUM(sl.quantity)::int AS books,
         SUM(sl.quantity::bigint*sl.price_paise) AS total_paise
       FROM live_sales s JOIN sale_lines sl ON sl.sale_id=s.id JOIN books b ON b.id=sl.book_id
@@ -105,8 +106,8 @@ export class SalesApi {
     }
     const totals = byDay.reduce((t: any, r: any) => ({
       txns: t.txns + r.txns, voided: t.voided + r.voided, books: t.books + r.books,
-      cash_paise: t.cash_paise + r.cash_paise, upi_paise: t.upi_paise + r.upi_paise, total_paise: t.total_paise + r.total_paise,
-    }), { txns: 0, voided: 0, books: 0, cash_paise: 0, upi_paise: 0, total_paise: 0 });
+      cash_paise: t.cash_paise + r.cash_paise, upi_paise: t.upi_paise + r.upi_paise, offline_paise: t.offline_paise + r.offline_paise, total_paise: t.total_paise + r.total_paise,
+    }), { txns: 0, voided: 0, books: 0, cash_paise: 0, upi_paise: 0, offline_paise: 0, total_paise: 0 });
     totals.refund_paise = refunds.reduce((t: number, r: any) => t + num(r.refund_paise), 0);
     totals.books_returned = refunds.reduce((t: number, r: any) => t + r.books_returned, 0);
     totals.net_paise = totals.total_paise - totals.refund_paise;

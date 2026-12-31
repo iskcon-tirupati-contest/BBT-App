@@ -160,7 +160,7 @@ function shiftDrawer(s) {
       ['scheduled', 'open'].includes(s.status) && admin ? panel('Who is on this shift', h('div', { class: 'actions' }, boxes.map(({ w, b }) => h('label', { class: 'chk' }, b, nameOf(w)))),
         h('div', { class: 'actions' }, btn('Save staff', async e => { if (await run(e.target, () => mutate('shifts/members', { shiftId: s.id, staffIds: boxes.filter(x => x.b.checked).map(x => x.w.id) }), 'Staff updated')) after(); }))) : null,
       s.status === 'scheduled' && admin ? panel('Open the shift', h('p', { class: 'muted small' }, 'Normally staff open their own shift with a photo at the stall. Use this only if needed.'), btn('Open shift now', async e => { if (await run(e.target, () => mutate('shifts/open', { shiftId: s.id }), 'Shift opened')) after(); }, 'primary')) : null,
-      s.status === 'open' && admin ? panel('Close the shift', exp ? h('p', null, `Expected: cash ${rs(exp.expectedCashPaise)} · UPI ${rs(exp.expectedUpiPaise)}`) : null,
+      s.status === 'open' && admin ? panel('Close the shift', exp ? h('p', null, `Expected: cash ${rs(exp.expectedCashPaise)} · UPI ${rs(exp.expectedUpiPaise)}${exp.expectedOfflinePaise ? ` (of it Offline QR ${rs(exp.expectedOfflinePaise)})` : ''}`) : null,
         h('div', { class: 'row' }, field('Cash counted (₹)', cash), field('UPI shown on phone (₹)', upi), field('Notes', notes, 'grow')),
         h('div', { class: 'actions' }, btn('Close shift', async e => { if (await run(e.target, async () => mutate('shifts/close', { shiftId: s.id, countedCashPaise: toPaise(cash.value, true), declaredUpiPaise: toPaise(upi.value, true), notes: notes.value.trim() || undefined }), 'Shift closed')) after(); }, 'danger'))) : null);
   });
