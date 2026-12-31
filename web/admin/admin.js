@@ -87,12 +87,15 @@ const spinner = () => h('div', { class: 'spin' });
 function tabs(items, current, onPick) {
   return h('div', { class: 'tabs' }, items.map(([k, l]) => h('button', { type: 'button', class: k === current ? 'on' : null, onclick: () => onPick(k) }, l)));
 }
+let refreshStock = () => reload(); // set by the stock page
 /** A tabbed page: keeps the chosen tab in the URL (#/page?tab=x). */
 function tabbed(params, items, renderers) {
   const cur = items.some(([k]) => k === params.get('tab')) ? params.get('tab') : items[0][0];
   const body = h('div', null, spinner());
   const root = h('div', null, tabs(items, cur, k => { location.hash = `#/${currentRoute}?tab=${k}`; }), body);
-  Promise.resolve(renderers[cur](params)).then(n => body.replaceChildren(n)).catch(e => body.replaceChildren(h('div', { class: 'empty' }, e.message)));
+  const filled = Promise.resolve(renderers[cur](params)).then(n => body.replaceChildren(n));
+  if (softly) return filled.then(() => root); // an update after a save: swap the page only when the new one is ready
+  filled.catch(e => body.replaceChildren(h('div', { class: 'empty' }, e.message)));
   return root;
 }
 const STATUS_PILL = { paid: 'warn', packed: 'info', shipped: 'info', delivered: 'ok', needs_review: 'bad', pending_payment: '', cancelled: 'bad', expired: '', open: 'ok', scheduled: 'info', closed: '', approved: 'ok', present: 'ok', on_duty: 'info', absent: 'bad', absent_not_closed: 'warn', not_yet: '' };
@@ -221,8 +224,11 @@ function buildNav() {
   }));
 }
 function badge(k, n) { const e = $('badge_' + k); if (e) { e.textContent = n; e.hidden = !n; } }
-async function render() {
+let softly = false, renderNo = 0;
+/** soft: after a save, keep the page and its scroll in view until the new data is ready. */
+async function render(soft = false) {
   if (!S.me) return;
+  softly = soft; const no = ++renderNo;
   const [path, qs] = (location.hash.replace(/^#\/?/, '') || 'home').split('?');
   let key = path.split('/')[0];
   key = OLD_LINKS[key] || key;
@@ -234,13 +240,18 @@ async function render() {
   $('title').textContent = r.title || r.label;
   document.title = `${r.title || r.label} · BBT Admin`;
   const page = $('page');
-  page.replaceChildren(spinner());
+  if (!soft) page.replaceChildren(spinner());
   try {
     const node = await r.render(new URLSearchParams(qs || ''));
-    if (currentRoute === key) { page.replaceChildren(node); page.style.animation = 'none'; void page.offsetWidth; page.style.animation = ''; }
-  } catch (e) { page.replaceChildren(h('div', { class: 'empty' }, e.message)); }
+    if (no !== renderNo) return; // another page was opened meanwhile
+    const tops = soft ? [...page.querySelectorAll('.tbl')].map(t => t.scrollTop) : [], y = scrollY;
+    page.replaceChildren(node); page.style.animation = 'none';
+    if (soft) { page.querySelectorAll('.tbl').forEach((t, i) => (t.scrollTop = tops[i] || 0)); scrollTo(0, y); }
+    else { void page.offsetWidth; page.style.animation = ''; }
+  } catch (e) { if (no !== renderNo) return; if (soft) toast(e.message, true); else page.replaceChildren(h('div', { class: 'empty' }, e.message)); }
+  finally { if (no === renderNo) softly = false; }
 }
-const reload = () => render();
+const reload = () => render(true);
 
 // ===================== Dashboard =====================
 route('home', { label: 'Home', title: 'Dashboard', roles: ['super_admin', 'auditor'], render: async () => {
@@ -586,20 +597,28 @@ route('inventory', { label: 'Inventory', roles: ['super_admin', 'auditor', 'godo
       panel(null, h('p', { class: 'muted small' }, 'Click a stall to see its books, change a count or add stock.'), q), out);
   },
   stock: async p => {
-    const [locs, rows, board] = await Promise.all([locations(), api('stock'), isAdmin() ? api('restocks').catch(() => null) : null]);
+    const load = () => Promise.all([api('stock'), isAdmin() ? api('restocks').catch(() => null) : null]);
+    const locs = await locations();
+    let [rows, board] = await load();
     const loc = sel(locs.map(l => [l.id, `${l.name} (${l.kind})`]), p.get('location') || locs.find(l => l.kind === 'godown')?.id);
-    const q = inp({ placeholder: 'Search title or SKU' }), out = h('div');
-    const draw = () => {
+    const q = inp({ placeholder: 'Search title, language or SKU' }), out = h('div');
+    const draw = changed => {
       const s = q.value.trim().toLowerCase();
-      const list = rows.filter(r => r.location_id === loc.value && r.quantity > 0 && (!s || r.title.toLowerCase().includes(s) || r.sku.toLowerCase().includes(s))).sort((a, b) => a.title.localeCompare(b.title));
+      const list = rows.filter(r => r.location_id === loc.value && r.quantity > 0 && (!s || [r.title, r.language, r.sku].some(v => String(v || '').toLowerCase().includes(s)))).sort((a, b) => a.title.localeCompare(b.title));
+      const top = changed ? out.querySelector('.tbl')?.scrollTop || 0 : 0;
       const units = list.reduce((t, r) => t + r.quantity, 0), value = list.reduce((t, r) => t + r.quantity * Math.max(0, Number(r.effective_price_paise) || 0), 0);
       const place = locs.find(l => l.id === loc.value);
       out.replaceChildren(isAdmin() && place ? placeTools(place, locs, rows, board?.pending || []) : '', h('div', { class: 'kpis' }, kpi('Titles', n0(list.length)), kpi('Books', n0(units)), kpi('Value', rs(value))),
-        table(list.slice(0, 500), [['Title', r => r.title], ['Language', r => r.language], ['SKU', r => r.sku], ['Qty', r => n0(r.quantity), 'num'], ['Price', r => (r.effective_price_paise > 0 ? rs(r.effective_price_paise) : pill('no price', 'warn')), 'num']],
+        table(list.slice(0, 500), [['Title', r => r.title], ['Language', r => r.language], ['SKU', r => r.sku], ['Qty', r => n0(r.quantity), 'num'], ['Minimum', r => (r.effective_price_paise > 0 ? rs(r.effective_price_paise) : pill('no price', 'warn')), 'num'], ['Maximum', r => (r.max_price_paise > r.effective_price_paise ? rs(r.max_price_paise) : ''), 'num']],
           { onRow: r => (isAdmin() ? quantityDrawer(r, locs) : ledgerDrawer(r.location_id, r.book_id, `${r.title} · ${locName(locs, r.location_id)}`)), empty: 'No stock here' }));
+      if (changed) { const t = out.querySelector('.tbl'); t.scrollTop = top; t.querySelectorAll('tbody tr')[list.findIndex(r => r.book_id === changed)]?.classList.add('justSaved'); }
     };
-    loc.addEventListener('change', draw); q.addEventListener('input', draw); draw();
-    return h('div', null, panel(null, h('div', { class: 'row' }, field('Location', loc), h('div', { class: 'grow' }, q))), out);
+    // After a save only the numbers and the table are drawn again: the place, the search and the scroll stay.
+    refreshStock = async bookId => { if (!out.isConnected) return reload(); [rows, board] = await load(); draw(bookId || 'all'); };
+    // The place is kept in the address, so Refresh and Back open the same stall.
+    loc.addEventListener('change', () => { history.replaceState(null, '', `#/inventory?tab=stock&location=${loc.value}`); draw(); });
+    q.addEventListener('input', () => draw()); draw();
+    return h('div', null, panel(null, h('div', { class: 'wideFind' }, field('Location', loc), field('Search', q))), out);
   },
   codes: async () => {
     const [r, all] = await Promise.all([api('barcodes/coverage'), books()]);

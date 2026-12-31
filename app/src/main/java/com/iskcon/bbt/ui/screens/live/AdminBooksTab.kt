@@ -159,7 +159,7 @@ private fun languagesOf(books: List<JSONObject>): List<String> =
 /** The book code is internal: new titles get one automatically, in the same style as the imported catalogue. */
 internal fun newSku() = "BBT-" + UUID.randomUUID().toString().replace("-", "").take(20)
 
-private fun paiseToRupeesText(p: Int) = if (p > 0) (p / 100.0).toString().removeSuffix(".0") else ""
+internal fun paiseToRupeesText(p: Int) = if (p > 0) (p / 100.0).toString().removeSuffix(".0") else ""
 
 private val GoldGradient = Brush.verticalGradient(listOf(Color(0xFFFFD976), Color(0xFFF5B83D), Color(0xFFE09A1F)))
 

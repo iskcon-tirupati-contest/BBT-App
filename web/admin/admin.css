@@ -272,3 +272,6 @@ details.more{margin-top:10px}details.more summary{cursor:pointer;font-weight:500
 .picker>input{width:100%}
 .shots{display:flex;gap:6px}.shot{cursor:pointer;width:56px;text-align:center}.shot img{width:56px;height:72px;object-fit:cover;border-radius:8px;border:1px solid var(--line-2);display:block}.shot small{color:var(--muted);font-size:.72rem}
 .installApp[hidden]{display:none}
+.wideFind{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,2fr);gap:14px}.wideFind input,.wideFind select{width:100%}
+@media(max-width:700px){.wideFind{grid-template-columns:1fr}}
+tr.justSaved td{animation:justSaved 2.5s ease-out}@keyframes justSaved{from{background:#f6e3ae}}

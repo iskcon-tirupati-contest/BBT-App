@@ -27,6 +27,7 @@ Claude must **not** run gradle/adb/phone install/server deploy loops. When code 
 - Prices: `price_paise` is the minimum (15% below) and `max_price_paise` the normal price. Stalls may sell between them; the online store charges the maximum.
 - 2.16.0: the app admin can open or close a shift for someone (Allocate, Attendance), find any bill, take a return or void it (Reports, Bills) and set online store details of a book. The web admin can take returns. The per-shift incentive rate and approval left the web admin: pay comes only from Payroll.
 - 2.17.0: Inventory has a Stalls tab in the app and web admin: every stall with titles, books and value; open one to change a count or add stock.
+- 2.18.0: the stock screen (app and web) also sets a book's minimum and maximum price; a price belongs to the book, the same at every stall. The web admin updates in place after a save instead of reloading the page.
 - Test places P10, P15, Test Stall A/B/C and Test Godown are switched off with zero stock.
 
 ## 1. One-line summary

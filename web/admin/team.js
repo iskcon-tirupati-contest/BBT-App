@@ -7,7 +7,7 @@ const canAllocate = () => ['super_admin', 'allocation_manager'].includes(S.me.ro
 
 // ===================== Stock by hand =====================
 const REASONS = [['correction', 'Correction'], ['damaged', 'Damaged'], ['lost', 'Lost'], ['found', 'Found'], ['other', 'Other']];
-const stockChanged = () => { forget('books'); closeDrawer(true); reload(); };
+const stockChanged = bookId => { forget('books'); closeDrawer(true); Promise.resolve(refreshStock(bookId)).catch(e => toast(e.message, true)); };
 
 /** Buttons above one place's stock: add, clear, and the restock list of the last close. */
 function placeTools(place, locs, rows, pending) {
@@ -16,7 +16,7 @@ function placeTools(place, locs, rows, pending) {
     h('div', { class: 'actions', style: 'margin:0 0 12px' }, btn('+ Add stock', () => addStockDrawer(place, locs, rows), 'primary'), btn('Clear all', () => clearDrawer(place, locs, rows), 'danger'),
       btn('History of changes', () => (location.hash = `#/inventory?tab=adjust&location=${place.id}`), 'ghost')),
     pack.length ? h('a', { class: 'alertCard', href: '#/allocate?tab=restock', style: 'display:block;margin-bottom:14px' }, h('b', null, 'Restock for the next day'), h('small', null, `${plural(sold, 'book was', 'books were')} sold here. Check and send the same books`)) : null,
-    h('p', { class: 'muted small' }, 'Click a book to change its quantity or see its history.'));
+    h('p', { class: 'muted small' }, 'Click a book to change its quantity or price, or to see its history.'));
 }
 function addStockDrawer(place, locs, rows) {
   const godowns = locs.filter(l => l.kind === 'godown' && l.id !== place.id);
@@ -38,13 +38,32 @@ function clearDrawer(place, locs, rows) {
     if (await run(e.target, () => mutate('adjustments', { locationId: place.id, clear: true, counterpartId: to.value || undefined, reason: 'correction', notes: to.value ? 'All stock sent back to ' + locName(locs, to.value) : 'All stock cleared' }), `${place.name} is empty now`)) stockChanged();
   }, 'danger'))));
 }
+/** One book at one place: its quantity here, and its price (one price for the book, the same everywhere). */
 function quantityDrawer(r, locs) {
-  const qty = inp({ type: 'number', min: 0, step: 1, value: r.quantity, style: 'width:120px' }), why = sel(REASONS), note = inp({ placeholder: 'Optional' }), place = locName(locs, r.location_id);
-  openDrawer(r.title, guarded(panel(place, h('p', null, 'Now ', h('b', null, n0(r.quantity)), ' books'), h('div', { class: 'row' }, field('New quantity', qty), field('Reason', why), field('Note', note, 'grow')), h('div', { class: 'actions' }, btn('Save', async e => {
+  const place = locName(locs, r.location_id), rupees = p => (p > 0 ? String(p / 100) : ''), oldMax = r.max_price_paise > r.effective_price_paise ? r.max_price_paise : 0;
+  const qty = inp({ type: 'number', min: 0, step: 1, value: r.quantity }), why = sel(REASONS), note = inp({ placeholder: 'Optional' });
+  const min = inp({ inputmode: 'decimal', value: rupees(r.effective_price_paise), placeholder: '₹' }), max = inp({ inputmode: 'decimal', value: rupees(oldMax), placeholder: 'Empty = one price only' });
+  const save = async e => {
     const to = Number(qty.value);
     if (qty.value === '' || !Number.isInteger(to) || to < 0) return toast('Type the new quantity', true);
-    if (await run(e.target, () => mutate('adjustments', { locationId: r.location_id, reason: why.value, notes: note.value.trim() || 'Quantity changed', lines: [{ bookId: r.book_id, to, seen: r.quantity }] }), `${r.title}: ${r.quantity} → ${to}`)) stockChanged();
-  }, 'primary'), btn('History of this book', () => ledgerDrawer(r.location_id, r.book_id, `${r.title} · ${place}`), 'ghost')))));
+    const done = await run(e.target, async () => {
+      const lo = min.value.trim() ? toPaise(min.value) : 0, hi = max.value.trim() ? toPaise(max.value) : 0;
+      const loChanged = lo !== Math.max(0, r.effective_price_paise || 0), hiChanged = hi !== oldMax;
+      if ((loChanged || hiChanged) && !lo) throw new Error('Type the minimum price');
+      if (hi && hi <= lo) throw new Error('The maximum price must be more than the minimum price');
+      const said = [];
+      if (to !== r.quantity) { await mutate('adjustments', { locationId: r.location_id, reason: why.value, notes: note.value.trim() || 'Quantity changed', lines: [{ bookId: r.book_id, to, seen: r.quantity }] }); said.push(`${r.quantity} → ${to}`); r.quantity = to; }
+      if (loChanged) { await mutate('books/price', { bookId: r.book_id, pricePaise: lo }); r.effective_price_paise = lo; }
+      if (hiChanged) await mutate('books/offer-setup', { bookId: r.book_id, maxPricePaise: hi || null });
+      if (loChanged || hiChanged) said.push(`price ${rs(lo)}${hi ? ' to ' + rs(hi) : ''} at every stall`);
+      return said.length ? `${r.title}: ${said.join(', ')}` : 'Nothing was changed';
+    }, m => m);
+    if (done) stockChanged(r.book_id);
+  };
+  openDrawer(r.title, guarded(h('div', null,
+    panel(`Quantity at ${place}`, h('p', null, 'Now ', h('b', null, n0(r.quantity)), ' books'), h('div', { class: 'row' }, field('New quantity', qty), field('Reason', why), field('Note', note, 'grow'))),
+    panel('Price at every stall', h('p', { class: 'muted small' }, 'A book has one price. Changing it here changes it at all stalls from today. The online store sells at the maximum.'), h('div', { class: 'row' }, field('Minimum price (₹)', min, 'grow'), field('Maximum price (₹)', max, 'grow'))),
+    h('div', { class: 'actions' }, btn('Save', save, 'primary'), btn('History of this book', () => ledgerDrawer(r.location_id, r.book_id, `${r.title} · ${place}`), 'ghost')))));
 }
 const changeText = l => `${l.title} (${l.language}): ` + (l.from == null ? (l.delta > 0 ? '+' : '') + l.delta : `${n0(l.from)} → ${n0(l.to)}`);
 function changesTable(rows) {

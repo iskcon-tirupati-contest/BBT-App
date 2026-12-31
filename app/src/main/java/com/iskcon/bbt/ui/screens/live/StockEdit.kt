@@ -82,7 +82,7 @@ internal fun PlaceStockTools(session: LiveSession, place: JSONObject, run: (susp
                 IconPill(Icons.Filled.Inventory2, "Pack") { session.showRestock = true; session.adminTab = AdminTab.Shifts }
             }
         }
-        Muted("Tap a book to change its quantity.")
+        Muted("Tap a book to change its quantity or price.")
     }
     if (adding) AddStockDialog(session, place, run, submit) { adding = false }
     if (clearing) ClearDialog(session, place, run, submit) { clearing = false }
@@ -145,30 +145,64 @@ private fun ClearDialog(session: LiveSession, place: JSONObject, run: (suspend (
     }
 }
 
-/** New quantity for one title at one place. */
+/** One book at one place: its quantity here, and its price (one price for the book, the same everywhere). */
 @Composable
 internal fun QuantityDialog(session: LiveSession, row: JSONObject, run: (suspend () -> Unit) -> Unit, submit: suspend (String, JSONObject) -> JSONObject, onClose: () -> Unit) {
-    val now = row.optInt("quantity")
+    var now by remember { mutableStateOf(row.optInt("quantity")) }
     val placeId = row.optString("location_id")
+    val bookId = row.optString("book_id")
     var qty by remember { mutableStateOf(now.toString()) }
     var why by remember { mutableStateOf("correction") }
     var note by remember { mutableStateOf("") }
+    val oldMin = effectivePricePaise(row).coerceAtLeast(0)
+    val oldMax = maxPricePaise(row)
+    var minText by remember { mutableStateOf(paiseToRupeesText(oldMin)) }
+    var maxText by remember { mutableStateOf(paiseToRupeesText(oldMax)) }
+    val min = if (minText.isBlank()) 0 else rupeesToPaise(minText) ?: -1
+    val max = if (maxText.isBlank()) 0 else rupeesToPaise(maxText) ?: -1
     val new = qty.toIntOrNull()
-    RoyalDialog(session.locationName(placeId), row.optString("title"), onClose, "Save", confirmEnabled = new != null && new != now && !session.busy, onConfirm = {
+    val priceChanged = min != oldMin || max != oldMax
+    val priceProblem = when {
+        !priceChanged -> null
+        min <= 0 -> "Type the minimum price"
+        max < 0 || (max > 0 && max <= min) -> "The maximum price must be more than the minimum price"
+        else -> null
+    }
+    RoyalDialog(session.locationName(placeId), row.optString("title"), onClose, "Save", confirmEnabled = new != null && (new != now || priceChanged) && priceProblem == null && !session.busy, onConfirm = {
         run {
-            saveChange(session, submit, JSONObject().put("locationId", placeId).put("reason", why).put("notes", note.trim().ifBlank { "Quantity changed" })
-                .put("lines", JSONArray().put(JSONObject().put("bookId", row.optString("book_id")).put("to", new).put("seen", now))))
-            session.message = "${row.optString("title")}: $now → $new"
+            val said = mutableListOf<String>()
+            if (new != null && new != now) {
+                saveChange(session, submit, JSONObject().put("locationId", placeId).put("reason", why).put("notes", note.trim().ifBlank { "Quantity changed" })
+                    .put("lines", JSONArray().put(JSONObject().put("bookId", bookId).put("to", new).put("seen", now))))
+                said += "$now → $new"
+                now = new
+            }
+            if (priceChanged) {
+                if (min != oldMin) submit("/books/price", JSONObject().put("requestId", newRequestId()).put("bookId", bookId).put("pricePaise", min))
+                if (max != oldMax) submit("/books/offer-setup", JSONObject().put("requestId", newRequestId()).put("bookId", bookId).put("maxPricePaise", if (max > 0) max else JSONObject.NULL))
+                said += "price ${formatRupees(min)}${if (max > 0) " to ${formatRupees(max)}" else ""} at every stall"
+                session.stock = rows(request("/stock", session.token))
+                session.books = rows(request("/books", session.token))
+            }
             onClose()
+            session.message = "${row.optString("title")}: ${said.joinToString(", ")}"
         }
     }) {
         Muted("Now $now books")
         RoyalField(qty, { v -> qty = v.filter(Char::isDigit).take(6) }, "New quantity", keyboard = KeyboardType.Number)
-        Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            REASONS.forEach { (k, l) -> AdminChip(l, why == k) { why = k } }
+        if (new != null && new != now) {
+            Text(if (new > now) "+${new - now} books" else "${new - now} books", color = if (new > now) Success else Danger, fontWeight = FontWeight.Bold)
+            Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                REASONS.forEach { (k, l) -> AdminChip(l, why == k) { why = k } }
+            }
+            RoyalField(note, { note = it }, "Note (optional)")
         }
-        RoyalField(note, { note = it }, "Note (optional)")
-        if (new != null && new != now) Text(if (new > now) "+${new - now} books" else "${new - now} books", color = if (new > now) Success else Danger, fontWeight = FontWeight.Bold)
+        Text("Price at every stall", color = Navy, fontWeight = FontWeight.SemiBold)
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Column(Modifier.weight(1f)) { RoyalField(minText, { minText = it.take(9) }, "Minimum (₹)", keyboard = KeyboardType.Decimal) }
+            Column(Modifier.weight(1f)) { RoyalField(maxText, { maxText = it.take(9) }, "Maximum (₹)", keyboard = KeyboardType.Decimal) }
+        }
+        Muted(priceProblem ?: "A book has one price. A change here is for all stalls, from today.")
         if (session.message.isNotEmpty()) Text(session.message, color = Danger, style = MaterialTheme.typography.bodySmall)
     }
 }

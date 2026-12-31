@@ -119,7 +119,7 @@ fun AdminStockTab(
                     Spacer(Modifier.width(8.dp))
                     Column(horizontalAlignment = Alignment.End) {
                         Text("%,d".format(qty), color = if (qty > 0) Success else Danger, fontWeight = FontWeight.Bold, style = MaterialTheme.typography.titleMedium)
-                        Text(if (price > 0) formatRupees(price) else "No price", color = if (price > 0) Muted2 else Danger, style = MaterialTheme.typography.labelSmall)
+                        Text(if (price > 0) formatRupees(price) + (maxPricePaise(row).takeIf { it > 0 }?.let { " – " + formatRupees(it) } ?: "") else "No price", color = if (price > 0) Muted2 else Danger, style = MaterialTheme.typography.labelSmall)
                     }
                 }
             }
