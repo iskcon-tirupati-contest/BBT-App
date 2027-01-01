@@ -73,6 +73,9 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.activity.compose.BackHandler
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -135,82 +138,88 @@ private fun JSONObject.withCartExtras(session: LiveSession): JSONObject {
 }
 
 /**
- * Seller POS. One field takes both a hardware scanner (keyboard input ending with Enter) and typed search;
- * the camera button uses the Google code scanner. Payment is cash with a change calculator, or UPI through a
- * Razorpay single-use QR that the server confirms (fallback: the stall's fixed QR when Razorpay is off).
+ * Quick Sell. Tap the books, then Cash, Online or Offline. A cash or stall-QR sale is saved on the phone at once
+ * ([onHold]) and sent in the background, so the next customer never waits; Undo takes it back for a few seconds.
+ * The find field also takes a hardware scanner (keyboard input ending with Enter).
  */
 @Composable
 fun SellTab(
     session: LiveSession,
     run: (suspend () -> Unit) -> Unit,
     submit: suspend (String, JSONObject) -> JSONObject,
-    refreshAll: suspend () -> Unit,
-    onSubmitSale: (JSONObject) -> Unit,
-    onOpenScanner: () -> Unit = {}
+    /** Saves a sale on the phone; throws when it cannot. */
+    onHold: (JSONObject) -> Unit,
+    onUndo: (String) -> Boolean,
+    /** Sends the saved sales now. */
+    onSend: suspend () -> Unit,
+    /** A sale was recorded by the server: fetch stock and totals again, without making anyone wait. */
+    onSold: () -> Unit,
+    onSelectStall: (String) -> Unit,
+    onOpenScanner: () -> Unit
 ) {
     var query by remember { mutableStateOf("") }
+    var tab by remember { mutableStateOf(TOP_TAB) }
+    var lastBook by remember { mutableStateOf("") }
     var mode by remember { mutableStateOf(PayMode.None) }
     /** Cash part of a mixed payment (0 = not mixed); the rest is paid by UPI. */
     var mixedCash by remember { mutableStateOf(0L) }
     var receiptFor by remember { mutableStateOf<String?>(null) }
-    var flash by remember { mutableStateOf<Pair<Boolean, String>?>(null) }
+    var problem by remember { mutableStateOf<String?>(null) }
     var unknownCode by remember { mutableStateOf<String?>(null) }
     /** Title and barcode linked a moment ago, so a wrong tap can be undone. */
     var lastLink by remember { mutableStateOf<Pair<String, String>?>(null) }
-    var lastChange by remember { mutableStateOf(0L) }
-    var lang by remember { mutableStateOf("All") }
     val scope = rememberCoroutineScope()
+    val haptics = LocalHapticFeedback.current
+    val focus = LocalFocusManager.current
 
     val reason = session.shiftUnavailableReason
     rememberStallQr(session, session.stallId) // on the phone before it is needed, also for when the network drops
     val canLink = session.role == "stall_manager" || session.isSuperAdmin
     val feedback = rememberScanFeedback()
 
-    fun addOne(row: JSONObject) {
+    /** Adds one copy; returns why it can't be added, or null. */
+    fun add(row: JSONObject): String? {
         val bookId = row.optString("book_id")
-        val price = effectivePricePaise(row)
-        val stock = row.optInt("quantity")
         val title = row.optString("title")
-        val idx = session.cart.indexOfFirst { it.bookId == bookId }
-        val inCart = if (idx >= 0) session.cart[idx].quantity else 0
-        flash = when {
-            price <= 0 -> false to "No price set: $title"
-            inCart + session.offerQty(bookId) + 1 > stock -> false to "Only $stock in stock: $title"
-            else -> {
-                if (idx >= 0) session.cart[idx] = session.cart[idx].copy(quantity = inCart + 1)
-                else session.cart.add(CartLine(bookId, title, row.optString("language"), price, maxPricePaise(row), stock, 1))
-                true to "Added: $title (${row.optString("language")})"
-            }
-        }
-        if (flash?.first == true) feedback.success() else feedback.error()
-        flash?.let { LiveSellBridge.scanResult = ScanResult(it.first, it.second, row) }
+        val stock = row.optInt("quantity")
+        val max = maxPricePaise(row)
+        val i = session.cart.indexOfFirst { it.bookId == bookId }
+        val inCart = if (i >= 0) session.cart[i].quantity else 0
+        if (effectivePricePaise(row) <= 0) return "No price set: $title"
+        if (inCart + session.offerQty(bookId) + 1 > stock) return if (stock <= 0) "None left here: $title" else "Only $stock here: $title"
+        if (i >= 0) session.cart[i] = session.cart[i].copy(quantity = inCart + 1)
+        else session.cart.add(CartLine(bookId, title, row.optString("language"), effectivePricePaise(row), max, stock, 1, useMax = max > 0))
+        lastBook = bookId
+        return null
+    }
+
+    fun tapped(row: JSONObject) {
+        problem = add(row)
+        haptics.performHapticFeedback(if (problem == null) HapticFeedbackType.TextHandleMove else HapticFeedbackType.LongPress)
+        if (query.isNotEmpty() && problem == null) { query = ""; focus.clearFocus() }
+    }
+
+    /** A scanned book: beep, and the result on the scan screen. */
+    fun scanned(row: JSONObject) {
+        val why = if (LiveSellBridge.scanForOffer) session.addOffer(row) else add(row)
+        if (why == null) feedback.success() else feedback.error()
+        problem = why
+        LiveSellBridge.scanResult = ScanResult(why == null, why ?: if (LiveSellBridge.scanForOffer) "Free item added" else "Added: ${row.optString("title")}", row)
         query = ""
         unknownCode = null
     }
 
-    fun addFree(row: JSONObject) {
-        val problem = session.addOffer(row)
-        if (problem == null) feedback.success() else feedback.error()
-        LiveSellBridge.scanResult = ScanResult(problem == null, problem ?: "Free item added", row)
+    fun refuse(why: String) {
+        problem = why
+        LiveSellBridge.scanResult = ScanResult(false, why, null)
+        feedback.error()
     }
 
     fun handleCode(raw: String) {
         val code = normCode(raw)
         if (code.isEmpty() || unknownCode != null) return // still asking which book the last one was
-        val add: (JSONObject) -> Unit = if (LiveSellBridge.scanForOffer) ::addFree else ::addOne
-        if (session.stallId.isEmpty()) {
-            flash = false to "Choose your stall on Home first"
-            LiveSellBridge.scanResult = ScanResult(false, "Choose your stall on Home first", null)
-            feedback.error()
-            return
-        }
-        session.shiftUnavailableReason?.let { why ->
-            flash = false to why
-            LiveSellBridge.scanResult = ScanResult(false, why, null)
-            feedback.error()
-            return
-        }
-        session.stallStock.firstOrNull { stockRowMatches(it, code) }?.let { add(it); return }
+        session.shiftUnavailableReason?.let { refuse(it); return }
+        session.stallStock.firstOrNull { stockRowMatches(it, code) }?.let { scanned(it); return }
         if (!looksLikeCode(raw.trim())) { query = raw.trim(); return }
         // Do not use run() here: its busy-gate silently drops scans while stock is refreshing.
         scope.launch {
@@ -218,241 +227,202 @@ fun SellTab(
                 val path = "/barcodes/" + URLEncoder.encode(code, Charsets.UTF_8.name())
                 val hit = JSONObject(request(path, session.token))
                 val row = session.stallStock.firstOrNull { it.optString("book_id") == hit.optString("book_id") }
-                if (row != null) add(row)
-                else {
-                    val title = hit.optString("title")
-                    val lang = hit.optString("language")
-                    flash = false to "$title ($lang) is not in this stall's stock"
-                    query = ""
-                    feedback.error()
-                    LiveSellBridge.scanResult = ScanResult(false, "Not in this stall's stock", null)
-                }
+                if (row != null) scanned(row)
+                else { query = ""; refuse("${hit.optString("title")} (${hit.optString("language")}) is not in this stall's stock") }
             } catch (e: ApiError) {
-                if (e.status != 404) {
-                    flash = false to (e.message ?: "Lookup failed")
-                    feedback.error()
-                    LiveSellBridge.scanResult = ScanResult(false, e.message ?: "Lookup failed", null)
-                    return@launch
-                }
+                if (e.status != 404) { refuse(e.message ?: "Lookup failed"); return@launch }
                 unknownCode = code
-                flash = false to "New barcode $code"
                 query = ""
-                feedback.error()
-                LiveSellBridge.scanResult = ScanResult(false, "New barcode $code", null)
+                refuse("New barcode $code")
             } catch (e: Exception) {
-                flash = false to (e.message ?: "Lookup failed")
-                feedback.error()
-                LiveSellBridge.scanResult = ScanResult(false, e.message ?: "Lookup failed", null)
+                refuse(e.message ?: "Lookup failed")
             }
         }
+    }
+
+    fun clearScreen() { mode = PayMode.None; mixedCash = 0; LiveSellBridge.showCart = false; query = ""; tab = TOP_TAB; lastBook = ""; problem = null }
+
+    /** What stops this sale, or null when it can be saved. */
+    fun notReady(): String? = when {
+        session.cart.isEmpty() -> "No books in this sale"
+        session.shiftUnavailableReason != null -> session.shiftUnavailableReason
+        session.pending.isNotEmpty() -> "Finish the request shown at the top first"
+        !session.customerPhoneOk -> "The customer's mobile needs 10 digits"
+        session.cart.any { it.quantity + session.offerQty(it.bookId) > it.stockQty } -> "More books than this stall has"
+        session.offerUsedPaise > session.offerPoolPaise -> "The free gifts are more than this sale allows"
+        else -> null
+    }
+
+    /** Cash, or money seen on the stall's own QR: saved on the phone, and the next sale can start. */
+    fun save(qrId: String?) {
+        if (session.cart.isEmpty()) return // a second tap on the same button
+        notReady()?.let { problem = it; return }
+        val shift = session.openShift ?: return
+        val total = session.cartEstimatePaise
+        val cash = if (qrId == null) total else mixedCash
+        val id = newRequestId()
+        val body = JSONObject().put("requestId", id).put("locationId", session.stallId).put("shiftId", shift.getString("id")).put("lines", cartLinesJson(session)).withCartExtras(session)
+        when {
+            qrId == null -> body.put("paymentMethod", "cash")
+            mixedCash > 0 -> body.put("paymentMethod", "mixed").put("cashPaise", mixedCash).put("qrCodeId", qrId)
+            else -> body.put("paymentMethod", "upi").put("qrCodeId", qrId)
+        }
+        try { onHold(body) } catch (e: IllegalStateException) { problem = e.message; return }
+        session.saved = SavedSale(id, total, cash, if (qrId == null) "cash saved" else if (mixedCash > 0) "saved, ${formatRupees(mixedCash)} of it cash" else "offline payment saved", CartSnapshot(session))
+        session.clearCart()
+        clearScreen()
+    }
+
+    fun pay(m: PayMode) {
+        val online = session.razorpayEnabled && !session.offline
+        problem = notReady() ?: when {
+            m == PayMode.Upi && !session.razorpayEnabled -> "Online payment is switched off now. Use Cash or Offline."
+            m == PayMode.Upi && !online -> "No network: use Cash or Offline."
+            m == PayMode.Offline && stallQr(session, session.stallId) == null -> "This stall has no QR picture yet. The admin adds it under Stalls."
+            else -> null
+        }
+        if (problem != null) return
+        session.message = ""
+        mixedCash = 0
+        LiveSellBridge.showCart = false
+        if (m == PayMode.Cash) save(null) else mode = m
     }
 
     LaunchedEffect(LiveSellBridge.scanQueue.size) {
         while (LiveSellBridge.scanQueue.isNotEmpty()) handleCode(LiveSellBridge.scanQueue.removeAt(0))
     }
-
     LaunchedEffect(session.offerPoolPaise, session.offerUsedPaise) { session.trimOffers() }
     LaunchedEffect(mode) { LiveSellBridge.paying = mode != PayMode.None }
     DisposableEffect(Unit) { onDispose { LiveSellBridge.paying = false } }
-    // Back: payment -> checkout -> books. A UPI or EMI payment in progress must be cancelled with its own button.
-    BackHandler(enabled = mode == PayMode.None && reason == null && LiveSellBridge.showCart && session.cart.isNotEmpty()) { LiveSellBridge.showCart = false }
-    BackHandler(enabled = mode != PayMode.None) { if (mode == PayMode.Cash || mode == PayMode.Mixed || mode == PayMode.Offline) { mixedCash = 0; mode = PayMode.None } }
-
-    Column(Modifier.fillMaxSize().imePadding()) {
-    Column(
-        Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 12.dp),
-        verticalArrangement = Arrangement.spacedBy(10.dp)
-    ) {
-        if (session.stallId.isEmpty()) {
-            EmptyState("Choose your stall", "Open Home and pick the stall you're working at.")
-            return@Column
-        }
-        if (reason != null && mode == PayMode.None) {
-            EmptyState("Selling is off", reason)
-            return@Column
-        }
-
-        when (mode) {
-            PayMode.Cash -> CashScreen(
-                session = session,
-                onBack = { mode = PayMode.None },
-                onConfirm = { received ->
-                    lastChange = received - session.cartEstimatePaise
-                    val shift = session.openShift ?: return@CashScreen
-                    onSubmitSale(
-                        JSONObject().put("requestId", newRequestId()).put("locationId", session.stallId)
-                            .put("shiftId", shift.getString("id")).put("paymentMethod", "cash").put("lines", cartLinesJson(session))
-                            .withCartExtras(session)
-                    )
-                    mode = PayMode.None
-                }
-            )
-            PayMode.Mixed -> MixedScreen(
-                session = session,
-                onBack = { mixedCash = 0; mode = PayMode.None },
-                onNext = { cash, rest -> mixedCash = cash; mode = rest }
-            )
-            PayMode.Upi -> RazorpayScreen(
-                session = session, run = run, submit = submit, cashPaise = mixedCash,
-                onDone = { saleId ->
-                    mode = PayMode.None; mixedCash = 0; session.clearCart(); LiveSellBridge.showCart = false; run { refreshAll() }
-                    if (saleId != null) receiptFor = saleId
-                },
-                onCash = { mixedCash = 0; mode = PayMode.Cash },
-                onStallQr = { mode = PayMode.Offline },
-                onBack = { mixedCash = 0; mode = PayMode.None }
-            )
-            PayMode.Offline -> OfflineQrScreen(
-                session, cashPaise = mixedCash,
-                onBack = { mixedCash = 0; mode = PayMode.None },
-                onCancelOrder = { mixedCash = 0; mode = PayMode.None; session.clearCart(); LiveSellBridge.showCart = false; session.message = "Order cancelled" }
-            ) { qrId ->
-                lastChange = 0
-                val shift = session.openShift ?: return@OfflineQrScreen
-                val body = JSONObject().put("requestId", newRequestId()).put("locationId", session.stallId)
-                    .put("shiftId", shift.getString("id")).put("qrCodeId", qrId).put("lines", cartLinesJson(session)).withCartExtras(session)
-                if (mixedCash > 0) body.put("paymentMethod", "mixed").put("cashPaise", mixedCash) else body.put("paymentMethod", "upi")
-                onSubmitSale(body)
-                mixedCash = 0
-                mode = PayMode.None
-            }
-            PayMode.Emi -> EmiScreen(
-                session = session, run = run, submit = submit,
-                onDone = { saleId ->
-                    mode = PayMode.None; session.clearCart(); LiveSellBridge.showCart = false; run { refreshAll() }
-                    if (saleId != null) receiptFor = saleId
-                },
-                onCash = { mode = PayMode.Cash },
-                onUpi = { mode = PayMode.Upi },
-                onBack = { mode = PayMode.None }
-            )
-            PayMode.None -> if (LiveSellBridge.showCart && session.cart.isNotEmpty()) {
-                CartReview(
-                    session,
-                    onAddMore = { LiveSellBridge.showCart = false },
-                    onScanMore = { LiveSellBridge.scanForOffer = false; onOpenScanner() },
-                    onScanOffer = { LiveSellBridge.scanForOffer = true; onOpenScanner() }
-                )
-            } else {
-                ScanInput(
-                    value = query,
-                    onValueChange = { query = it },
-                    onSubmit = { handleCode(it) },
-                    label = "Search by title, SKU or code",
-                    onCameraError = { flash = false to it },
-                    modifier = Modifier.fillMaxWidth(),
-                    onCamera = { LiveSellBridge.scanForOffer = false; onOpenScanner() }
-                )
-
-                val languages = remember(session.stallStock) {
-                    session.stallStock.map { it.optString("language") }.filter { it.isNotBlank() && it != "null" }
-                        .groupingBy { it }.eachCount().entries.sortedByDescending { it.value }.map { it.key }
-                }
-                if (languages.size > 1) {
-                    Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        (listOf("All") + languages).forEach { l -> RoyalChip(l, lang == l) { lang = l } }
-                    }
-                }
-
-                LaunchedEffect(flash) { if (flash != null) { delay(2500); flash = null } }
-                val lastFlash = remember { mutableStateOf(true to "") }
-                flash?.let { lastFlash.value = it }
-                AnimatedVisibility(visible = flash != null, enter = fadeIn(), exit = fadeOut()) {
-                    val (good, text) = lastFlash.value
-                    Surface(color = (if (good) Success else Danger).copy(alpha = 0.12f), shape = MaterialTheme.shapes.medium, modifier = Modifier.fillMaxWidth()) {
-                        Row(Modifier.padding(10.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            Icon(if (good) Icons.Filled.CheckCircle else Icons.Filled.Error, contentDescription = null, tint = if (good) Success else Danger)
-                            Text(text, color = if (good) Success else Danger, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium)
-                        }
-                    }
-                }
-
-                lastLink?.let { (title, code) ->
-                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                        Box(Modifier.weight(1f)) { Muted("New barcode saved for $title") }
-                        TextButton(enabled = !session.busy, onClick = { run { unlinkBarcode(session, code); lastLink = null; flash = true to "Barcode removed. Check the bill." } }) { Text("Wrong book? Undo") }
-                    }
-                }
-
-                BookList(
-                    session, query, lang,                     onAdd = { addOne(it) },
-                    onLess = { bookId ->
-                        val i = session.cart.indexOfFirst { it.bookId == bookId }
-                        if (i >= 0) { val l = session.cart[i]; if (l.quantity <= 1) session.cart.removeAt(i) else session.cart[i] = l.copy(quantity = l.quantity - 1) }
-                    }
-                )
-            }
-        }
-    }
     LaunchedEffect(session.cart.isEmpty()) { if (session.cart.isEmpty()) LiveSellBridge.showCart = false }
-    val cartReady = mode == PayMode.None && reason == null && session.cart.isNotEmpty() && session.stallId.isNotEmpty()
-    AnimatedVisibility(
-        visible = cartReady && !LiveSellBridge.showCart,
-        enter = slideInVertically { it } + fadeIn(),
-        exit = slideOutVertically { it } + fadeOut()
-    ) {
-        ViewCartBar(session) { LiveSellBridge.showCart = true }
-    }
-    AnimatedVisibility(
-        visible = cartReady && LiveSellBridge.showCart,
-        enter = slideInVertically { it } + fadeIn(),
-        exit = slideOutVertically { it } + fadeOut()
-    ) {
-        val ready = session.canRecordSale && !session.busy && session.customerPhoneOk && session.offerUsedPaise <= session.offerPoolPaise &&
-            session.cart.all { it.quantity >= 1 && it.quantity + session.offerQty(it.bookId) <= it.stockQty && it.pricePaise > 0 }
-        CheckoutPanel(session, ready, onPay = { m -> mixedCash = 0; session.message = ""; mode = m })
-    }
-    }
-
+    LaunchedEffect(problem) { if (problem != null) { delay(3500); problem = null } }
+    LaunchedEffect(lastLink) { if (lastLink != null) { delay(60_000); lastLink = null } }
     LaunchedEffect(unknownCode) {
         BarcodeBridge.ask = unknownCode?.let { code ->
             BarcodeBridge.Ask(code, canLink, onClose = { unknownCode = null; LiveSellBridge.scanResult = null }) { row ->
-                if (LiveSellBridge.scanForOffer) { unknownCode = null; addFree(row) } else addOne(row) // addOne closes the question
+                scanned(row) // closes the question
                 lastLink = row.optString("title") to code
             }
         }
     }
     DisposableEffect(Unit) { onDispose { BarcodeBridge.ask = null } }
-    LaunchedEffect(lastLink) { if (lastLink != null) { delay(60_000); lastLink = null } }
+    // The strip goes by itself: with the next customer once Undo is over, or after half a minute.
+    LaunchedEffect(session.saved?.cart) { if (session.saved != null) { delay(30_000); session.saved = null } }
 
-    receiptFor?.let { id -> ReceiptDialog(session, id, onDismiss = { receiptFor = null }) }
+    receiptFor?.let { id -> RoyalDialog("Sale", "Receipt", { receiptFor = null }, dismiss = "Close") { ShareReceiptButtons(session, id) } }
 
-    LiveSellBridge.lastSaleResponse?.let { saleOk ->
-        val offline = saleOk.optBoolean("offline")
-        AlertDialog(
-            onDismissRequest = { LiveSellBridge.lastSaleResponse = null },
-            icon = { SuccessBurst(offline = offline) },
-            title = { Text(if (offline) "Saved on this phone" else "Sale successful") },
-            text = {
-                Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.fillMaxWidth().verticalScroll(rememberScrollState())) {
-                    AnimatedRupees(saleOk.optLong("totalPaise"), style = MaterialTheme.typography.displaySmall, color = MaterialTheme.colorScheme.onSurface, fontWeight = FontWeight.Bold)
-                    if (offline) Muted("No network. It syncs automatically when the network is back. Receipt will be available after sync.")
-                    else if (saleOk.optLong("receiptNo") > 0) Muted("Receipt BBT-%06d".format(saleOk.optLong("receiptNo")))
-                    if (saleOk.optLong("donationPaise") > 0) Text("Includes donation ${formatRupees(saleOk.optLong("donationPaise"))}", color = Success, fontWeight = FontWeight.Medium)
-                    if (lastChange > 0) {
-                        Spacer(Modifier.height(12.dp))
-                        Surface(color = Gold.copy(alpha = 0.22f), shape = MaterialTheme.shapes.medium) {
-                            Column(Modifier.padding(horizontal = 24.dp, vertical = 10.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-                                Text("Give change", style = MaterialTheme.typography.labelLarge)
-                                Text(formatRupees(lastChange), style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold)
-                            }
-                        }
-                    }
-                    if (!offline) {
-                        Spacer(Modifier.height(12.dp))
-                        ShareReceiptButtons(session, saleOk.optString("id"))
+    // Back: search -> tab -> the sale -> out. An Online or EMI payment in progress must be cancelled with its own button.
+    BackHandler(enabled = mode == PayMode.None && session.cart.isNotEmpty()) { LiveSellBridge.showCart = true }
+    BackHandler(enabled = mode == PayMode.None && (query.isNotEmpty() || tab != TOP_TAB)) { query = ""; tab = TOP_TAB }
+    BackHandler(enabled = mode != PayMode.None) { if (mode == PayMode.Mixed || mode == PayMode.Offline) { mixedCash = 0; mode = PayMode.None } }
+
+    if (mode != PayMode.None) {
+        Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            when (mode) {
+                PayMode.Mixed -> MixedScreen(session, onBack = { mixedCash = 0; mode = PayMode.None }, onNext = { cash, rest -> mixedCash = cash; mode = rest })
+                PayMode.Upi -> RazorpayScreen(
+                    session = session, run = run, submit = submit, cashPaise = mixedCash,
+                    onDone = { saleId, paid ->
+                        if (saleId != null) session.saved = SavedSale("", paid + mixedCash, mixedCash, "paid online", CartSnapshot(session), saleId)
+                        session.clearCart(); clearScreen(); onSold()
+                    },
+                    onCash = { mixedCash = 0; mode = PayMode.None; save(null) },
+                    onStallQr = { mode = PayMode.Offline },
+                    onBack = { mixedCash = 0; mode = PayMode.None }
+                )
+                PayMode.Offline -> OfflineQrScreen(
+                    session, cashPaise = mixedCash,
+                    onBack = { mixedCash = 0; mode = PayMode.None },
+                    onCancelOrder = { session.clearCart(); clearScreen() }
+                ) { qrId -> save(qrId) }
+                PayMode.Emi -> EmiScreen(
+                    session = session, run = run, submit = submit,
+                    onDone = { saleId -> session.clearCart(); clearScreen(); onSold(); receiptFor = saleId },
+                    onCash = { mode = PayMode.None; save(null) },
+                    onUpi = { mode = PayMode.Upi },
+                    onBack = { mode = PayMode.None }
+                )
+                else -> Unit
+            }
+            problem?.let { Text(it, color = Danger, fontWeight = FontWeight.SemiBold) }
+        }
+        return
+    }
+
+    Box(Modifier.fillMaxSize()) {
+        Column(Modifier.fillMaxSize()) {
+            val waiting = OfflineStore.unsent(session).count { session.offline || it.optInt("tries") > 0 }
+            SellHeader(if (session.stallId.isEmpty()) "" else session.locationName(session.stallId), if (waiting > 0) "$waiting to send" else if (session.offline) "No network" else "", query, { query = it }, { handleCode(it) }, { LiveSellBridge.scanForOffer = false; if (reason == null) onOpenScanner() else problem = reason }, { problem = it })
+            if (reason != null) NotSelling(session, reason, onSelectStall)
+            else {
+                val rows = remember(session.stock, session.stallId) { sellRows(session) }
+                val tabs = remember(rows) { sellTabs(rows) }
+                if (query.isBlank()) SellTabs(tabs, tab) { tab = it }
+                lastLink?.let { (title, code) ->
+                    Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Box(Modifier.weight(1f)) { Muted("New barcode saved for $title") }
+                        TextButton(enabled = !session.busy, onClick = { run { unlinkBarcode(session, code); lastLink = null; session.message = "Barcode removed. Check the sale." } }) { Text("Wrong book? Undo") }
                     }
                 }
-            },
-            confirmButton = {
-                Button(onClick = { LiveSellBridge.lastSaleResponse = null; lastChange = 0 }, modifier = Modifier.height(52.dp)) { Text("New sale") }
-            },
-            dismissButton = {
-                if (!offline) OutlinedButton(onClick = {
-                    receiptFor = saleOk.optString("id"); LiveSellBridge.lastSaleResponse = null; lastChange = 0
-                }, modifier = Modifier.height(52.dp)) { Text("View receipt") }
+                val saved = session.saved
+                val canUndo = saved != null && OfflineStore.canUndo(session, saved.requestId)
+                val strip = saved != null && (canUndo || session.cart.isEmpty())
+                // The strips lie over the tiles: a book must never move away from under a finger.
+                Box(Modifier.weight(1f)) {
+                    SellGrid(session, rows, tabs, tab, query, if (strip) 76.dp else 0.dp) { tapped(it) }
+                    Column(Modifier.align(Alignment.BottomCenter)) {
+                        problem?.let { ProblemStrip(it) }
+                        if (strip && saved != null) SavedStrip(
+                            saved, canUndo, sent = saved.saleId != null,
+                            onUndo = {
+                                if (!onUndo(saved.requestId)) problem = "Too late to undo: the sale is recorded. Open it under Bills."
+                                else {
+                                    // The next customer's books stay; otherwise this sale comes back to be corrected.
+                                    if (session.cart.isEmpty()) session.restoreCart(saved.cart) else session.message = "${formatRupees(saved.totalPaise)} sale removed"
+                                    session.saved = null
+                                }
+                            },
+                            onReceipt = {
+                                scope.launch {
+                                    if (session.saved?.saleId == null) onSend()
+                                    val id = session.saved?.saleId
+                                    if (id != null) receiptFor = id else problem = "No network. Send the receipt from Bills later."
+                                }
+                            }
+                        )
+                    }
+                }
+                if (session.cart.isNotEmpty()) PayBar(
+                    session, lastBook, online = session.razorpayEnabled && !session.offline, offline = stallQr(session, session.stallId) != null,
+                    onMore = { focus.clearFocus(); LiveSellBridge.showCart = true }, onPay = { pay(it) }
+                )
             }
+        }
+        if (reason == null) SaleSheet(
+            session, LiveSellBridge.showCart && session.cart.isNotEmpty(),
+            canMix = (session.razorpayEnabled && !session.offline) || stallQr(session, session.stallId) != null,
+            canEmi = session.razorpayEnabled && !session.offline && session.emiEnabled && session.cartEstimatePaise >= session.emiMinPaise,
+            onClose = { LiveSellBridge.showCart = false }, onScanGift = { LiveSellBridge.scanForOffer = true; onOpenScanner() }, onPay = { pay(it) }
         )
+    }
+}
+
+/** Selling is off: say why, with the Open Shift button (or the stalls to choose from) right here. */
+@Composable
+private fun NotSelling(session: LiveSession, reason: String, onSelectStall: (String) -> Unit) {
+    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(14.dp)) {
+        Text(reason, color = Navy, style = MaterialTheme.typography.titleLarge, textAlign = TextAlign.Center, modifier = Modifier.padding(vertical = 12.dp))
+        ShiftAttendanceBanner(session)
+        StallPicker(session, onSelectStall)
+    }
+}
+
+/** Only for people who work at more than one stall. */
+@Composable
+internal fun StallPicker(session: LiveSession, onSelect: (String) -> Unit) {
+    if (session.stallLocations.isEmpty()) Muted("No stall is given to you yet. Ask the admin.")
+    else if (session.stallLocations.size > 1 || session.stallId.isEmpty()) Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        session.stallLocations.forEach { loc -> loc.optString("id").let { id -> RoyalChip(loc.optString("name"), session.stallId == id) { onSelect(id) } } }
     }
 }
 
@@ -486,56 +456,7 @@ private fun MixedScreen(session: LiveSession, onBack: () -> Unit, onNext: (Long,
     }
     SaffronButton("Next: collect ${if (cash in 1 until due) formatRupees(upi) else ""}", enabled = cash in 1 until due && session.canRecordSale && !session.busy && (online || offlineQr),
         onClick = { onNext(cash, rest) }, icon = Icons.Filled.QrCode2)
-    TextButton(onClick = onBack) { Text("Back to cart") }
-}
-
-/** Stall books as cover rows with − qty + steppers. Filtered by language chip and the search text. */
-@Composable
-private fun BookList(
-    session: LiveSession,
-    query: String,
-    lang: String,
-    onAdd: (JSONObject) -> Unit,
-    onLess: (String) -> Unit
-) {
-    val q = query.trim()
-    val all = session.stallStock.filter { row ->
-        (lang == "All" || row.optString("language") == lang) &&
-            (q.isEmpty() || listOf("title", "language", "sku", "isbn").any { row.optString(it).contains(q, ignoreCase = true) })
-    }
-    val hits = all.sortedWith(compareByDescending<JSONObject> { it.optInt("quantity") > 0 }.thenBy { it.optString("title") }).take(60)
-    if (hits.isEmpty()) { Muted(if (q.isEmpty()) "No books at this stall yet" else "No matching books at this stall"); return }
-    hits.forEach { row ->
-        val bookId = row.optString("book_id")
-        val price = effectivePricePaise(row)
-        val stock = row.optInt("quantity")
-        val sellable = price > 0 && stock > 0
-        val inCart = session.cart.firstOrNull { it.bookId == bookId }?.quantity ?: 0
-        val title = row.optString("title")
-        Card(
-            Modifier.fillMaxWidth().animateContentSize(),
-            colors = CardDefaults.cardColors(containerColor = if (sellable) Color.White else Color(0xFFF6F1E8)),
-            border = BorderStroke(if (inCart > 0) 1.5.dp else 0.5.dp, if (inCart > 0) Saffron else GoldSoft),
-            elevation = CardDefaults.cardElevation(defaultElevation = if (inCart > 0) 3.dp else 1.dp)
-        ) {
-            Row(Modifier.padding(10.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                BookTile(title, row.optString("language"), size = 68.dp, dimmed = !sellable)
-                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                    Text(title, style = MaterialTheme.typography.titleMedium, color = Navy, maxLines = 2)
-                    LanguagePill(row.optString("language"))
-                    if (price > 0) Text(formatRupees(price), style = MaterialTheme.typography.titleLarge, color = Navy)
-                    else Text("Price not set", color = Danger, style = MaterialTheme.typography.bodyMedium)
-                    Text("Stock: $stock", color = if (stock > 0) Success else Danger, style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.SemiBold)
-                }
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    StepButton(Icons.Filled.Remove, "Less", filled = false, enabled = inCart > 0) { onLess(bookId) }
-                    Text("$inCart", style = MaterialTheme.typography.titleLarge, color = Navy, textAlign = TextAlign.Center, modifier = Modifier.width(28.dp))
-                    StepButton(Icons.Filled.Add, "Add", filled = true, enabled = sellable && inCart < stock) { onAdd(row) }
-                }
-            }
-        }
-    }
-    if (all.size > hits.size) Muted("Showing ${hits.size} of ${all.size}. Type a name to find others.")
+    TextButton(onClick = onBack) { Text("Back to books") }
 }
 
 @Composable
@@ -552,36 +473,6 @@ internal fun StepButton(icon: androidx.compose.ui.graphics.vector.ImageVector, l
             Icon(icon, contentDescription = label, tint = if (filled) Color.White else if (enabled) Navy else Color(0xFFBDB2A2))
         }
     }
-}
-
-@Composable
-private fun CashScreen(session: LiveSession, onBack: () -> Unit, onConfirm: (Long) -> Unit) {
-    val due = session.cartEstimatePaise
-    var receivedText by remember { mutableStateOf("") }
-    val received = (receivedText.toLongOrNull() ?: 0L) * 100
-    val change = received - due
-    val dueRupees = (due + 99) / 100
-    val quick = listOf(dueRupees, ((dueRupees + 99) / 100) * 100, ((dueRupees + 499) / 500) * 500, 2000L).distinct().filter { it >= dueRupees }
-
-    Text("Cash payment", style = MaterialTheme.typography.titleLarge)
-    Muted("Amount due")
-    Text(formatRupees(due), style = MaterialTheme.typography.displaySmall, fontWeight = FontWeight.Medium)
-    OutlinedTextField(
-        receivedText, { v -> receivedText = v.filter { it.isDigit() }.take(7) },
-        label = { Text("Cash received (₹)") }, singleLine = true,
-        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), modifier = Modifier.fillMaxWidth()
-    )
-    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        quick.forEach { r -> OutlinedButton(onClick = { receivedText = r.toString() }) { Text(if (r == dueRupees) "Exact" else "₹$r") } }
-    }
-    if (receivedText.isNotEmpty()) {
-        if (change >= 0) Text("Give change ${formatRupees(change)}", style = MaterialTheme.typography.headlineSmall, color = Success)
-        else Text("Short by ${formatRupees(-change)}", style = MaterialTheme.typography.titleMedium, color = Danger)
-    }
-    Button(enabled = received >= due && !session.busy && session.canRecordSale, onClick = { onConfirm(received) }, modifier = Modifier.fillMaxWidth()) {
-        Text("Confirm cash sale")
-    }
-    TextButton(onClick = onBack) { Text("Back to cart") }
 }
 
 /** Draw a scannable QR from a UPI payload — local, ~instant, no banner download. */
@@ -624,7 +515,7 @@ private fun RazorpayScreen(
     run: (suspend () -> Unit) -> Unit,
     submit: suspend (String, JSONObject) -> JSONObject,
     cashPaise: Long,
-    onDone: (saleId: String?) -> Unit,
+    onDone: (saleId: String?, paidPaise: Long) -> Unit,
     onCash: () -> Unit,
     onStallQr: () -> Unit,
     onBack: () -> Unit
@@ -710,7 +601,7 @@ private fun RazorpayScreen(
             Button(enabled = session.pending.isEmpty() && !session.busy, onClick = { startOrder() }, modifier = Modifier.fillMaxWidth()) { Text("Try Razorpay again") }
             if (hasStallQr) OutlinedButton(onClick = onStallQr, modifier = Modifier.fillMaxWidth()) { Text("Use Offline (stall QR) instead") }
             OutlinedButton(onClick = onCash, modifier = Modifier.fillMaxWidth()) { Text("Take cash instead") }
-            TextButton(onClick = onBack) { Text("Back to cart") }
+            TextButton(onClick = onBack) { Text("Back to books") }
         }
         "pending" -> Column(
             Modifier.fillMaxWidth().padding(top = 12.dp),
@@ -748,32 +639,27 @@ private fun RazorpayScreen(
             }
         }
         "paid" -> {
-            Card(Modifier.fillMaxWidth(), colors = CardDefaults.cardColors(containerColor = Success.copy(alpha = 0.12f))) {
-                Column(Modifier.padding(16.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Text("Paid ${formatRupees(order!!.optLong("amountPaise"))}", style = MaterialTheme.typography.headlineSmall, color = Success, fontWeight = FontWeight.Bold)
-                    Muted("Confirmed by Razorpay")
-                }
-            }
-            order?.optString("saleId")?.takeIf { it.isNotBlank() && it != "null" }?.let { ShareReceiptButtons(session, it) }
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedButton(onClick = { onDone(order?.optString("saleId")?.takeIf { it.isNotBlank() && it != "null" }) }, modifier = Modifier.weight(1f)) { Text("View receipt") }
-                Button(onClick = { onDone(null) }, modifier = Modifier.weight(1f)) { Text("New sale") }
+            // The green strip on the Sell screen has the receipt: nothing to press here.
+            LaunchedEffect(Unit) { delay(1400); onDone(order?.optString("saleId")?.takeIf { it.isNotBlank() && it != "null" }, order?.optLong("amountPaise") ?: 0L) }
+            Column(Modifier.fillMaxWidth().padding(top = 60.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                SuccessBurst()
+                Text("Paid ${formatRupees(order!!.optLong("amountPaise"))}", style = MaterialTheme.typography.headlineMedium, color = Success, fontWeight = FontWeight.Bold)
             }
         }
         "needs_review" -> Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Text("Payment received but the sale couldn't be recorded.", color = Danger, fontWeight = FontWeight.Medium)
             Muted(order!!.optString("reviewReason") + ". Admin will resolve it. Don't take the money again.")
-            Button(onClick = { onDone(null) }, modifier = Modifier.fillMaxWidth()) { Text("Done: new sale") }
+            Button(onClick = { onDone(null, 0) }, modifier = Modifier.fillMaxWidth()) { Text("Done: new sale") }
         }
         "expired" -> {
             Text("QR expired without payment.", color = Danger)
-            TextButton(onClick = onBack) { Text("Back to cart") }
+            TextButton(onClick = onBack) { Text("Back to books") }
         }
         "cancelled" -> {
             Muted("Payment cancelled.")
-            TextButton(onClick = onBack) { Text("Back to cart") }
+            TextButton(onClick = onBack) { Text("Back to books") }
         }
-        else -> TextButton(onClick = onBack) { Text("Back to cart") }
+        else -> TextButton(onClick = onBack) { Text("Back to books") }
     }
 }
 
@@ -855,7 +741,7 @@ private fun EmiScreen(
             Button(enabled = session.pending.isEmpty() && !session.busy, onClick = { startOrder() }, modifier = Modifier.fillMaxWidth()) { Text("Try EMI again") }
             OutlinedButton(onClick = onUpi, modifier = Modifier.fillMaxWidth()) { Text("Switch to UPI") }
             OutlinedButton(onClick = onCash, modifier = Modifier.fillMaxWidth()) { Text("Take cash instead") }
-            TextButton(onClick = onBack) { Text("Back to cart") }
+            TextButton(onClick = onBack) { Text("Back to books") }
         }
         "pending" -> Column(
             Modifier.fillMaxWidth().padding(top = 12.dp),
@@ -912,22 +798,12 @@ private fun EmiScreen(
         }
         "expired" -> {
             Text("EMI link expired without payment.", color = Danger)
-            TextButton(onClick = onBack) { Text("Back to cart") }
+            TextButton(onClick = onBack) { Text("Back to books") }
         }
         "cancelled" -> {
             Muted("EMI payment cancelled.")
-            TextButton(onClick = onBack) { Text("Back to cart") }
+            TextButton(onClick = onBack) { Text("Back to books") }
         }
-        else -> TextButton(onClick = onBack) { Text("Back to cart") }
+        else -> TextButton(onClick = onBack) { Text("Back to books") }
     }
 }
-
-@Composable
-private fun EmptyState(title: String, body: String) {
-    Column(Modifier.fillMaxWidth().padding(vertical = 40.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        Icon(Icons.Filled.QrCodeScanner, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(64.dp))
-        Text(title, style = MaterialTheme.typography.titleLarge)
-        Muted(body)
-    }
-}
-

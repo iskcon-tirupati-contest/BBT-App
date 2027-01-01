@@ -114,6 +114,13 @@ export const transferSent = (c: PoolClient, by: string, id: string) => quietly(c
   }
 });
 
+/** A seller asks for books before the day's restock. */
+export const stockAsked = (c: PoolClient, by: string, locationId: string, lines: { title: string; language: string; quantity: number; left: number }[]) => quietly(c, 'stock asked', async () => {
+  const l = (await c.query(`SELECT l.name, ${WHO} AS who FROM locations l, staff w LEFT JOIN staff_profiles p ON p.staff_id=w.id WHERE l.id=$1 AND w.id=$2`, [locationId, by])).rows[0];
+  await tell(c, await leaders(c), by, { kind: 'restock', title: `${l.name} asks for ${books(lines.reduce((n, x) => n + x.quantity, 0))}`,
+    body: `${lines.map(x => `${x.title} (${x.language}) ${x.quantity}, ${x.left} left`).join('; ')}. Asked by ${l.who}.`, target: 'restock' });
+});
+
 /** The challan is finished: the godown that sent it hears the result, the admin only hears about a ticket. */
 export const transferDone = (c: PoolClient, by: string, id: string, missing = 0, damaged = 0, ticket = true) => quietly(c, 'transfer done', async () => {
   const t = (await c.query(TRANSFER, [id])).rows[0];

@@ -29,23 +29,29 @@ import androidx.compose.ui.unit.dp
 import com.iskcon.bbt.ui.theme.Danger
 import com.iskcon.bbt.ui.theme.Gold
 import com.iskcon.bbt.ui.theme.Navy
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.IOException
 import java.time.Instant
 
 /**
- * Offline selling (Phase 12).
+ * Sales kept on the phone until the server has them (the "outbox").
  *
- * When the network is down, a cash or stall-QR sale is saved on the phone (the "outbox") with the time it was rung,
- * the stall stock shown on screen goes down, and selling continues. Every 15 s (and on "Sync now") the outbox is sent
- * in order. Each sale keeps its requestId, so a sale that did reach the server before the network dropped is never
- * recorded twice. A sale the server refuses (shift closed, stock gone) stays in the list marked "could not sync" for
- * the stall manager. Razorpay UPI always needs the network.
+ * Every cash and stall-QR sale is saved here first, so the next customer can be served at once. It is sent after a
+ * short hold, during which the seller can still undo it. Without network it waits and is sent when the network is back.
+ * Each sale keeps its requestId, so one that did reach the server before the network dropped is never recorded twice.
+ * A sale the server refuses (shift closed, stock gone) stays in the list for the stall manager. Online payment always
+ * needs the network.
  */
 object OfflineStore {
     private const val OUTBOX = "outbox"
     private const val CACHE = "cache"
+    const val HOLD_MS = 10_000L
+    /** A server that is restarting answers 5xx: try again this often before giving the sale to the manager. */
+    private const val MAX_TRIES = 20
+    private val sending = Mutex()
 
     fun load(prefs: SharedPreferences, session: LiveSession) {
         session.outbox.clear()
@@ -56,46 +62,87 @@ object OfflineStore {
     fun save(prefs: SharedPreferences, session: LiveSession): Boolean =
         prefs.edit().putString(OUTBOX, JSONArray(session.outbox.map { it }).toString()).commit()
 
-    /** Queue a sale body that failed for lack of network. Returns a stand-in response for the success dialog. */
-    fun enqueueSale(prefs: SharedPreferences, session: LiveSession, payload: JSONObject): JSONObject {
-        if (!payload.has("clientCreatedAt")) payload.put("clientCreatedAt", Instant.now().toString())
-        val item = JSONObject().put("path", "/sales").put("actor", session.actorId).put("payload", payload).put("at", payload.getString("clientCreatedAt"))
-        session.outbox.add(item)
-        if (!save(prefs, session)) { session.outbox.remove(item); throw IllegalStateException("Could not save the sale on this phone") }
-        // Keep on-screen stock honest until the next refresh.
-        val sold = mutableMapOf<String, Int>()
-        for (key in listOf("lines", "offers")) {
-            val lines = payload.optJSONArray(key) ?: continue
-            for (i in 0 until lines.length()) lines.getJSONObject(i).let { sold.merge(it.optString("bookId"), it.optInt("quantity")) { a, b -> a + b } }
-        }
-        val loc = payload.optString("locationId")
-        session.stock = session.stock.map { row ->
-            val q = sold[row.optString("book_id")]
-            if (q != null && row.optString("location_id") == loc) JSONObject(row.toString()).put("quantity", row.optInt("quantity") - q) else row
-        }
-        session.offline = true
-        return JSONObject().put("id", payload.optString("requestId")).put("offline", true).put("totalPaise", session.cartEstimatePaise).put("donationPaise", session.donationPaise)
+    private fun idOf(item: JSONObject) = item.optJSONObject("payload")?.optString("requestId").orEmpty()
+    private fun find(session: LiveSession, id: String) = session.outbox.indexOfFirst { idOf(it) == id }
+
+    /** This person's sales that the server still has to get. */
+    fun unsent(session: LiveSession) = session.outbox.filter { it.optString("actor") == session.actorId && !it.has("error") }
+
+    fun due(item: JSONObject): Boolean {
+        val left = item.optLong("holdUntil") - System.currentTimeMillis()
+        return left <= 0 || left > HOLD_MS // the phone's clock was moved back
     }
 
-    /** Sends queued sales in order. Returns how many were recorded. Stops at the first network failure. */
-    suspend fun sync(prefs: SharedPreferences, session: LiveSession): Int {
+    /** Save a sale on the phone; it goes to the server after the hold. Throws when the phone cannot save it. */
+    fun hold(prefs: SharedPreferences, session: LiveSession, payload: JSONObject) {
+        payload.put("clientCreatedAt", Instant.ofEpochMilli(serverNow(session)).toString()) // server time: a wrong phone clock must not get the sale refused
+        val item = JSONObject().put("path", "/sales").put("actor", session.actorId).put("payload", payload)
+            .put("at", payload.getString("clientCreatedAt")).put("holdUntil", System.currentTimeMillis() + HOLD_MS)
+        session.outbox.add(item)
+        if (!save(prefs, session)) { session.outbox.remove(item); throw IllegalStateException("Could not save the sale on this phone") }
+        session.stock = moved(session.stock, listOf(item), -1)
+    }
+
+    /** Undo works only while the sale has never left the phone. */
+    fun canUndo(session: LiveSession, id: String): Boolean =
+        id.isNotEmpty() && session.outbox.any { idOf(it) == id && it.has("holdUntil") && !it.optBoolean("sent") }
+
+    fun undo(prefs: SharedPreferences, session: LiveSession, id: String): Boolean {
+        if (!canUndo(session, id)) return false
+        val item = session.outbox.removeAt(find(session, id))
+        if (!save(prefs, session)) { session.outbox.add(item); return false }
+        session.stock = moved(session.stock, listOf(item), 1)
+        return true
+    }
+
+    /** Stock rows with the books of [sales] taken off (-1) or put back (1). */
+    private fun moved(stock: List<JSONObject>, sales: List<JSONObject>, sign: Int): List<JSONObject> {
+        val n = mutableMapOf<String, Int>()
+        for (s in sales) {
+            val payload = s.optJSONObject("payload") ?: continue
+            for (key in listOf("lines", "offers")) {
+                val lines = payload.optJSONArray(key) ?: continue
+                for (i in 0 until lines.length()) lines.getJSONObject(i).let { n.merge(payload.optString("locationId") + it.optString("bookId"), it.optInt("quantity")) { a, b -> a + b } }
+            }
+        }
+        if (n.isEmpty()) return stock
+        return stock.map { row ->
+            val q = n[row.optString("location_id") + row.optString("book_id")]
+            if (q != null) JSONObject(row.toString()).put("quantity", maxOf(0, row.optInt("quantity") + sign * q)) else row
+        }
+    }
+
+    /** The server's stock without the sales it has not got yet. */
+    fun lessUnsent(session: LiveSession, stock: List<JSONObject>) = moved(stock, session.outbox.filter { !it.has("error") }, -1)
+
+    /**
+     * Sends the sales that are due ([all] = also those still in their hold), oldest first. Returns how many were
+     * recorded. Stops at the first network failure.
+     */
+    suspend fun sync(prefs: SharedPreferences, session: LiveSession, all: Boolean = false): Int = sending.withLock {
         var done = 0
-        for (item in session.outbox.toList()) {
-            if (item.optString("actor") != session.actorId || item.has("error")) continue
+        fun change(id: String, edit: JSONObject.() -> Unit) {
+            val i = find(session, id)
+            if (i >= 0) session.outbox[i] = JSONObject(session.outbox[i].toString()).apply(edit)
+        }
+        for (id in unsent(session).filter { all || due(it) }.map { idOf(it) }) {
+            val item = session.outbox.getOrNull(find(session, id)) ?: continue // undone meanwhile
+            change(id) { put("sent", true) }
+            save(prefs, session)
             try {
-                request(item.getString("path"), session.token, item.getJSONObject("payload"))
-                session.outbox.remove(item); done++
+                val r = JSONObject(request(item.getString("path"), session.token, item.getJSONObject("payload")))
+                session.outbox.removeAt(find(session, id)); done++
+                session.saved?.let { if (it.requestId == id) session.saved = it.copy(saleId = r.optString("id")) }
             } catch (e: ApiError) {
                 when {
                     e.status == 401 -> break
                     // Same requestId already recorded (it reached the server before the network dropped).
-                    e.status == 409 && e.body.contains("Request ID reused") -> { session.outbox.remove(item); done++ }
-                    else -> {
-                        val i = session.outbox.indexOf(item)
-                        if (i >= 0) session.outbox[i] = JSONObject(item.toString()).put("error", e.message ?: "Rejected")
-                    }
+                    e.status == 409 && e.body.contains("Request ID reused") -> { session.outbox.removeAt(find(session, id)); done++ }
+                    (e.status >= 500 || e.status == 429 || e.status == 408) && item.optInt("tries") < MAX_TRIES -> change(id) { put("tries", optInt("tries") + 1) }
+                    else -> change(id) { put("error", e.message ?: "Rejected") }
                 }
             } catch (_: IOException) {
+                change(id) { put("tries", optInt("tries") + 1) }
                 session.offline = true
                 break
             }
@@ -103,7 +150,14 @@ object OfflineStore {
         }
         save(prefs, session)
         if (done > 0) session.offline = false
-        return done
+        done
+    }
+
+    /** Give a refused sale another chance, after the manager has put right what was wrong. */
+    fun retry(prefs: SharedPreferences, session: LiveSession, item: JSONObject) {
+        val i = session.outbox.indexOf(item)
+        if (i >= 0) session.outbox[i] = JSONObject(item.toString()).apply { remove("error"); remove("tries") }
+        save(prefs, session)
     }
 
     fun remove(prefs: SharedPreferences, session: LiveSession, item: JSONObject) {
@@ -115,7 +169,8 @@ object OfflineStore {
     fun saveCache(prefs: SharedPreferences, session: LiveSession) {
         val c = JSONObject()
             .put("locations", JSONArray(session.locations))
-            .put("stock", JSONArray(session.stock.filter { s -> session.stallLocations.any { it.optString("id") == s.optString("location_id") } }))
+            // As the server sent it: the outbox is taken off again when this copy is read.
+            .put("stock", JSONArray(moved(session.stock, session.outbox.filter { !it.has("error") }, 1).filter { s -> session.stallLocations.any { it.optString("id") == s.optString("location_id") } }))
             .put("shifts", JSONArray(session.shifts))
             .put("qrs", JSONArray(session.qrs))
             .put("stallId", session.stallId)
@@ -127,7 +182,7 @@ object OfflineStore {
         val c = runCatching { JSONObject(prefs.getString(CACHE, "") ?: "") }.getOrNull() ?: return false
         fun list(k: String) = c.optJSONArray(k)?.let { a -> (0 until a.length()).map { a.getJSONObject(it) } } ?: emptyList()
         session.locations = list("locations")
-        session.stock = list("stock")
+        session.stock = lessUnsent(session, list("stock"))
         session.shifts = list("shifts")
         session.qrs = list("qrs")
         session.stallId = c.optString("stallId")
@@ -140,12 +195,13 @@ object OfflineStore {
 
 /** Banner on seller screens: offline status, sales waiting to sync, and sales the server refused. */
 @Composable
-fun OutboxBanner(session: LiveSession, onSync: () -> Unit, onRemove: (JSONObject) -> Unit) {
+internal fun OutboxBanner(session: LiveSession, onSync: () -> Unit, onRetry: (JSONObject) -> Unit, onRemove: (JSONObject) -> Unit) {
     val mine = session.outbox.filter { it.optString("actor") == session.actorId }
-    val waiting = mine.filter { !it.has("error") }
+    // A sale on its normal way to the server is not worth a banner; one that could not be sent is.
+    val waiting = mine.filter { !it.has("error") && (session.offline || it.optInt("tries") > 0 || !it.has("holdUntil")) }
     val failed = mine.filter { it.has("error") }
     val others = session.outbox.size - mine.size
-    if (!session.offline && session.outbox.isEmpty()) return
+    if (failed.isEmpty() && others == 0 && (session.selectedTab == LiveTab.Sell || !session.offline && waiting.isEmpty())) return // the Sell page says it in its header
     var confirm by remember { mutableStateOf<JSONObject?>(null) }
     Surface(color = Gold.copy(alpha = 0.18f), modifier = Modifier.fillMaxWidth()) {
         Column(Modifier.padding(horizontal = 16.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -166,6 +222,7 @@ fun OutboxBanner(session: LiveSession, onSync: () -> Unit, onRemove: (JSONObject
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text("Not recorded (${f.optString("at").take(16).replace('T', ' ')}): ${f.optString("error")}", color = Danger,
                         style = MaterialTheme.typography.bodySmall, modifier = Modifier.weight(1f))
+                    TextButton(enabled = !session.busy, onClick = { onRetry(f) }) { Text("Try again") }
                     TextButton(onClick = { confirm = f }) { Text("Remove") }
                 }
             }

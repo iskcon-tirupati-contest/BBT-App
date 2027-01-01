@@ -163,7 +163,7 @@ fun LiveScreen() {
         // Sellers assigned to exactly one stall never have to pick it.
         if (session.stallId.isEmpty() && session.canSellRole) session.stallLocations.singleOrNull()?.let { session.stallId = it.optString("id") }
         if (session.stallId.isNotEmpty() && session.stallLocations.none { it.optString("id") == session.stallId }) session.stallId = ""
-        session.stock = stock.await()
+        session.stock = OfflineStore.lessUnsent(session, stock.await())
         session.transfers = transfers.await()
         session.books = books.await()
         session.shifts = shifts.await()
@@ -232,16 +232,28 @@ fun LiveScreen() {
         scope.launch { runCatching { com.iskcon.bbt.CrashReporter.flush(context, session.token) } }
     }
 
-    /** Send offline sales; on success refresh so stock and totals come from the server again. */
+    /** Send the sales kept on this phone; afterwards stock and totals come from the server again. */
     suspend fun syncOutbox() {
-        if (OfflineStore.sync(offlinePrefs, session) > 0) {
-            session.message = "Offline sales synced"
+        if (OfflineStore.sync(offlinePrefs, session, all = true) > 0) {
+            session.message = "Saved sales sent"
             runCatching { refreshAll() }
         }
     }
 
+    /** Nothing may stay behind on the phone when a shift is closed or someone logs out. */
+    suspend fun sendEverything(before: String) {
+        OfflineStore.sync(offlinePrefs, session, all = true)
+        session.saved = null
+        val n = OfflineStore.unsent(session).size
+        if (n > 0) throw IllegalStateException("$n ${if (n == 1) "sale is" else "sales are"} still on this phone. Connect to the internet, then $before.")
+    }
+
+    /** Stock and today's totals after a sale: asked for quietly, at most every 20 s; now and then everything. */
+    var stale by remember { mutableStateOf(false) }
+
     fun logout() {
         run {
+            if (session.canSellRole) sendEverything("log out")
             try {
                 request("/auth/logout", session.token, JSONObject())
             } catch (_: Exception) {
@@ -268,13 +280,6 @@ fun LiveScreen() {
                 prefs.edit().remove("body").commit()
                 session.pending = ""
                 throw e
-            } catch (e: java.io.IOException) {
-                // No network: a cash / stall-QR sale is kept on the phone and synced later (same requestId, never doubled).
-                if (path != "/sales") throw e
-                val queued = OfflineStore.enqueueSale(offlinePrefs, session, body)
-                prefs.edit().remove("body").commit()
-                session.pending = ""
-                return queued
             }
             session.offline = false
             if (!prefs.edit().remove("body").commit()) {
@@ -311,11 +316,33 @@ fun LiveScreen() {
         discard = { clearPending(); session.message = "Request discarded" }
     )
 
-    // Background sync of offline sales every 15 s while someone is logged in.
+    // Sends saved sales as soon as their Undo time is over; without network it tries again every 15 s.
     LaunchedEffect(session.token) {
+        var nextTry = 0L
+        var nextRefresh = 0L
+        var nextFull = android.os.SystemClock.elapsedRealtime() + 300_000
         while (session.token.isNotEmpty()) {
-            kotlinx.coroutines.delay(15000)
-            if (!session.busy && session.outbox.any { it.optString("actor") == session.actorId && !it.has("error") }) runCatching { syncOutbox() }
+            kotlinx.coroutines.delay(1000)
+            val now = android.os.SystemClock.elapsedRealtime()
+            fun due() = OfflineStore.unsent(session).any { OfflineStore.due(it) }
+            if (now >= nextTry && due()) {
+                val wasOffline = session.offline
+                val sent = try { OfflineStore.sync(offlinePrefs, session) } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (_: Exception) { 0 }
+                if (sent > 0) stale = true
+                if (wasOffline && sent > 0) nextFull = 0
+                if (due()) nextTry = now + 15_000
+            }
+            if (stale && now >= nextRefresh && session.token.isNotEmpty()) {
+                stale = false
+                nextRefresh = now + 20_000
+                try {
+                    if (now >= nextFull) { nextFull = now + 300_000; refreshAll() }
+                    else {
+                        session.stock = OfflineStore.lessUnsent(session, rows(request("/stock", session.token)))
+                        refreshDashboard()
+                    }
+                } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (_: Exception) { } // the next sale asks again
+            }
         }
     }
 
@@ -442,37 +469,11 @@ fun LiveScreen() {
     }
 
     var scanning by remember { mutableStateOf(false) }
-    // No open shift of mine: Sell and Scan stay off and say why.
-    val sellBlocked = session.shiftUnavailableReason
-    fun go(tab: LiveTab) {
-        if (tab == LiveTab.Sell && sellBlocked != null) session.message = sellBlocked
-        else { session.message = ""; session.selectedTab = tab }
-    }
-    fun startScan() {
-        if (sellBlocked != null) { session.message = sellBlocked; return }
-        session.message = ""
-        session.selectedTab = LiveTab.Sell
-        LiveSellBridge.scanForOffer = false
-        LiveSellBridge.scanResult = null
-        scanning = true
-    }
-    // Checkout and payment use the whole screen.
-    val inCheckout = session.selectedTab == LiveTab.Sell &&
-        (LiveSellBridge.paying || (LiveSellBridge.showCart && session.cart.isNotEmpty() && sellBlocked == null))
-    val submitSale: (JSONObject) -> Unit = { body ->
-        run {
-            val response = submit("/sales", body)
-            session.clearCart()
-            LiveSellBridge.showCart = false
-            if (response.optBoolean("offline")) {
-                session.message = "No network: sale saved on this phone, it will sync automatically"
-            } else {
-                session.message = "Sale recorded • ${formatRupees(response.optLong("totalPaise"))}"
-                runCatching { refreshAll() }
-            }
-            LiveSellBridge.lastSaleResponse = response
-        }
-    }
+    fun go(tab: LiveTab) { session.message = ""; session.selectedTab = tab }
+    // A payment uses the whole screen; while books are in the sale the payment bar takes the menu's place.
+    val onSell = session.selectedTab == LiveTab.Sell
+    val paying = onSell && LiveSellBridge.paying
+    val selling = onSell && session.cart.isNotEmpty() && session.shiftUnavailableReason == null
     Box(Modifier.fillMaxSize().background(Cream)) {
     Scaffold(
         modifier = Modifier
@@ -483,49 +484,30 @@ fun LiveScreen() {
         containerColor = Cream,
         topBar = {
             Column {
-                val d = session.dashboard
-                if (session.selectedTab == LiveTab.Home) {
-                    RoyalHeader {
+                val stall = if (session.stallId.isEmpty()) "Choose your stall" else session.locationName(session.stallId)
+                when {
+                    paying -> BrandBar("Payment", stall)
+                    onSell -> Unit // the Sell page has its own search bar
+                    session.selectedTab == LiveTab.Me -> RoyalHeader {
                         NotificationBell(session)
-                        IconButton(enabled = !session.busy, onClick = { run { refreshAll() } }) {
-                            Icon(Icons.Filled.Refresh, contentDescription = "Refresh", tint = GoldSoft)
-                        }
+                        IconButton(enabled = !session.busy, onClick = { run { refreshAll() } }) { Icon(Icons.Filled.Refresh, contentDescription = "Refresh", tint = GoldSoft) }
                     }
-                } else {
-                    BrandBar(
-                        title = when (session.selectedTab) {
-                            LiveTab.Sell -> if (inCheckout) "Checkout" else "Sell Books"
-                            LiveTab.Stock -> "Stall Stock"
-                            else -> "Performance"
-                        },
-                        subtitle = if (session.stallId.isEmpty()) "Choose your stall on Home" else session.locationName(session.stallId) +
-                            (d?.let { " • Today ${formatRupees(it.optLong("todayStallSalesPaise"))}" } ?: "")
-                    ) {
-                        when {
-                            session.stallId.isEmpty() -> StatusChip("Pick stall", Tone.Warn)
-                            session.openShift == null -> StatusChip("No shift", Tone.Bad)
-                            !session.assignedToShift -> StatusChip("Not on shift", Tone.Warn)
-                            else -> StatusChip("Shift open", Tone.Good)
-                        }
-                    }
+                    else -> BrandBar(when (session.selectedTab) { LiveTab.Bills -> "Bills"; LiveTab.Stock -> "Stall stock"; else -> "My performance" }, stall)
                 }
                 PendingBanner(session, pendingActions)
                 OutboxBanner(
                     session,
                     onSync = { run { if (session.outbox.isEmpty()) refreshAll() else syncOutbox() } },
+                    onRetry = { OfflineStore.retry(offlinePrefs, session, it); run { syncOutbox() } },
                     onRemove = { OfflineStore.remove(offlinePrefs, session, it) }
                 )
             }
         },
         bottomBar = {
-            if (!inCheckout) RoyalNavBar(
-                selected = session.selectedTab,
-                cartCount = session.cart.sumOf { it.quantity },
-                canSell = sellBlocked == null,
-                toCheck = incomingChallans(session),
-                onSelect = { go(it) },
-                onScan = { startScan() }
-            )
+            if (!paying && !selling) RoyalNavBar(session.selectedTab, toCheck = incomingChallans(session), unread = session.unread, onSelect = {
+                // The menu comes where Cash was: a hurried second tap must not open another page.
+                if (android.os.SystemClock.elapsedRealtime() - (session.saved?.at ?: 0) > 900) go(it)
+            })
         }
     ) { padding ->
         Column(
@@ -534,49 +516,35 @@ fun LiveScreen() {
                 .padding(padding)
         ) {
             if (session.busy) LinearProgressIndicator(Modifier.fillMaxWidth(), color = Saffron, trackColor = GoldSoft)
-            // Back from Sell / Stock / Sales returns to Home instead of closing the app.
-            androidx.activity.compose.BackHandler(enabled = session.selectedTab != LiveTab.Home) { session.selectedTab = LiveTab.Home }
+            // Back returns to Sell (from a report: to My page) instead of closing the app.
+            androidx.activity.compose.BackHandler(enabled = !onSell) { go(if (session.selectedTab == LiveTab.Reports) LiveTab.Me else LiveTab.Sell) }
+            val pickStall: (String) -> Unit = { id ->
+                session.stallId = id
+                session.clearCart()
+                run { refreshDashboard() }
+            }
             AnimatedContent(targetState = session.selectedTab, modifier = Modifier.weight(1f), transitionSpec = { slideByOrder() }, label = "sellerTab") { tab ->
             when (tab) {
-                LiveTab.Home -> HomeTab(
-                    session = session,
-                    onSelectStall = { id ->
-                        session.stallId = id
-                        session.clearCart()
-                        run { refreshDashboard() }
-                    },
-                    onGo = { go(it) },
-                    onGoReports = { section ->
-                        LiveReportsBridge.open(section)
-                        session.selectedTab = LiveTab.Reports
-                    },
-                    onLogout = { logout() },
-                    onScan = { startScan() }
-                )
                 LiveTab.Sell -> SellTab(
                     session = session,
                     run = ::run,
                     submit = { path, body -> submit(path, body) },
-                    refreshAll = { refreshAll() },
-                    onSubmitSale = submitSale,
-                    onOpenScanner = {
-                        LiveSellBridge.scanResult = null
-                        // Hide soft keyboard before the camera covers Sell, so it does not stay up over the book list.
-                        scanning = true
-                    }
+                    onHold = { OfflineStore.hold(offlinePrefs, session, it) },
+                    onUndo = { OfflineStore.undo(offlinePrefs, session, it) },
+                    onSend = { OfflineStore.sync(offlinePrefs, session, all = true); stale = true },
+                    onSold = { stale = true },
+                    onSelectStall = pickStall,
+                    onOpenScanner = { session.message = ""; LiveSellBridge.scanResult = null; scanning = true }
                 )
+                LiveTab.Bills -> BillsTab(session, ::run, { path, body -> submit(path, body) }, { refreshAll() })
                 LiveTab.Stock -> StockTab(
                     session = session,
                     run = ::run,
                     submit = { path, body -> submit(path, body) },
                     refreshAll = { refreshAll() }
                 )
-                LiveTab.Reports -> ReportsTab(
-                    session = session,
-                    run = ::run,
-                    submit = { path, body -> submit(path, body) },
-                    refreshAll = { refreshAll() }
-                )
+                LiveTab.Me -> MyPageTab(session, pickStall, { go(it) }, { LiveReportsBridge.open(it); go(LiveTab.Reports) }, { logout() })
+                LiveTab.Reports -> ReportsTab(session, ::run)
             }
             }
             if (session.message.isNotEmpty()) {
@@ -600,11 +568,14 @@ fun LiveScreen() {
             cartTotal = formatRupees(session.cartEstimatePaise),
             onCode = { LiveSellBridge.scanQueue.add(it) },
             offerLeft = if (LiveSellBridge.scanForOffer) formatRupees(session.offerLeftPaise) else null,
-            onClose = { scanning = false; LiveSellBridge.scanForOffer = false; if (session.cart.isNotEmpty()) LiveSellBridge.showCart = true }
+            onClose = {
+                scanning = false
+                if (LiveSellBridge.scanForOffer) { LiveSellBridge.scanForOffer = false; LiveSellBridge.showCart = true } // gifts are chosen in the sale's sheet
+            }
         )
     }
     BarcodeBridge.ask?.let { a -> WhichBookDialog(session, a.code, a.canAddSecond, a.onClose, a.onLinked) }
-    if (session.canSellRole) AttendanceHost(session = session, run = ::run, refreshAll = { refreshAll() })
+    if (session.canSellRole) AttendanceHost(session = session, run = ::run, sendSales = { sendEverything("close the shift") }, refreshAll = { refreshAll() })
     }
 }
 
@@ -619,15 +590,14 @@ object LiveReportsBridge {
 }
 
 object LiveSellBridge {
-    var lastSaleResponse by mutableStateOf<JSONObject?>(null)
     /** Codes from the camera scan screen, consumed by the Sell tab in order. */
     val scanQueue = mutableStateListOf<String>()
     var scanResult by mutableStateOf<ScanResult?>(null)
     /** The scanner was opened from "Available offers": scanned items are added free, not to the cart. */
     var scanForOffer by mutableStateOf(false)
-    /** A payment screen (cash, UPI, mixed, EMI) is open. */
+    /** A payment screen (Online, Offline, mixed, EMI) is open. */
     var paying by mutableStateOf(false)
-    /** Sell tab shows the cart review screen instead of the catalogue (opened from the cart bar or scanner Done). */
+    /** The "This sale" sheet is open over the tiles. */
     var showCart by mutableStateOf(false)
 }
 

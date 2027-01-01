@@ -4,6 +4,10 @@ import com.iskcon.bbt.ui.theme.Navy
 import com.iskcon.bbt.ui.theme.GoldSoft
 import com.iskcon.bbt.ui.theme.Gold
 import androidx.compose.ui.graphics.Color
+import androidx.compose.foundation.layout.height
+import androidx.compose.material.icons.filled.Close
+import com.iskcon.bbt.ui.theme.Saffron
+import com.iskcon.bbt.ui.theme.Ink
 import androidx.compose.material3.Surface
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material.icons.filled.Search
@@ -78,7 +82,9 @@ fun ScanInput(
     modifier: Modifier = Modifier,
     onCamera: (() -> Unit)? = null,
     /** Keep focus for hardware wedge scanners, but do not pop the soft keyboard over the catalogue. */
-    autofocus: Boolean = true
+    autofocus: Boolean = true,
+    /** Writes this word on an orange camera button. */
+    scanLabel: String? = null
 ) {
     val focus = remember { FocusRequester() }
     val context = LocalContext.current
@@ -97,9 +103,10 @@ fun ScanInput(
             value = value,
             onValueChange = { v -> if (v.contains('\n')) onSubmit(v.replace("\n", "")) else onValueChange(v) },
             placeholder = { Text(label) },
-            leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null, tint = Navy) },
+            leadingIcon = if (scanLabel != null) null else ({ Icon(Icons.Filled.Search, contentDescription = null, tint = Navy) }),
+            trailingIcon = if (scanLabel != null && value.isNotEmpty()) ({ IconButton(onClick = { onValueChange("") }) { Icon(Icons.Filled.Close, contentDescription = "Clear", tint = Navy) } }) else null,
             singleLine = true,
-            shape = RoundedCornerShape(28.dp),
+            shape = RoundedCornerShape(if (scanLabel != null) 10.dp else 28.dp),
             colors = OutlinedTextFieldDefaults.colors(
                 focusedContainerColor = Color.White, unfocusedContainerColor = Color.White,
                 focusedBorderColor = Gold, unfocusedBorderColor = GoldSoft
@@ -113,7 +120,12 @@ fun ScanInput(
                 } else false
             }
         )
-        Surface(
+        if (scanLabel != null) Surface(onClick = { openCamera() }, shape = RoundedCornerShape(10.dp), color = Saffron, modifier = Modifier.height(50.dp)) {
+            Row(Modifier.padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                Icon(Icons.Filled.QrCodeScanner, contentDescription = null, tint = Ink, modifier = Modifier.size(22.dp))
+                Text(scanLabel, color = Ink, fontWeight = FontWeight.Bold)
+            }
+        } else Surface(
             onClick = { openCamera() },
             shape = RoundedCornerShape(14.dp), color = Color.White, border = BorderStroke(1.dp, GoldSoft), shadowElevation = 2.dp,
             modifier = Modifier.size(54.dp)

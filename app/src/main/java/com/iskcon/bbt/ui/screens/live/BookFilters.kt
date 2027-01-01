@@ -50,13 +50,16 @@ import org.json.JSONObject
  */
 
 internal enum class BookFlag(val label: String, val group: String) {
-    NoMinimum("No minimum price", "Price"), NoMaximum("No maximum price", "Price"), NoBarcode("No barcode", "Barcode"), NoQuantity("No quantity", "Quantity");
+    NoMinimum("No minimum price", "Price"), NoMaximum("No maximum price", "Price"), NoBarcode("No barcode", "Barcode"), NoQuantity("No quantity", "Quantity"),
+    NoCover("No cover photo", "Sell screen"), OnTop("Kept on top", "Sell screen");
 
     fun matches(row: JSONObject, quantity: (JSONObject) -> Int): Boolean = when (this) {
         NoMinimum -> effectivePricePaise(row) <= 0
         NoMaximum -> maxPricePaise(row) <= 0
         NoBarcode -> (row.optJSONArray("barcodes")?.length() ?: 0) == 0 && row.optString("isbn").let { it.isBlank() || it == "null" }
         NoQuantity -> quantity(row) <= 0
+        NoCover -> row.optString("cover_id").let { it.isBlank() || it == "null" }
+        OnTop -> row.optBoolean("pinned")
     }
 }
 
@@ -117,7 +120,8 @@ private fun BookFilterDialog(rows: List<JSONObject>, filter: BookFilter, hideEmp
     fun count(f: BookFilter) = rows.count { f.matches(it, hideEmpty, quantity) }
     val shown = count(filter)
     RoyalDialog("Filters", if (shown == 1) "1 book" else "%,d books".format(shown), onClose, "Show books", onConfirm = onClose, dismiss = "Close") {
-        BookFlag.values().groupBy { it.group }.forEach { (group, flags) ->
+        // Only a stall's list knows what is kept on top there.
+        BookFlag.values().filter { f -> f != BookFlag.OnTop || rows.any { it.has("pinned") } }.groupBy { it.group }.forEach { (group, flags) ->
             Column {
                 Text(group, color = Navy, fontWeight = FontWeight.Bold)
                 flags.forEach { f -> FilterTick(f.label, count(filter.copy(flags = filter.flags + f)), f in filter.flags) { onChange(filter.flip(f)) } }

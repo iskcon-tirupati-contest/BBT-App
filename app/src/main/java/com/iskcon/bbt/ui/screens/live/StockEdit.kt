@@ -1,5 +1,6 @@
 package com.iskcon.bbt.ui.screens.live
 
+import android.graphics.Bitmap
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -18,6 +19,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.Inventory2
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -128,7 +130,7 @@ internal fun ClearDialog(session: LiveSession, place: JSONObject, run: (suspend 
     }
 }
 
-/** One book at one place: its quantity here, and its price (one price for the book, the same everywhere). */
+/** One book at one place: its quantity here, its place on the Sell screen, its cover, and its price (the same everywhere). */
 @Composable
 internal fun QuantityDialog(session: LiveSession, row: JSONObject, run: (suspend () -> Unit) -> Unit, submit: suspend (String, JSONObject) -> JSONObject, onClose: () -> Unit) {
     var now by remember { mutableStateOf(row.optInt("quantity")) }
@@ -180,6 +182,7 @@ internal fun QuantityDialog(session: LiveSession, row: JSONObject, run: (suspend
             }
             RoyalField(note, { note = it }, "Note (optional)")
         }
+        if (session.workLocations.any { it.optString("id") == placeId && it.optString("kind") == "stall" }) SellScreenBlock(session, row, run)
         Text("Price at every stall", color = Navy, fontWeight = FontWeight.SemiBold)
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Column(Modifier.weight(1f)) { RoyalField(minText, { minText = it.take(9) }, "Minimum (₹)", keyboard = KeyboardType.Decimal) }
@@ -188,6 +191,43 @@ internal fun QuantityDialog(session: LiveSession, row: JSONObject, run: (suspend
         Muted(priceProblem ?: if (min == 0) "Sellers cannot sell it until the minimum price is set." else "A book has one price. A change here is for all stalls, from today.")
         if (session.message.isNotEmpty()) Text(session.message, color = Danger, style = MaterialTheme.typography.bodySmall)
     }
+}
+
+/** How sellers see this book: kept on top at this stall or in the order of sales, and its cover photo. Saved at once. */
+@Composable
+private fun SellScreenBlock(session: LiveSession, row: JSONObject, run: (suspend () -> Unit) -> Unit) {
+    val bookId = row.optString("book_id")
+    val place = session.locationName(row.optString("location_id"))
+    var pinned by remember { mutableStateOf(row.optBoolean("pinned")) }
+    var coverId by remember { mutableStateOf(row.word("cover_id")) }
+    var coverMenu by remember { mutableStateOf(false) }
+    suspend fun reload() { session.stock = rows(request("/stock", session.token)) }
+    fun pin(on: Boolean) = run {
+        request("/stalls/pin", session.token, JSONObject().put("requestId", newRequestId()).put("locationId", row.optString("location_id")).put("bookId", bookId).put("pinned", on))
+        pinned = on
+        reload()
+    }
+    fun upload(b: Bitmap?) = run {
+        val body = JSONObject().put("requestId", newRequestId()).put("bookId", bookId)
+        body.put("photo", if (b == null) JSONObject.NULL else withContext(Dispatchers.Default) { coverToBase64(b) })
+        coverId = JSONObject(request("/books/cover", session.token, body)).word("coverId")
+        if (b != null && coverId.isNotEmpty()) cacheCover(coverId, b)
+        reload()
+        session.books = rows(request("/books", session.token))
+    }
+    val picker = rememberCoverPicker(onPicked = { upload(it) }, onError = { session.message = it })
+    Text("On the Sell screen of $place", color = Navy, fontWeight = FontWeight.SemiBold)
+    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+        BookCover(row.optString("title"), row.optString("language"), 92.dp, dimmed = false, image = rememberCover(coverId, session.token), badge = true, modifier = Modifier.clickable(enabled = !session.busy) { coverMenu = true })
+        Column(Modifier.weight(1f)) {
+            Row(Modifier.fillMaxWidth().clickable(enabled = !session.busy) { pin(!pinned) }, verticalAlignment = Alignment.CenterVertically) {
+                Text("Keep on top", color = Navy, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
+                Switch(checked = pinned, onCheckedChange = { pin(it) }, enabled = !session.busy)
+            }
+            Muted(if (pinned) "Sellers see it first, before the best sellers." else "Its place comes from this stall's sales, worked out every night.")
+        }
+    }
+    if (coverMenu) CoverPickerDialog(hasCover = coverId.isNotEmpty(), picker = picker, onDismiss = { coverMenu = false }, onRemove = { upload(null) })
 }
 
 private val REASONS = listOf("correction" to "Correction", "damaged" to "Damaged", "lost" to "Lost", "found" to "Found", "other" to "Other")

@@ -31,6 +31,8 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Person
+import androidx.compose.material.icons.automirrored.filled.ReceiptLong
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.BarChart
 import androidx.compose.material.icons.filled.CheckCircle
@@ -209,41 +211,15 @@ fun SaffronButton(
     }
 }
 
-/** Seller bottom bar: Home · Sell · (raised, breathing Scan) · Stock · Performance, with springy selection. */
+/** Seller bottom bar: Sell, Bills, Stock, My page. */
 @Composable
-fun RoyalNavBar(selected: LiveTab, cartCount: Int, canSell: Boolean, toCheck: Int, onSelect: (LiveTab) -> Unit, onScan: () -> Unit) {
-    val glow = rememberInfiniteTransition(label = "scanGlow")
-    val ring by glow.animateFloat(0f, 1f, infiniteRepeatable(tween(1800, easing = LinearEasing)), label = "ring")
-    Box(Modifier.fillMaxWidth().height(90.dp)) {
-        Surface(
-            Modifier.align(Alignment.BottomCenter).fillMaxWidth().height(68.dp),
-            color = Color.White, shadowElevation = 14.dp,
-            shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp)
-        ) {
-            Row(Modifier.fillMaxSize(), verticalAlignment = Alignment.CenterVertically) {
-                NavItem(Icons.Filled.Home, "Home", selected == LiveTab.Home, 0) { onSelect(LiveTab.Home) }
-                NavItem(Icons.Filled.ShoppingCart, "Sell", selected == LiveTab.Sell, cartCount, dimmed = !canSell) { onSelect(LiveTab.Sell) }
-                Spacer(Modifier.weight(1f))
-                NavItem(Icons.Filled.Inventory2, "Stock", selected == LiveTab.Stock, toCheck) { onSelect(LiveTab.Stock) }
-                NavItem(Icons.Filled.BarChart, "Performance", selected == LiveTab.Reports, 0) { onSelect(LiveTab.Reports) }
-            }
-        }
-        // Breathing halo behind the Scan button
-        if (canSell) Canvas(Modifier.align(Alignment.TopCenter).offset(y = (-6).dp).size(82.dp)) {
-            drawCircle(Saffron.copy(alpha = (1f - ring) * 0.35f), radius = size.minDimension / 2 * (0.78f + 0.22f * ring))
-        }
-        Box(
-            Modifier.align(Alignment.TopCenter).size(68.dp)
-                .bouncyClick(onClick = onScan)
-                .shadow(12.dp, CircleShape, ambientColor = SaffronDeep, spotColor = SaffronDeep).clip(CircleShape)
-                .background(Brush.verticalGradient(if (canSell) listOf(Saffron, SaffronDeep) else listOf(Color(0xFFD8CDBD), Color(0xFFB9AD9B))))
-                .border(3.dp, Color.White, CircleShape),
-            contentAlignment = Alignment.Center
-        ) {
-            Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                Icon(Icons.Filled.QrCodeScanner, contentDescription = "Scan book", tint = Color.White, modifier = Modifier.size(28.dp))
-                Text("Scan", color = Color.White, style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold)
-            }
+fun RoyalNavBar(selected: LiveTab, toCheck: Int, unread: Int, onSelect: (LiveTab) -> Unit) {
+    Surface(Modifier.fillMaxWidth().height(68.dp), color = Color.White, shadowElevation = 14.dp) {
+        Row(Modifier.fillMaxSize(), verticalAlignment = Alignment.CenterVertically) {
+            NavItem(Icons.Filled.ShoppingCart, "Sell", selected == LiveTab.Sell, 0) { onSelect(LiveTab.Sell) }
+            NavItem(Icons.AutoMirrored.Filled.ReceiptLong, "Bills", selected == LiveTab.Bills, 0) { onSelect(LiveTab.Bills) }
+            NavItem(Icons.Filled.Inventory2, "Stock", selected == LiveTab.Stock, toCheck) { onSelect(LiveTab.Stock) }
+            NavItem(Icons.Filled.Person, "My page", selected == LiveTab.Me || selected == LiveTab.Reports, unread) { onSelect(LiveTab.Me) }
         }
     }
 }

@@ -4,7 +4,7 @@ import { Body, Controller, Get, Post, Headers, Param, Res, BadRequestException, 
 import { randomUUID } from 'node:crypto';
 import { mkdirSync, writeFileSync, readFileSync, existsSync } from 'node:fs';
 import { join } from 'node:path';
-import { pool, uuid, str, qty, auth, admin, operation } from './core';
+import { pool, uuid, str, price as priceOf, auth, admin, operation } from './core';
 import { BOOK_BY_CODE, barcodeCandidates, normalizeCode } from './checkout';
 
 const IST_TODAY = `(now() AT TIME ZONE 'Asia/Kolkata')::date`;
@@ -93,7 +93,7 @@ export class BooksApi {
     const a = await auth(h);
     admin(a);
     const bookId = uuid(b.bookId);
-    const max = b.maxPricePaise === undefined ? undefined : b.maxPricePaise === null ? null : qty(b.maxPricePaise, 1);
+    const max = b.maxPricePaise === undefined ? undefined : b.maxPricePaise === null ? null : priceOf(b.maxPricePaise);
     if (b.offerItem !== undefined && typeof b.offerItem !== 'boolean') throw new BadRequestException('offerItem must be true or false');
     return operation(a, b, 'bookOfferSetup', async (c, id) => {
       const cur = (await c.query(`SELECT b.max_price_paise, b.offer_item, coalesce((SELECT pp.price_paise FROM product_prices pp JOIN price_lists pl ON pl.id=pp.price_list_id
@@ -116,7 +116,7 @@ export class BooksApi {
     if (a.role !== 'super_admin' && b.pricePaise) throw new ForbiddenException('Only the super admin sets the selling price');
     const sku = str(b.sku, 64), title = str(b.title), language = str(b.language, 60);
     const isbn = b.isbn ? str(b.isbn, 32) : null;
-    const price = b.pricePaise === undefined || b.pricePaise === null || b.pricePaise === 0 ? 0 : qty(b.pricePaise, 1);
+    const price = b.pricePaise === undefined || b.pricePaise === null || b.pricePaise === 0 ? 0 : priceOf(b.pricePaise);
     const code = b.barcode ? normalizeCode(b.barcode) : null;
     return operation(a, b, 'bookCreate', async (c, id) => {
       if ((await c.query('SELECT 1 FROM books WHERE lower(sku)=lower($1)', [sku])).rowCount) throw new ConflictException(`SKU ${sku} is already used`);

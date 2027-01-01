@@ -148,7 +148,7 @@ private fun openTarget(session: LiveSession, target: String) {
         session.isBbtAdmin -> Unit // one screen: purchases
         target == "stock" -> session.selectedTab = LiveTab.Stock
         target == "pay" -> { LiveReportsBridge.open(ReportsSection.Incentives); session.selectedTab = LiveTab.Reports }
-        else -> session.selectedTab = LiveTab.Home
+        else -> session.selectedTab = LiveTab.Me
     }
 }
 

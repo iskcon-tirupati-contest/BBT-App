@@ -24,7 +24,35 @@ data class CartLine(
     val extraPaise: Long get() = (pricePaise - minPaise).toLong() * quantity
 }
 
-enum class LiveTab { Home, Sell, Stock, Reports }
+/** Everything in the cart, kept with a sale that was just saved so that Undo can bring it back. */
+class CartSnapshot(s: LiveSession) {
+    val lines = s.cart.toList()
+    val offers = s.offers.toList()
+    val name = s.customerName
+    val phone = s.customerPhone
+    val discount = s.discountPaise
+    val discountPct = s.discountPct
+    val reason = s.discountReason
+}
+
+/** The last sale, for the green strip: [requestId] is empty when the server recorded it at once (Online). */
+data class SavedSale(
+    val requestId: String,
+    val totalPaise: Long,
+    /** Cash the customer hands over (0 = none), for the change hint. */
+    val cashPaise: Long,
+    val how: String,
+    val cart: CartSnapshot,
+    /** Known once the server has recorded the sale; the receipt needs it. */
+    val saleId: String? = null,
+    val at: Long = android.os.SystemClock.elapsedRealtime()
+)
+
+/** The order of the tiles, kept still while people sell: [inStock] = titles that were there when it was made. */
+class SellOrder(val key: String, val ids: List<String>, val inStock: Set<String>)
+
+/** Me = My page; Reports opens from it. */
+enum class LiveTab { Sell, Bills, Stock, Me, Reports }
 
 enum class AdminTab { Home, Stock, Staff, Shifts, Books, Stalls, Reports, Profile, Payroll, Orders, Purchases }
 
@@ -32,7 +60,7 @@ enum class InventorySection(val label: String) {
     Stock("Stock"), Stalls("Stalls"), Receive("Receive"), Dispatch("Dispatch"), Challans("Challans"), Counts("Counts"), Changes("Changes"), Ledger("Ledger"), Barcodes("Barcodes")
 }
 
-enum class ReportsSection { SalesHistory, Performance, Incentives, Returns }
+enum class ReportsSection { Performance, Incentives }
 
 class LiveSession {
     var token by mutableStateOf("")
@@ -50,7 +78,9 @@ class LiveSession {
     var pending by mutableStateOf("")
     /** True while [pending] is on its way: only when it ends without an answer is it "didn't reach the server". */
     var sending by mutableStateOf(false)
-    var selectedTab by mutableStateOf(LiveTab.Home)
+    var selectedTab by mutableStateOf(LiveTab.Sell)
+    var saved by mutableStateOf<SavedSale?>(null)
+    var sellOrder: SellOrder? = null
     var adminTab by mutableStateOf(AdminTab.Home)
     /** True while a full-screen admin page (e.g. one stall's allocation) is open: the bottom bar hides. */
     var adminFullScreen by mutableStateOf(false)
@@ -106,6 +136,8 @@ class LiveSession {
     /** Whole-sale discount on the current cart (paise) and its reason; cleared with the cart. */
     var discountPaise by mutableStateOf(0L)
     var discountReason by mutableStateOf("")
+    /** Discount as a percent of the cart (0 = use [discountPaise]), so it follows when books are added. */
+    var discountPct by mutableStateOf(0)
     /** Largest discount this person may give, % of the list total (from /payments/config). */
     var discountMaxPct by mutableStateOf(10)
 
@@ -159,7 +191,15 @@ class LiveSession {
         customerName = ""
         customerPhone = ""
         discountPaise = 0L
+        discountPct = 0
         discountReason = ""
+    }
+
+    fun restoreCart(c: CartSnapshot) {
+        clearCart()
+        cart.addAll(c.lines); offers.addAll(c.offers)
+        customerName = c.name; customerPhone = c.phone
+        discountPaise = c.discount; discountPct = c.discountPct; discountReason = c.reason
     }
 
     val stallLocations: List<JSONObject>
@@ -233,9 +273,9 @@ class LiveSession {
     val shiftUnavailableReason: String?
         get() {
             if (stallId.isEmpty()) return "Select a stall to continue"
-            if (openShift == null) return "Tap Open Shift on Home to start selling"
+            if (openShift == null) return "Open your shift to start selling"
             if (!assignedToShift) return "You are not assigned to this shift"
-            if (!openedMyShift) return "Tap Open Shift on Home (photo at the stall) to start selling"
+            if (!openedMyShift) return "Open your shift (photo at the stall) to start selling"
             if (!canSellRole) return "Your role cannot record sales"
             return null
         }
@@ -252,7 +292,8 @@ class LiveSession {
 
     /** Discount actually applied: never more than the role limit or the total (it shrinks if books are removed). */
     val cartDiscountPaise: Long
-        get() = discountPaise.coerceIn(0L, minOf(cartGrossPaise * discountMaxPct / 100, maxOf(0L, cartGrossPaise - 1)))
+        get() = (if (discountPct > 0) cartGrossPaise * discountPct / 10_000 * 100 else discountPaise) // whole rupees: no coins to find
+            .coerceIn(0L, minOf(cartGrossPaise * discountMaxPct / 100, maxOf(0L, cartGrossPaise - 1)))
 
     /** Amount the customer pays: list total minus discount. */
     val cartEstimatePaise: Long
@@ -303,7 +344,9 @@ class LiveSession {
         inventorySection = InventorySection.Stock
         changesPlace = ""
         clearCart()
-        selectedTab = LiveTab.Home
+        selectedTab = LiveTab.Sell
+        saved = null
+        sellOrder = null
         adminTab = AdminTab.Home
         message = ""
     }

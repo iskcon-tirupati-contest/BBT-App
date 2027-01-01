@@ -97,7 +97,7 @@ fun StockTab(
     refreshAll: suspend () -> Unit
 ) {
     if (session.stallId.isEmpty()) {
-        RoyalEmpty(Icons.Filled.Inventory2, "Your stall shows here when the admin gives you a shift, or pick a stall on Home.")
+        RoyalEmpty(Icons.Filled.Inventory2, "Your stall shows here when the admin gives you a shift, or pick a stall on My page.")
         return
     }
     val challans = remember(session.transfers) { groupChallans(session.transfers) }
@@ -108,7 +108,7 @@ fun StockTab(
 
     // Books may have been packed since the last refresh.
     LaunchedEffect(session.stallId) {
-        runCatching { session.transfers = rows(request("/transfers", session.token)); session.stock = rows(request("/stock", session.token)) }
+        runCatching { session.transfers = rows(request("/transfers", session.token)); session.stock = OfflineStore.lessUnsent(session, rows(request("/stock", session.token))) }
     }
 
     Column(Modifier.fillMaxSize()) {
@@ -120,7 +120,7 @@ fun StockTab(
         }
         AnimatedContent(view, modifier = Modifier.weight(1f), transitionSpec = { slideByOrder() }, label = "stockView") { v ->
             when (v) {
-                StockView.Current -> CurrentStock(session, toCheck.size, onRefresh = { run { refreshAll() } }) { view = StockView.Received }
+                StockView.Current -> CurrentStock(session, toCheck.size, run, onRefresh = { run { refreshAll() } }) { view = StockView.Received }
                 StockView.Received -> ChallanHistory(
                     received.filter { !it.first.isNull("closed_at") }, incoming = true,
                     empty = "No books received in these dates"
@@ -143,7 +143,10 @@ fun StockTab(
 // ---------------------------------------------------------------- current stock
 
 @Composable
-private fun CurrentStock(session: LiveSession, toCheck: Int, onRefresh: () -> Unit, onCheck: () -> Unit) {
+private fun CurrentStock(session: LiveSession, toCheck: Int, run: (suspend () -> Unit) -> Unit, onRefresh: () -> Unit, onCheck: () -> Unit) {
+    var asking by remember { mutableStateOf(false) }
+    var allFinishing by remember { mutableStateOf(false) }
+    val finishing = remember(session.stock, session.stallId) { finishingFirst(session) }
     var search by remember { mutableStateOf("") }
     var language by remember { mutableStateOf("") } // "" = all books
     val inStock = session.stallStock.filter { it.optInt("quantity") > 0 }
@@ -154,6 +157,7 @@ private fun CurrentStock(session: LiveSession, toCheck: Int, onRefresh: () -> Un
             (search.isBlank() || listOf("title", "language", "sku", "isbn").any { r.optString(it).contains(search.trim(), ignoreCase = true) })
     }.sortedBy { it.optString("title").lowercase() }
 
+    if (asking) AskStockDialog(session, finishing, run) { asking = false }
     LazyColumn(
         Modifier.fillMaxSize(), contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 24.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp)
@@ -176,6 +180,20 @@ private fun CurrentStock(session: LiveSession, toCheck: Int, onRefresh: () -> Un
                 "Tap to check the books. They join your stock after that.", Modifier.staggerIn(1), onCheck
             )
         }
+        if (session.canSellRole) item(key = "ask") { SaffronButton("Ask for stock", enabled = !session.busy, onClick = { asking = true }, icon = Icons.Filled.LocalShipping) }
+        if (finishing.isNotEmpty() && search.isBlank() && language.isEmpty()) item(key = "finishing") {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                SectionHeader("Finishing first", if (finishing.size > 5) (if (allFinishing) "Show less" else "Show all ${finishing.size}") else null) { allFinishing = !allFinishing }
+                Surface(shape = RoundedCornerShape(18.dp), color = Color.White, shadowElevation = 2.dp, border = BorderStroke(0.6.dp, GoldSoft)) {
+                    Column(Modifier.padding(horizontal = 14.dp)) {
+                        finishing.take(if (allFinishing) finishing.size else 5).forEachIndexed { i, r ->
+                            if (i > 0) androidx.compose.material3.HorizontalDivider(color = GoldSoft.copy(alpha = 0.6f))
+                            FinishingRow(r)
+                        }
+                    }
+                }
+            }
+        }
         item(key = "filters") {
             Column(Modifier.staggerIn(2), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 RoyalSearchPill(search, "Search title or code", { search = it })
@@ -189,6 +207,74 @@ private fun CurrentStock(session: LiveSession, toCheck: Int, onRefresh: () -> Un
             RoyalEmpty(Icons.AutoMirrored.Filled.MenuBook, if (inStock.isEmpty()) "No books at this stall yet" else "No book matches")
         }
         items(shown, key = { "b-" + it.optString("book_id") }) { row -> StockBookCard(row, Modifier.animateItem()) }
+    }
+}
+
+/** About how many days the copies here last at this stall's usual sales. */
+private fun daysLeft(row: JSONObject): Double = row.optInt("quantity") / row.optDouble("per_day", 0.0)
+
+/** Books that sell at this stall and last a week or less, the one that finishes first on top. */
+private fun finishingFirst(session: LiveSession): List<JSONObject> =
+    session.stallStock.filter { it.optDouble("per_day", 0.0) > 0.05 && daysLeft(it) <= 7 }.sortedWith(compareBy({ daysLeft(it) }, { -it.optDouble("per_day", 0.0) }))
+
+private fun daysText(row: JSONObject): String = when {
+    row.optInt("quantity") <= 0 -> "finished"
+    daysLeft(row) < 1 -> "less than a day"
+    else -> Math.round(daysLeft(row)).let { if (it == 1L) "about 1 day" else "about $it days" }
+}
+
+@Composable
+private fun FinishingRow(row: JSONObject) {
+    Row(Modifier.padding(vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+        Column(Modifier.weight(1f).padding(end = 10.dp)) {
+            Text(row.optString("title"), color = Navy, fontWeight = FontWeight.SemiBold, maxLines = 2)
+            Muted(tabName(row.optString("language")))
+        }
+        Column(horizontalAlignment = Alignment.End) {
+            Text("${row.optInt("quantity")} left", color = Navy, fontWeight = FontWeight.Bold)
+            Text(daysText(row), color = if (daysLeft(row) < 5) Danger else Muted2, style = MaterialTheme.typography.bodySmall)
+        }
+    }
+}
+
+/** The seller picks what the stall needs; the admin and the godown get a message. */
+@Composable
+private fun AskStockDialog(session: LiveSession, finishing: List<JSONObject>, run: (suspend () -> Unit) -> Unit, onClose: () -> Unit) {
+    val want = remember { mutableStateMapOf<String, Int>() }
+    val requestId = remember { newRequestId() }
+    var search by remember { mutableStateOf("") }
+    val rows = session.stallStock
+    val shown = if (search.isBlank()) (finishing.take(15) + rows.filter { (want[it.optString("book_id")] ?: 0) > 0 }).distinctBy { it.optString("book_id") }
+    else sellRows(session).filter { r -> search.trim().split(' ').all { w -> "${r.optString("title")} ${r.optString("language")}".contains(w, ignoreCase = true) } }.take(20)
+    val total = want.values.sum()
+    RoyalDialog(
+        session.locationName(session.stallId), "Ask for stock", onClose, if (total > 0) "Ask for $total" else "Ask", confirmEnabled = total > 0 && !session.busy,
+        onConfirm = {
+            val lines = JSONArray()
+            want.filterValues { it > 0 }.forEach { (id, n) -> lines.put(JSONObject().put("bookId", id).put("quantity", n)) }
+            run {
+                request("/stalls/ask-stock", session.token, JSONObject().put("requestId", requestId).put("locationId", session.stallId).put("lines", lines))
+                onClose()
+                session.message = "Asked for $total books. The admin and the godown have the message."
+            }
+        }
+    ) {
+        RoyalSearchPill(search, "Find another book", { search = it })
+        if (shown.isEmpty()) Muted(if (search.isBlank()) "Nothing is finishing soon. Search for the book you need." else "No book matches")
+        shown.forEach { r ->
+            val id = r.optString("book_id")
+            val n = want[id] ?: 0
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f).padding(end = 6.dp)) {
+                    Text(r.optString("title"), color = Navy, fontWeight = FontWeight.SemiBold, maxLines = 2)
+                    Muted("${tabName(r.optString("language"))}, ${r.optInt("quantity")} left")
+                }
+                StepButton(Icons.Filled.Remove, "5 less", filled = false, enabled = n > 0) { want[id] = maxOf(0, n - 5) }
+                Text("$n", color = Navy, fontWeight = FontWeight.Bold, textAlign = TextAlign.Center, modifier = Modifier.width(38.dp))
+                StepButton(Icons.Filled.Add, "5 more", filled = true, enabled = n < 500 && (n > 0 || want.count { it.value > 0 } < 30)) { want[id] = n + 5 }
+            }
+        }
+        if (session.message.isNotEmpty()) Text(session.message, color = Danger, style = MaterialTheme.typography.bodySmall)
     }
 }
 

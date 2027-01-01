@@ -35,6 +35,7 @@ import org.json.JSONObject
 import com.iskcon.bbt.ui.theme.Danger
 import com.iskcon.bbt.ui.theme.Ivory
 import com.iskcon.bbt.ui.theme.Navy
+import com.iskcon.bbt.ui.theme.SaffronDeep
 import com.iskcon.bbt.ui.theme.Success
 
 /** Stock at every location: filter by place, search, lazy list (fast with thousands of rows). */
@@ -130,6 +131,7 @@ fun AdminStockTab(
                             buildAnnotatedString {
                                 // The place is said only where books of several places are listed together.
                                 if (chosenPlace == null) append("${loc?.optString("name").orEmpty().ifBlank { "?" }} • ")
+                                if (row.optBoolean("pinned")) withStyle(SpanStyle(color = SaffronDeep, fontWeight = FontWeight.Bold)) { append("On top • ") }
                                 append(row.optString("language") + " • ")
                                 withStyle(SpanStyle(color = if (qty > 0) Success else Danger, fontWeight = FontWeight.Bold)) { append("Qty %,d".format(qty)) }
                                 append(" • ")

@@ -116,7 +116,7 @@ internal fun OfflineQrScreen(session: LiveSession, cashPaise: Long, onBack: () -
             Text("  Received ${formatRupees(amount)}", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
         }
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            OutlinedButton(enabled = !session.busy, onClick = onBack, modifier = Modifier.weight(1f).height(50.dp)) { Text("Back to cart", color = Navy) }
+            OutlinedButton(enabled = !session.busy, onClick = onBack, modifier = Modifier.weight(1f).height(50.dp)) { Text("Back to books", color = Navy) }
             TextButton(enabled = !session.busy, onClick = { cancelling = true }, modifier = Modifier.weight(1f).height(50.dp)) { Text("Cancel order", color = Danger) }
         }
     }

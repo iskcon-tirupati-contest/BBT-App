@@ -7,6 +7,8 @@ export const hash=(s:string)=>createHash('sha256').update(s).digest('hex');
 export const uuid=(v:any):string=>{if(typeof v!=='string'||!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(v))throw new BadRequestException('Invalid UUID');return v;};
 export const str=(v:any,max=200):string=>{if(typeof v!=='string'||!v.trim()||v.length>max)throw new BadRequestException('Invalid text');return v.trim();};
 export const qty=(v:any,min=1):number=>{if(!Number.isInteger(v)||v<min||v>1000000)throw new BadRequestException('Invalid quantity or price');return v;};
+/** A book price in paise, up to ₹1,00,000 (a full Bhagavatam set costs more than ₹10,000). */
+export const price=(v:any,min=1):number=>{if(!Number.isInteger(v)||v<min||v>10000000)throw new BadRequestException('Invalid price');return v;};
 export const day=(v:any):string=>{const s=str(v,10);if(!/^\d{4}-\d{2}-\d{2}$/.test(s))throw new BadRequestException('Invalid date');return s;};
 export const password=(p:string)=>{const salt=randomBytes(16).toString('hex');return salt+':'+scryptSync(p,salt,64).toString('hex');};
 export function verify(p:string,h:string){const [salt,key]=h.split(':');if(!salt||!key||key.length!==128)return false;return timingSafeEqual(scryptSync(p,salt,64),Buffer.from(key,'hex'));}

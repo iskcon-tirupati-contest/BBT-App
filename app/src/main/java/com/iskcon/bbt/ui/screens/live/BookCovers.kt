@@ -74,18 +74,25 @@ import java.io.ByteArrayOutputStream
 /** Covers already downloaded this session, by cover id (small: a few dozen thumbnails at most are on screen). */
 private val coverCache = mutableStateMapOf<String, ImageBitmap>()
 
-/** The cover photo for [coverId], downloaded once and kept in memory; null while loading or when there is none. */
+/**
+ * The cover photo for [coverId], downloaded once and kept on the phone; null while loading or when there is none.
+ * [small] = for the Sell tiles, where many are on screen at once.
+ */
 @Composable
-internal fun rememberCover(coverId: String?, token: String): ImageBitmap? {
+internal fun rememberCover(coverId: String?, token: String, small: Boolean = false): ImageBitmap? {
     val id = coverId?.takeIf { it.isNotBlank() && it != "null" } ?: return null
-    LaunchedEffect(id) {
-        if (coverCache[id] != null) return@LaunchedEffect
+    val key = if (small) "$id.s" else id
+    val context = LocalContext.current
+    LaunchedEffect(key) {
+        if (coverCache[key] != null) return@LaunchedEffect
         runCatching {
-            val bytes = requestBytes("/books/cover/$id", token)
-            withContext(Dispatchers.Default) { decodeSampled(bytes, 900)?.asImageBitmap() }
-        }.getOrNull()?.let { coverCache[id] = it }
+            val file = java.io.File(java.io.File(context.cacheDir, "covers"), "$id.jpg")
+            val bytes = withContext(Dispatchers.IO) { if (file.exists()) file.readBytes() else null }
+                ?: requestBytes("/books/cover/$id", token).also { b -> withContext(Dispatchers.IO) { runCatching { file.parentFile?.mkdirs(); file.writeBytes(b) } } }
+            withContext(Dispatchers.Default) { decodeSampled(bytes, if (small) 260 else 900)?.asImageBitmap() } ?: run { file.delete(); null }
+        }.getOrNull()?.let { coverCache[key] = it }
     }
-    return coverCache[id]
+    return coverCache[key]
 }
 
 /** Puts a freshly chosen picture in the cache under its new id, so the page shows it without downloading it again. */

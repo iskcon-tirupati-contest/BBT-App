@@ -28,8 +28,13 @@ class ApiError(val status: Int, val body: String = "") : Exception(
     }
 )
 
+/** Without internet people see plain words, not the network's own message. */
+private inline fun <T> online(work: () -> T): T = try { work() } catch (e: java.io.IOException) {
+    throw java.io.IOException("No internet. Check the network and try again.", e)
+}
+
 suspend fun request(path: String, token: String = "", body: JSONObject? = null): String =
-    withContext(Dispatchers.IO) {
+    withContext(Dispatchers.IO) { online {
         val c = URL(LIVE_API_BASE + path).openConnection() as HttpsURLConnection
         try {
             c.connectTimeout = 15000
@@ -51,11 +56,11 @@ suspend fun request(path: String, token: String = "", body: JSONObject? = null):
         } finally {
             c.disconnect()
         }
-    }
+    } }
 
 /** GET raw bytes (attendance photos). */
 suspend fun requestBytes(path: String, token: String): ByteArray =
-    withContext(Dispatchers.IO) {
+    withContext(Dispatchers.IO) { online {
         val c = URL(LIVE_API_BASE + path).openConnection() as HttpsURLConnection
         try {
             c.connectTimeout = 15000
@@ -68,7 +73,7 @@ suspend fun requestBytes(path: String, token: String): ByteArray =
         } finally {
             c.disconnect()
         }
-    }
+    } }
 
 fun rows(s: String): List<JSONObject> {
     val a = JSONArray(s)

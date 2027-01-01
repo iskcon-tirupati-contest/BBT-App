@@ -165,7 +165,7 @@ private fun ScanResultCard(r: ScanResult, added: String) {
                 Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     Text(row.optString("title"), style = MaterialTheme.typography.titleMedium, color = Navy, maxLines = 2)
                     LanguagePill(row.optString("language"))
-                    Text(formatRupees(effectivePricePaise(row)), style = MaterialTheme.typography.headlineSmall, color = Navy)
+                    Text(formatRupees(tilePricePaise(row)), style = MaterialTheme.typography.headlineSmall, color = Navy)
                 }
                 val stock = row.optInt("quantity")
                 Text("Stock: $stock", color = if (stock > 0) Success else Danger, fontWeight = FontWeight.SemiBold)

@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Payments
@@ -59,21 +60,11 @@ private enum class Period(val label: String) { Today("Today"), Yesterday("Yester
 
 private fun JSONArray?.objects(): List<JSONObject> = if (this == null) emptyList() else (0 until length()).map { getJSONObject(it) }
 
-/** Seller "Performance" tab: sales by date with attendance and incentive, my bills (with void), and my salary, all for a chosen period (IST). */
-@Composable
-fun ReportsTab(
-    session: LiveSession,
-    run: (suspend () -> Unit) -> Unit,
-    submit: suspend (String, JSONObject) -> JSONObject,
-    refreshAll: suspend () -> Unit
-) {
-    var section by remember { mutableStateOf(LiveReportsBridge.initialSection) }
-    LaunchedEffect(LiveReportsBridge.navTick) { section = LiveReportsBridge.initialSection }
-
-    val today = remember { LocalDate.now(ZoneId.of("Asia/Kolkata")) }
-    var period by remember { mutableStateOf(Period.Today) }
-    var from by remember { mutableStateOf(today.toString()) }
-    var to by remember { mutableStateOf(today.toString()) }
+/** The dates a page shows, with the chips to choose them (IST). */
+private class PeriodState(val today: LocalDate) {
+    var period by mutableStateOf(Period.Today)
+    var from by mutableStateOf(today.toString())
+    var to by mutableStateOf(today.toString())
     fun pick(p: Period) {
         period = p
         when (p) {
@@ -84,58 +75,107 @@ fun ReportsTab(
             Period.Custom -> Unit
         }
     }
+}
 
+@Composable
+private fun PeriodPicker(s: PeriodState) {
+    Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Period.values().forEach { p -> FilterChip(selected = s.period == p, onClick = { s.pick(p) }, label = { Text(p.label) }) }
+    }
+    if (s.period == Period.Custom) Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        RoyalDateField("From", s.from, { f -> s.from = f; if (s.to < f) s.to = f }, Modifier.weight(1f), maxDate = s.today)
+        RoyalDateField("To", s.to, { t -> s.to = t; if (s.from > t) s.from = t }, Modifier.weight(1f), maxDate = s.today)
+    }
+}
+
+/** My performance and my earnings, opened from My page. */
+@Composable
+fun ReportsTab(session: LiveSession, run: (suspend () -> Unit) -> Unit) {
+    var section by remember { mutableStateOf(LiveReportsBridge.initialSection) }
+    LaunchedEffect(LiveReportsBridge.navTick) { section = LiveReportsBridge.initialSection }
+    val dates = remember { PeriodState(todayIst()) }
     var reload by remember { mutableStateOf(0) } // Performance loads its own figures; this makes it load them again
-    fun load() = run {
-        when (section) {
-            ReportsSection.SalesHistory -> {
-                session.mySales = rows(request(queryPath("/sales/mine", mapOf("from" to from, "to" to to, "locationId" to session.stallId.ifBlank { null })), session.token))
-                session.saleDetail = null
-            }
-            ReportsSection.Performance -> reload++
-            ReportsSection.Incentives -> refreshPayrollMe(session)
-            ReportsSection.Returns -> Unit
-        }
-    }
-    LaunchedEffect(section, from, to) { if (section != ReportsSection.Performance && (period != Period.Custom || (from.length == 10 && to.length == 10))) load() }
-
-    val periodPicker: @Composable () -> Unit = {
-        Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Period.values().forEach { p -> FilterChip(selected = period == p, onClick = { pick(p) }, label = { Text(p.label) }) }
-        }
-        if (period == Period.Custom) {
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                RoyalDateField("From", from, { f -> from = f; if (to < f) to = f }, Modifier.weight(1f), maxDate = today)
-                RoyalDateField("To", to, { t -> to = t; if (from > t) from = t }, Modifier.weight(1f), maxDate = today)
-            }
-        }
-    }
+    LaunchedEffect(section) { if (section == ReportsSection.Incentives) run { refreshPayrollMe(session) } }
 
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Box(Modifier.weight(1f)) { OrnamentTitle("My performance") }
-            IconButton(enabled = !session.busy, onClick = { load() }) { Icon(Icons.Filled.Refresh, contentDescription = "Refresh", tint = Navy) }
-        }
-        Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            (listOf(ReportsSection.Performance to "Performance", ReportsSection.SalesHistory to "My bills", ReportsSection.Incentives to "Salary & incentive") +
-                if (session.canTakeReturns) listOf(ReportsSection.Returns to "Receipts & returns") else emptyList())
-                .forEach { (s, label) -> FilterChip(selected = section == s, onClick = { section = s }, label = { Text(label) }) }
+            Row(Modifier.weight(1f), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                listOf(ReportsSection.Performance to "Performance", ReportsSection.Incentives to "Salary & incentive")
+                    .forEach { (s, label) -> FilterChip(selected = section == s, onClick = { section = s }, label = { Text(label) }) }
+            }
+            IconButton(enabled = !session.busy, onClick = { if (section == ReportsSection.Performance) reload++ else run { refreshPayrollMe(session) } }) { Icon(Icons.Filled.Refresh, contentDescription = "Refresh", tint = Navy) }
         }
         when (section) {
-            ReportsSection.SalesHistory -> {
-                periodPicker()
-                MyReportButtons(session, from, to)
-                SalesHistory(session, run, submit, refreshAll, onReload = { load() })
-            }
-            ReportsSection.Performance -> SellerPerformance(session, from, to, reload, periodPicker)
+            ReportsSection.Performance -> SellerPerformance(session, dates.from, dates.to, reload) { PeriodPicker(dates) }
             ReportsSection.Incentives -> MyPayMonth(session)
-            ReportsSection.Returns -> ReturnsSection(session, run, submit, refreshAll)
         }
     }
 }
 
+/** Every bill of mine in [from]..[to]: the server gives at most 500 at a time. */
+private suspend fun myBills(session: LiveSession, from: String, to: String): List<JSONObject> {
+    val all = mutableListOf<JSONObject>()
+    do {
+        val page = rows(request(queryPath("/sales/mine", mapOf("from" to from, "to" to to, "locationId" to session.stallId.ifBlank { null }, "limit" to "500", "offset" to "${all.size}")), session.token))
+        all += page
+    } while (page.size == 500 && all.size < 5000)
+    return all
+}
+
+/** Bills: my sales with the cash, online and offline money. Tap a bill to send its receipt, take a return or void it. */
 @Composable
-private fun SalesHistory(
+fun BillsTab(
+    session: LiveSession,
+    run: (suspend () -> Unit) -> Unit,
+    submit: suspend (String, JSONObject) -> JSONObject,
+    refreshAll: suspend () -> Unit
+) {
+    val dates = remember { PeriodState(todayIst()) }
+    var loading by remember { mutableStateOf(true) }
+    var problem by remember { mutableStateOf("") }
+    var reload by remember { mutableStateOf(0) }
+    var finding by remember { mutableStateOf(false) }
+    val waiting = OfflineStore.unsent(session).size
+    // Loads by itself, also when a sale that was still on the phone has reached the server.
+    LaunchedEffect(dates.from, dates.to, session.stallId, waiting, reload) {
+        loading = true
+        try { session.mySales = myBills(session, dates.from, dates.to); problem = "" }
+        catch (e: kotlinx.coroutines.CancellationException) { throw e }
+        catch (e: Exception) { problem = e.message ?: "Could not load the bills" }
+        loading = false
+    }
+    val live = session.mySales.filter { it.isNull("voidedAt") }
+    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        PeriodPicker(dates)
+        val total = live.sumOf { it.optLong("totalPaise") }
+        val cash = live.sumOf { it.optLong("cashPaise") }
+        val offline = live.sumOf { it.optLong("offlinePaise") }
+        val returned = live.sumOf { it.optLong("returnedPaise") }
+        Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(Navy).padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                Text(formatRupees(total), color = Color.White, style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold)
+                Text("${live.size} ${if (live.size == 1) "bill" else "bills"}" + if (returned > 0) ", ${formatRupees(returned)} returned" else "", color = GoldSoft, style = MaterialTheme.typography.bodyMedium)
+            }
+            Column(horizontalAlignment = Alignment.End) {
+                listOf("Cash" to cash, "Online" to total - cash - offline, "Offline" to offline).forEach { (l, v) -> Text("$l ${formatRupees(v)}", color = Color.White, style = MaterialTheme.typography.bodyMedium) }
+            }
+        }
+        if (waiting > 0) Muted(if (waiting == 1) "1 more sale is on its way from this phone" else "$waiting more sales are on their way from this phone")
+        if (problem.isNotEmpty()) Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(problem, color = Danger, modifier = Modifier.weight(1f))
+            TextButton(onClick = { reload++ }) { Text("Try again") }
+        } else if (session.mySales.isEmpty()) Muted(if (loading) "Loading the bills…" else "No bills in these dates")
+        BillList(session, run, submit, refreshAll) { reload++ }
+        if (session.canTakeReturns) {
+            OutlinedButton(onClick = { finding = !finding }, modifier = Modifier.fillMaxWidth()) { Text(if (finding) "Close" else "Return from another seller's bill") }
+            if (finding) ReturnsSection(session, run, submit, refreshAll)
+        }
+        MyReportButtons(session, dates.from, dates.to)
+    }
+}
+
+@Composable
+private fun BillList(
     session: LiveSession,
     run: (suspend () -> Unit) -> Unit,
     submit: suspend (String, JSONObject) -> JSONObject,
@@ -144,44 +184,36 @@ private fun SalesHistory(
 ) {
     var voidReason by remember { mutableStateOf("") }
     var confirmVoid by remember { mutableStateOf(false) }
-    val live = session.mySales.filter { it.isNull("voidedAt") }
-    Muted("${live.size} sales • ${formatRupees(live.sumOf { it.optLong("totalPaise") })}" +
-        (session.mySales.size - live.size).let { if (it > 0) " • $it voided" else "" })
-    if (session.mySales.isEmpty()) Muted("No sales in this period.")
-
-    session.mySales.forEach { sale ->
-        val id = sale.optString("id")
-        val voided = !sale.isNull("voidedAt")
-        val method = sale.optString("paymentMethod")
-        val upi = method != "cash"
-        val returned = sale.optLong("returnedPaise")
-        val open = session.saleDetail?.optString("id") == id
-        Card(
-            Modifier.fillMaxWidth().animateContentSize().clickable {
+    if (session.mySales.isNotEmpty()) Card(Modifier.fillMaxWidth(), shape = RoundedCornerShape(16.dp), colors = CardDefaults.cardColors(containerColor = Color.White), border = BorderStroke(0.5.dp, GoldSoft)) {
+        session.mySales.forEachIndexed { i, sale ->
+            val id = sale.optString("id")
+            val voided = !sale.isNull("voidedAt")
+            val method = sale.optString("paymentMethod")
+            val returned = sale.optLong("returnedPaise")
+            val open = session.saleDetail?.optString("id") == id
+            val lines = sale.optString("linesSummary").split(", ").filter { it.isNotBlank() }
+            if (i > 0) HorizontalDivider(color = GoldSoft.copy(alpha = 0.6f))
+            Column(Modifier.fillMaxWidth().clickable {
                 if (open) session.saleDetail = null
                 else run { session.saleDetail = JSONObject(request("/sales/$id", session.token)); confirmVoid = false; voidReason = "" }
-            },
-            colors = CardDefaults.cardColors(containerColor = Color.White),
-            border = BorderStroke(0.5.dp, GoldSoft)
-        ) {
-            Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    RoundIcon(if (upi) Icons.Filled.QrCode2 else Icons.Filled.Payments, gold = !upi)
-                    Column(Modifier.weight(1f)) {
-                        Text("${when (method) { "upi" -> if (sale.optBoolean("offlineQr")) "Offline QR" else "Online"; "mixed" -> if (sale.optBoolean("offlineQr")) "Cash + Offline QR" else "Cash + Online"; "emi" -> "EMI"; else -> "Cash" }} • ${istTime(sale.optString("createdAt"))}", fontWeight = FontWeight.Medium)
-                        if (sale.optLong("receiptNo") > 0) Muted("Receipt BBT-%06d".format(sale.optLong("receiptNo")))
-                        if (voided) StatusChip("Voided", Tone.Bad)
-                        else if (returned > 0) StatusChip("Returned ${formatRupees(returned)}", Tone.Warn)
-                        if (sale.optLong("discountPaise") > 0) Muted("Discount ${formatRupees(sale.optLong("discountPaise"))}")
+            }.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f).padding(end = 10.dp)) {
+                        Text(lines.firstOrNull().orEmpty() + if (lines.size > 1) " + ${lines.size - 1} more" else "", color = Navy, fontWeight = FontWeight.SemiBold)
+                        Muted("${when (method) { "upi" -> if (sale.optBoolean("offlineQr")) "Offline" else "Online"; "mixed" -> if (sale.optBoolean("offlineQr")) "Cash + offline" else "Cash + online"; "emi" -> "EMI"; else -> "Cash" }}, ${istTime(sale.optString("createdAt"))}")
                     }
                     Text(
-                        formatRupees(sale.optLong("totalPaise")), style = MaterialTheme.typography.titleLarge, color = if (voided) Color.Gray else Navy,
+                        formatRupees(sale.optLong("totalPaise")), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, color = if (voided) Color.Gray else Navy,
                         textDecoration = if (voided) TextDecoration.LineThrough else null
                     )
                 }
-                HorizontalDivider(color = GoldSoft)
-                sale.optString("linesSummary").split(", ").filter { it.isNotBlank() }.forEach { Muted("• $it") }
-                if (open) session.saleDetail?.let { d -> SaleActions(session, d, run, submit, refreshAll, onReload, voidReason, { voidReason = it }, confirmVoid, { confirmVoid = it }) }
+                if (voided) StatusChip("Voided", Tone.Bad)
+                else if (returned > 0) StatusChip("Returned ${formatRupees(returned)}", Tone.Warn)
+                if (open) {
+                    if (sale.optLong("receiptNo") > 0) Muted("Receipt BBT-%06d".format(sale.optLong("receiptNo")))
+                    if (lines.size > 1) lines.forEach { Muted("• $it") }
+                    session.saleDetail?.let { d -> SaleActions(session, d, run, submit, refreshAll, onReload, voidReason, { voidReason = it }, confirmVoid, { confirmVoid = it }) }
+                }
             }
         }
     }
@@ -214,8 +246,14 @@ private fun SaleActions(
         pays.getJSONObject(i).let { "${it.optString("method").uppercase()} ${formatRupees(it.optLong("amountPaise"))}" }
     })
     if (detail.optLong("returnedPaise") > 0) Muted("Returned so far: ${formatRupees(detail.optLong("returnedPaise"))}")
-    OutlinedButton(onClick = { showReceipt = true }) { Text("Receipt") }
-    if (showReceipt) ReceiptDialog(session, detail.optString("id"), onDismiss = { showReceipt = false })
+    var returning by remember { mutableStateOf(false) }
+    val canReturn = session.canTakeReturns && detail.isNull("voidedAt") && detail.optLong("receiptNo") > 0
+    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Button(onClick = { showReceipt = true }) { Text("Send receipt") }
+        if (canReturn) OutlinedButton(onClick = { returning = !returning }) { Text(if (returning) "Close return" else "Take return") }
+    }
+    if (showReceipt) RoyalDialog("Sale", "Receipt", { showReceipt = false }, dismiss = "Close") { ShareReceiptButtons(session, detail.optString("id")) }
+    if (returning && canReturn) ReturnsSection(session, run, submit, { refreshAll(); onReload() }, startWith = detail.optString("receiptNo"))
     when {
         detail.optLong("returnedPaise") > 0 && detail.isNull("voidedAt") -> Muted("Some books were returned, so this sale can't be voided.")
         !detail.isNull("voidedAt") -> Text("Voided ${istTime(detail.optString("voidedAt"))}: ${detail.optString("voidReason")}", color = Danger)
@@ -244,13 +282,6 @@ private fun SaleActions(
                 TextButton(onClick = { onConfirm(false) }) { Text("Cancel") }
             }
         }
-    }
-}
-
-@Composable
-private fun RoundIcon(icon: ImageVector, gold: Boolean) {
-    Box(Modifier.size(40.dp).clip(CircleShape).background(if (gold) Gold else Navy), contentAlignment = Alignment.Center) {
-        Icon(icon, contentDescription = null, tint = Color.White, modifier = Modifier.size(22.dp))
     }
 }
 

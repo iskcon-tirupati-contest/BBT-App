@@ -110,8 +110,28 @@ function quantityDrawer(r, locs) {
     }, m => m);
     if (done) stockChanged(r.book_id);
   };
+  // How sellers see it: kept on top at this stall or in the order of sales, and the cover photo. Saved at once.
+  const isStall = locs.find(l => l.id === r.location_id)?.kind === 'stall';
+  const pin = h('input', { type: 'checkbox', checked: !!r.pinned }), file = h('input', { type: 'file', accept: 'image/*', hidden: true });
+  // Both save themselves, so closing the panel must not warn about them.
+  for (const x of [pin, file]) x.addEventListener('input', e => e.stopPropagation());
+  pin.addEventListener('change', async e => {
+    e.stopPropagation();
+    const on = pin.checked;
+    if (await run(pin, () => mutate('stalls/pin', { locationId: r.location_id, bookId: r.book_id, pinned: on }), on ? `${r.title} is kept on top at ${place}` : `${r.title} is back in the order of sales`)) { r.pinned = on; refreshStock(r.book_id); } else pin.checked = !on;
+  });
+  const setCover = async photo => {
+    const c = await run(null, () => mutate('books/cover', { bookId: r.book_id, photo }), photo ? 'Cover saved' : 'Cover removed');
+    if (c) { r.cover_id = c.coverId || null; forget('books'); refreshStock(r.book_id); pic.replaceChildren(...coverPart()); }
+  };
+  file.addEventListener('change', async e => { e.stopPropagation(); if (file.files[0]) await setCover(await fileToJpeg(file.files[0])); file.value = ''; });
+  const coverPart = () => [cover(r), h('div', { class: 'actions' }, btn(r.cover_id ? 'Change cover' : 'Add cover', () => file.click(), 'ghost sm'), r.cover_id ? btn('Remove', () => setCover(null), 'danger sm') : null)];
+  const pic = h('div', { style: 'width:120px' }, coverPart());
   openDrawer(r.title, guarded(h('div', null,
     panel(`Quantity at ${place}`, h('p', null, 'Now ', h('b', null, n0(r.quantity)), ' books'), h('div', { class: 'row' }, field('New quantity', qty), field('Reason', why), field('Note', note, 'grow'))),
+    isStall ? panel(`On the Sell screen of ${place}`, h('div', { style: 'display:flex;gap:18px;align-items:flex-start;flex-wrap:wrap' }, pic, file,
+      h('div', { style: 'flex:1;min-width:200px' }, h('label', { style: 'display:flex;gap:10px;align-items:center;font-weight:600' }, pin, 'Keep on top'),
+        h('p', { class: 'muted small' }, 'Sellers see it first, before the best sellers. Without it, its place comes from this stall\'s sales, worked out every night.')))) : null,
     panel('Price at every stall', h('p', { class: 'muted small' }, 'A book has one price. Changing it here changes it at all stalls from today. The online store sells at the maximum.'), h('div', { class: 'row' }, field('Minimum price (₹)', min, 'grow'), field('Maximum price (₹)', max, 'grow'))),
     h('div', { class: 'actions' }, btn('Save', save, 'primary'), btn('History of this book', () => ledgerDrawer(r.location_id, r.book_id, `${r.title} · ${place}`), 'ghost')))));
 }

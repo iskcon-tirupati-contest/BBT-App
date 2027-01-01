@@ -269,7 +269,7 @@ object AttendanceRequests { var close by mutableStateOf<JSONObject?>(null) }
 // ------------------------------------------------------------------ host: cash dialog + camera overlay + submit
 
 @Composable
-fun AttendanceHost(session: LiveSession, run: (suspend () -> Unit) -> Unit, refreshAll: suspend () -> Unit) {
+fun AttendanceHost(session: LiveSession, run: (suspend () -> Unit) -> Unit, sendSales: suspend () -> Unit, refreshAll: suspend () -> Unit) {
     var cashFor by remember { mutableStateOf<Pair<JSONObject, JSONObject>?>(null) }
     var submitting by remember { mutableStateOf(false) }
     var done by remember { mutableStateOf<String?>(null) }
@@ -280,6 +280,7 @@ fun AttendanceHost(session: LiveSession, run: (suspend () -> Unit) -> Unit, refr
         AttendanceRequests.close = null
         if (session.cart.isNotEmpty()) { cartFirst = req; return@LaunchedEffect }
         run {
+            sendSales() // the cash to count includes every sale still on this phone
             refreshAttendance(session)
             val list = session.attendance?.optJSONArray("shifts")
             val s = list?.let { a -> (0 until a.length()).mapNotNull { a.optJSONObject(it) } }?.firstOrNull { it.optString("shiftId") == req.optString("shiftId") } ?: req
@@ -297,7 +298,7 @@ fun AttendanceHost(session: LiveSession, run: (suspend () -> Unit) -> Unit, refr
         }, dismiss = "Cancel") {
             Text("${if (n == 1) "1 book is" else "$n books are"} still in the cart (${formatRupees(session.cartEstimatePaise)}). The shift can be closed only when the cart is empty.", color = Navy)
             Muted("Did the customer take the books? Then finish the sale first. If not, clear the cart.")
-            OutlinedButton(onClick = { cartFirst = null; session.message = ""; session.selectedTab = LiveTab.Sell; LiveSellBridge.showCart = true }, modifier = Modifier.fillMaxWidth()) { Text("Open the cart") }
+            OutlinedButton(onClick = { cartFirst = null; session.message = ""; session.selectedTab = LiveTab.Sell; LiveSellBridge.showCart = true }, modifier = Modifier.fillMaxWidth()) { Text("Open the sale") }
         }
     }
 

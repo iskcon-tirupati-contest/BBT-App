@@ -14,6 +14,8 @@ export class SellingApi {
  @Get('sales/mine') async salesMine(@Headers('authorization') h:string,@Query() q:any){const a=await auth(h);const from=q.from?day(q.from):null,to=q.to?day(q.to):null;const loc=q.locationId?uuid(q.locationId):null;if(loc)await assertLocationAccess(a,loc);if(from&&to&&from>to)throw new BadRequestException('Invalid date range');const {limit,offset}=page(q);const r=await pool.query(`SELECT s.id,s.location_id,s.seller_id,s.payment_method AS "paymentMethod",EXISTS(SELECT 1 FROM sale_payments p WHERE p.sale_id=s.id AND p.qr_code_id IS NOT NULL) AS "offlineQr",s.shift_id,s.created_at AS "createdAt",s.voided_at AS "voidedAt",s.void_reason AS "voidReason",s.receipt_no AS "receiptNo",
       (SELECT COALESCE(SUM(quantity::bigint*price_paise),0) FROM sale_lines WHERE sale_id=s.id)-s.discount_paise AS "totalPaise", s.discount_paise AS "discountPaise", s.donation_paise AS "donationPaise", s.offer_value_paise AS "offerValuePaise",
       (SELECT COALESCE(SUM(refund_paise),0) FROM sale_returns WHERE sale_id=s.id) AS "returnedPaise",
+      (SELECT COALESCE(SUM(amount_paise) FILTER (WHERE method='cash'),0) FROM sale_payments WHERE sale_id=s.id) AS "cashPaise",
+      (SELECT COALESCE(SUM(amount_paise) FILTER (WHERE qr_code_id IS NOT NULL),0) FROM sale_payments WHERE sale_id=s.id) AS "offlinePaise",
       (SELECT string_agg(title_snapshot||' × '||quantity, ', ' ORDER BY title_snapshot) FROM sale_lines WHERE sale_id=s.id) AS "linesSummary"
       FROM sales s
       WHERE s.seller_id=$1
@@ -21,7 +23,7 @@ export class SellingApi {
         AND ($3::date IS NULL OR ((s.created_at AT TIME ZONE 'Asia/Kolkata')::date)>=$3::date)
         AND ($4::date IS NULL OR ((s.created_at AT TIME ZONE 'Asia/Kolkata')::date)<=$4::date)
         AND ($5 IN ('super_admin','auditor') OR EXISTS(SELECT 1 FROM staff_locations x WHERE x.staff_id=$1 AND x.location_id=s.location_id))
-      ORDER BY s.created_at DESC LIMIT $6 OFFSET $7`,[a.id,loc,from,to,a.role,limit,offset]);return r.rows.map((row:any)=>({...row,totalPaise:num(row.totalPaise),returnedPaise:num(row.returnedPaise),receiptNo:num(row.receiptNo)}));}
+      ORDER BY s.created_at DESC LIMIT $6 OFFSET $7`,[a.id,loc,from,to,a.role,limit,offset]);return r.rows.map((row:any)=>({...row,totalPaise:num(row.totalPaise),returnedPaise:num(row.returnedPaise),cashPaise:num(row.cashPaise),offlinePaise:num(row.offlinePaise),receiptNo:num(row.receiptNo)}));}
  /** One sale with lines (and how many of each were returned), every payment part and its returns. */
  @Get('sales/:id') async saleDetail(@Headers('authorization') h:string,@Param('id') idParam:string){const a=await auth(h);return saleDetailFor(a,uuid(idParam));}
  @Get('seller/dashboard') async sellerDashboard(@Headers('authorization') h:string,@Query() q:any){const a=await auth(h);const loc=uuid(q.locationId);await assertLocationAccess(a,loc);const today=(await pool.query("SELECT (now() AT TIME ZONE 'Asia/Kolkata')::date::text AS d")).rows[0].d;
