@@ -108,14 +108,20 @@ async function assertInStock(c: PoolClient, locationId: string, quote: Quote) {
   }
 }
 
-/** Locks the open shift and checks the seller is a member. */
-async function openShiftFor(c: PoolClient, sellerId: string, locationId: string, shiftId: string) {
+/**
+ * Locks the open shift and checks the seller is a member who is still on duty at [soldAt].
+ * null = the customer has already paid (Razorpay): that sale is always recorded.
+ */
+async function openShiftFor(c: PoolClient, sellerId: string, locationId: string, shiftId: string, soldAt: Date | null = new Date()) {
   await location(c, locationId, 'stall');
   const shift = (await c.query('SELECT * FROM shifts WHERE id=$1 AND location_id=$2 FOR UPDATE', [shiftId, locationId])).rows[0];
   if (!shift || shift.status !== 'open') throw new ConflictException('Open shift required');
   if (!(await c.query('SELECT 1 FROM shift_members WHERE shift_id=$1 AND staff_id=$2', [shiftId, sellerId])).rowCount) throw new ForbiddenException('Not a shift member');
   // Once anyone on this shift uses Open Shift, every seller must have opened it themselves before selling.
   if ((await c.query('SELECT 1 FROM shift_attendance WHERE shift_id=$1 HAVING bool_and(staff_id<>$2)', [shiftId, sellerId])).rowCount) throw new ForbiddenException('Open your shift (photo at the stall) before selling');
+  // The stall stays open for the others, but who closed their own shift cannot sell any more.
+  if (soldAt && (await c.query('SELECT 1 FROM shift_attendance WHERE shift_id=$1 AND staff_id=$2 AND checkout_at<$3', [shiftId, sellerId, soldAt])).rowCount)
+    throw new ForbiddenException('You have closed your shift, so you cannot sell any more today');
   return shift;
 }
 
@@ -198,7 +204,9 @@ export async function insertSale(c: PoolClient, a: Actor, p: {
   /** Free items paid from the maximum-price extra, and the customer's optional name and mobile. */
   offers?: OfferLine[]; offersChecked?: boolean; customer?: { name: string | null; phone: string | null };
 }): Promise<number> {
-  const shift = await openShiftFor(c, a.id, p.locationId, p.shiftId);
+  // A sale made before the seller closed and sent later (no network) still counts; two minutes for a phone clock that is ahead.
+  const soldAt = p.clientCreatedAt ? new Date(p.clientCreatedAt.getTime() - 120000) : new Date();
+  const shift = await openShiftFor(c, a.id, p.locationId, p.shiftId, p.razorpayPaymentId ? null : soldAt);
   if (p.qrCodeId && !(await c.query("SELECT 1 FROM payment_qr_codes WHERE id=$1 AND location_id=$2 AND purpose='books' AND active_from<=now() AND (active_until IS NULL OR active_until>now())", [p.qrCodeId, p.locationId])).rowCount)
     throw new BadRequestException('Invalid stall QR');
   const discount = p.discountPaise ?? 0;

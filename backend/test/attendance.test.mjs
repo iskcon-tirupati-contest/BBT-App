@@ -104,3 +104,18 @@ test('23:59 sweep: a shift nobody closed is auto-closed and the person counts ab
   const h = await ok(get(`/staff/${S.w2}/history?days=7`, S.admin));
   assert.equal(h.attendance.shiftsAttended, 0); // absent on A, auto-closed on C
 });
+
+test('who closed their own shift cannot sell any more, though the stall is still open for the others', async () => {
+  const d = await shift(S.stall2, -3600e3, 3600e3, [S.w1, S.w2]);
+  const any = { latitude: 17.4, longitude: 78.5 };
+  await ok(checkin(d, S.t1, any)); await ok(checkin(d, S.t2, any));
+  await ok(post('/adjustments', { requestId: rid(), locationId: S.stall2, reason: 'found', notes: 'Test stock', lines: [{ bookId: S.book, delta: 20 }] }, S.admin));
+  const sale = (token, extra = {}) => post('/sales', { requestId: rid(), locationId: S.stall2, shiftId: d, paymentMethod: 'cash', lines: lines([S.book, 1]), ...extra }, token);
+  await ok(sale(S.t1));
+  await moveShift(d, "ends_at=now()-interval '1 minute'");
+  assert.equal((await ok(checkout(d, S.t1, any))).stallClosed, false);
+  assert.match((await status(sale(S.t1), 403)).message, /closed your shift/);
+  await status(sale(S.t1, { clientCreatedAt: iso(180e3) }), 403);
+  await ok(sale(S.t1, { clientCreatedAt: iso(-600e3) })); // made without network before closing
+  await ok(sale(S.t2)); // the other seller goes on
+});

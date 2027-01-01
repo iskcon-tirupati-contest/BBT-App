@@ -225,6 +225,15 @@ class LiveSession {
             return mine.optString("checkinAt").let { it.isNotBlank() && it != "null" }
         }
 
+    /** When I closed my own shift ("2:44 PM"), or null. The stall may still be open for the others. */
+    val closedMyShiftAt: String?
+        get() {
+            val id = openShift?.optString("id") ?: return null
+            val list = attendance?.optJSONArray("shifts") ?: return null
+            val mine = (0 until list.length()).mapNotNull { list.optJSONObject(it) }.firstOrNull { it.optString("shiftId") == id } ?: return null
+            return mine.optString("checkoutAt").takeIf { it.isNotBlank() && it != "null" }?.let { clockText(it) }
+        }
+
     /** Sees the staff and puts them on stalls, nothing else. */
     val isAllocator: Boolean
         get() = role == "allocation_manager"
@@ -276,6 +285,7 @@ class LiveSession {
             if (openShift == null) return "Open your shift to start selling"
             if (!assignedToShift) return "You are not assigned to this shift"
             if (!openedMyShift) return "Open your shift (photo at the stall) to start selling"
+            closedMyShiftAt?.let { return "You closed your shift at $it. You can sell again in your next shift." }
             if (!canSellRole) return "Your role cannot record sales"
             return null
         }
