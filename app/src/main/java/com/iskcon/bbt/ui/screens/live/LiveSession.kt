@@ -225,6 +225,17 @@ class LiveSession {
             return mine.optString("checkinAt").let { it.isNotBlank() && it != "null" }
         }
 
+    /** My line in /attendance/me for the shift that is open at this stall. */
+    val myOpenShift: JSONObject?
+        get() {
+            val id = openShift?.optString("id") ?: return null
+            val list = attendance?.optJSONArray("shifts") ?: return null
+            return (0 until list.length()).mapNotNull { list.optJSONObject(it) }.firstOrNull { it.optString("shiftId") == id }
+        }
+
+    /** 11:59 PM has passed on my open shift: the server closes it, so selling stops here too. */
+    var shiftDayOver by mutableStateOf(false)
+
     /** When I closed my own shift ("2:44 PM"), or null. The stall may still be open for the others. */
     val closedMyShiftAt: String?
         get() {
@@ -286,6 +297,7 @@ class LiveSession {
             if (!assignedToShift) return "You are not assigned to this shift"
             if (!openedMyShift) return "Open your shift (photo at the stall) to start selling"
             closedMyShiftAt?.let { return "You closed your shift at $it. You can sell again in your next shift." }
+            if (shiftDayOver) return "Yesterday's shift is over"
             if (!canSellRole) return "Your role cannot record sales"
             return null
         }
@@ -312,6 +324,8 @@ class LiveSession {
     fun clearSessionData() {
         attendance = null
         attendanceAction = null
+        shiftDayOver = false
+        ShiftPrompts.openLater.clear(); ShiftPrompts.closeLater.clear()
         razorpayEnabled = false
         emiEnabled = false
         emiMinPaise = 300_000L

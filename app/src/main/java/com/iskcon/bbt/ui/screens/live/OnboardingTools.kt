@@ -50,6 +50,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
@@ -90,6 +91,7 @@ fun ScanInput(
     val context = LocalContext.current
     val keyboard = LocalSoftwareKeyboardController.current
     val focusManager = LocalFocusManager.current
+    var focused by remember { mutableStateOf(false) }
     fun openCamera() {
         keyboard?.hide()
         focusManager.clearFocus(force = true)
@@ -113,7 +115,7 @@ fun ScanInput(
             ),
             keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
             keyboardActions = KeyboardActions(onSearch = { keyboard?.hide(); onSubmit(value) }),
-            modifier = Modifier.weight(1f).focusRequester(focus).onPreviewKeyEvent { e ->
+            modifier = Modifier.weight(1f).focusRequester(focus).onFocusChanged { focused = it.isFocused }.onPreviewKeyEvent { e ->
                 if (e.key == Key.Enter || e.key == Key.NumPadEnter) {
                     if (e.type == KeyEventType.KeyUp) onSubmit(value)
                     true
@@ -133,11 +135,12 @@ fun ScanInput(
             Box(contentAlignment = Alignment.Center) { Icon(Icons.Filled.QrCodeScanner, contentDescription = "Scan with camera", tint = Navy, modifier = Modifier.size(28.dp)) }
         }
     }
-    // Focus for USB/Bluetooth wedge scanners, then immediately hide the soft keyboard so it does not cover the book list.
-    LaunchedEffect(autofocus) {
-        if (!autofocus) return@LaunchedEffect
-        runCatching { focus.requestFocus() }
-        keyboard?.hide()
+    // A USB or Bluetooth scanner counts as a keyboard and needs the cursor here. Without one the cursor stays away:
+    // coming back to the app would open the phone's keyboard over the books.
+    val scanner = androidx.compose.ui.platform.LocalConfiguration.current.keyboard != android.content.res.Configuration.KEYBOARD_NOKEYS
+    androidx.lifecycle.compose.LifecycleResumeEffect(autofocus, scanner) {
+        if (autofocus && scanner) { runCatching { focus.requestFocus() }; keyboard?.hide() }
+        onPauseOrDispose { if (focused && value.isEmpty()) focusManager.clearFocus() }
     }
 }
 

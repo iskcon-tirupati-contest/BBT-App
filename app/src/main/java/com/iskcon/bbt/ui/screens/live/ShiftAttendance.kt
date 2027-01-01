@@ -136,7 +136,7 @@ private fun instant(s: JSONObject, key: String): Instant? =
 
 private fun clock(i: Instant?): String = i?.atZone(IST)?.format(timeFmt) ?: ""
 
-private fun inText(ms: Long): String {
+internal fun inText(ms: Long): String {
     val m = (ms / 60000).coerceAtLeast(0)
     return when { m >= 60 -> "${m / 60} h ${m % 60} m"; m >= 1 -> "$m min"; else -> "less than a minute" }
 }
@@ -505,6 +505,10 @@ private fun ShiftCameraScreen(
     val context = LocalContext.current
     val owner = LocalLifecycleOwner.current
     val scope = rememberCoroutineScope()
+    // The phone's keyboard would lie over the camera button (after the cash count it comes back for the search box).
+    val focus = androidx.compose.ui.platform.LocalFocusManager.current
+    val keyboard = androidx.compose.ui.platform.LocalSoftwareKeyboardController.current
+    LaunchedEffect(Unit) { repeat(4) { focus.clearFocus(force = true); keyboard?.hide(); delay(300) } }
     fun has(p: String) = ContextCompat.checkSelfPermission(context, p) == PackageManager.PERMISSION_GRANTED
     var camOk by remember { mutableStateOf(has(Manifest.permission.CAMERA)) }
     var gpsOk by remember { mutableStateOf(has(Manifest.permission.ACCESS_FINE_LOCATION) || has(Manifest.permission.ACCESS_COARSE_LOCATION)) }

@@ -155,6 +155,8 @@ fun SellTab(
     /** A sale was recorded by the server: fetch stock and totals again, without making anyone wait. */
     onSold: () -> Unit,
     onSelectStall: (String) -> Unit,
+    /** Everything from the server again, for a shift that has changed. */
+    onRefresh: suspend () -> Unit,
     onOpenScanner: () -> Unit
 ) {
     var query by remember { mutableStateOf("") }
@@ -173,6 +175,8 @@ fun SellTab(
     val focus = LocalFocusManager.current
 
     val reason = session.shiftUnavailableReason
+    val shift = rememberSellShift(session)
+    ShiftWatch(session, selling = reason == null, refreshAll = onRefresh)
     rememberStallQr(session, session.stallId) // on the phone before it is needed, also for when the network drops
     val canLink = session.role == "stall_manager" || session.isSuperAdmin
     val feedback = rememberScanFeedback()
@@ -312,8 +316,8 @@ fun SellTab(
     receiptFor?.let { id -> RoyalDialog("Sale", "Receipt", { receiptFor = null }, dismiss = "Close") { ShareReceiptButtons(session, id) } }
 
     // Back: search -> tab -> the sale -> out. An Online or EMI payment in progress must be cancelled with its own button.
-    BackHandler(enabled = mode == PayMode.None && session.cart.isNotEmpty()) { LiveSellBridge.showCart = true }
-    BackHandler(enabled = mode == PayMode.None && (query.isNotEmpty() || tab != TOP_TAB)) { query = ""; tab = TOP_TAB }
+    BackHandler(enabled = mode == PayMode.None && reason == null && session.cart.isNotEmpty()) { LiveSellBridge.showCart = true }
+    BackHandler(enabled = mode == PayMode.None && reason == null && (query.isNotEmpty() || tab != TOP_TAB)) { query = ""; tab = TOP_TAB }
     BackHandler(enabled = mode != PayMode.None) { if (mode == PayMode.Mixed || mode == PayMode.Offline) { mixedCash = 0; mode = PayMode.None } }
 
     if (mode != PayMode.None) {
@@ -349,12 +353,21 @@ fun SellTab(
         return
     }
 
+    // Out of a shift there is nothing to search, scan or sell: another page, not this one with a message on it.
+    if (reason != null) {
+        Box(Modifier.fillMaxSize()) {
+            OutOfShift(session, shift, reason, onSelectStall) { run { onRefresh() } }
+            OpenShiftSheet(session, shift)
+        }
+        return
+    }
+
     Box(Modifier.fillMaxSize()) {
         Column(Modifier.fillMaxSize()) {
             val waiting = OfflineStore.unsent(session).count { session.offline || it.optInt("tries") > 0 }
-            SellHeader(if (session.stallId.isEmpty()) "" else session.locationName(session.stallId), if (waiting > 0) "$waiting to send" else if (session.offline) "No network" else "", query, { query = it }, { handleCode(it) }, { LiveSellBridge.scanForOffer = false; if (reason == null) onOpenScanner() else problem = reason }, { problem = it })
-            if (reason != null) NotSelling(session, reason, onSelectStall)
-            else {
+            SellHeader(if (session.stallId.isEmpty()) "" else session.locationName(session.stallId), if (waiting > 0) "$waiting to send" else if (session.offline) "No network" else "", query, { query = it }, { handleCode(it) }, { LiveSellBridge.scanForOffer = false; onOpenScanner() }, { problem = it })
+            CloseShiftLine(session, shift)
+            kotlin.run {
                 val rows = remember(session.stock, session.stallId) { sellRows(session) }
                 val tabs = remember(rows) { sellTabs(rows) }
                 if (query.isBlank()) SellTabs(tabs, tab) { tab = it }
@@ -398,22 +411,14 @@ fun SellTab(
                 )
             }
         }
-        if (reason == null) SaleSheet(
+        SaleSheet(
             session, LiveSellBridge.showCart && session.cart.isNotEmpty(),
             canMix = (session.razorpayEnabled && !session.offline) || stallQr(session, session.stallId) != null,
             canEmi = session.razorpayEnabled && !session.offline && session.emiEnabled && session.cartEstimatePaise >= session.emiMinPaise,
             onClose = { LiveSellBridge.showCart = false }, onScanGift = { LiveSellBridge.scanForOffer = true; onOpenScanner() }, onPay = { pay(it) }
         )
-    }
-}
-
-/** Selling is off: say why, with the Open Shift button (or the stalls to choose from) right here. */
-@Composable
-private fun NotSelling(session: LiveSession, reason: String, onSelectStall: (String) -> Unit) {
-    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(14.dp)) {
-        Text(reason, color = Navy, style = MaterialTheme.typography.titleLarge, textAlign = TextAlign.Center, modifier = Modifier.padding(vertical = 12.dp))
-        ShiftAttendanceBanner(session)
-        StallPicker(session, onSelectStall)
+        val undo = session.saved?.let { OfflineStore.canUndo(session, it.requestId) } == true
+        CloseShiftSheet(session, shift, quiet = session.cart.isEmpty() && query.isEmpty() && !undo && receiptFor == null && unknownCode == null)
     }
 }
 

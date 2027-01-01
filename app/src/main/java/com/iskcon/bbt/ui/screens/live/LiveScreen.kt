@@ -534,6 +534,7 @@ fun LiveScreen() {
                     onSend = { OfflineStore.sync(offlinePrefs, session, all = true); stale = true },
                     onSold = { stale = true },
                     onSelectStall = pickStall,
+                    onRefresh = { refreshAll() },
                     onOpenScanner = { session.message = ""; LiveSellBridge.scanResult = null; scanning = true }
                 )
                 LiveTab.Bills -> BillsTab(session, ::run, { path, body -> submit(path, body) }, { refreshAll() })
