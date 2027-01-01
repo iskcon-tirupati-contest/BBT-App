@@ -83,48 +83,6 @@ fun BbtEmblem(modifier: Modifier = Modifier) {
     Image(painterResource(R.drawable.bbt_mark), contentDescription = "BBT", modifier = modifier)
 }
 
-/** Faint concentric gold rings behind headers: a quiet temple-mandala texture. */
-@Composable
-private fun MandalaBackdrop(modifier: Modifier) {
-    Canvas(modifier) {
-        val c = Offset(size.width * 0.92f, size.height * 0.12f)
-        for (i in 1..6) drawCircle(Gold.copy(alpha = 0.08f), radius = size.minDimension * 0.18f * i, center = c, style = Stroke(1.2f))
-        val c2 = Offset(size.width * 0.04f, size.height * 1.05f)
-        for (i in 1..4) drawCircle(Gold.copy(alpha = 0.06f), radius = size.minDimension * 0.22f * i, center = c2, style = Stroke(1.2f))
-    }
-}
-
-private val goldRule = Brush.horizontalGradient(listOf(Color.Transparent, Gold, Color.Transparent))
-
-/** Large navy header for the seller home: BBT emblem, BBT lock-up and "Book Distribution POS" between gold rules. */
-@Composable
-fun RoyalHeader(trailing: @Composable RowScope.() -> Unit = {}) {
-    Box(Modifier.fillMaxWidth().background(Brush.verticalGradient(listOf(NavyDeep, Navy, NavyMid)))) {
-        MandalaBackdrop(Modifier.matchParentSize())
-        Column(Modifier.fillMaxWidth().padding(start = 16.dp, end = 8.dp, top = 12.dp, bottom = 18.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.Center) {
-                    BbtEmblem(Modifier.size(58.dp))
-                    Spacer(Modifier.width(12.dp))
-                    Column {
-                        Text("BBT", color = Color.White, fontFamily = FontFamily.Serif, fontWeight = FontWeight.Bold, fontSize = 36.sp, lineHeight = 38.sp)
-                        Text("Bhaktivedanta Book Trust", color = GoldSoft, style = MaterialTheme.typography.bodySmall)
-                        Text("ISKCON TIRUPATI", color = GoldSoft.copy(alpha = 0.8f), style = MaterialTheme.typography.labelSmall, letterSpacing = 2.sp)
-                    }
-                }
-                trailing()
-            }
-            Spacer(Modifier.height(10.dp))
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                Box(Modifier.width(44.dp).height(1.dp).background(Gold))
-                Text("Book Distribution POS", color = Color.White.copy(alpha = 0.92f), fontFamily = FontFamily.Serif, letterSpacing = 2.sp, style = MaterialTheme.typography.titleMedium)
-                Box(Modifier.width(44.dp).height(1.dp).background(Gold))
-            }
-        }
-        Box(Modifier.align(Alignment.BottomCenter).fillMaxWidth().height(2.dp).background(goldRule))
-    }
-}
-
 /** Big menu card: saffron icon tile, title, subtitle and a chevron. */
 @Composable
 fun NavCard(icon: ImageVector, title: String, subtitle: String, onClick: () -> Unit) {
@@ -211,7 +169,7 @@ fun SaffronButton(
     }
 }
 
-/** Seller bottom bar: Sell, Bills, Stock, My page. */
+/** Seller bottom bar: Sell, Bills, Stock, My Profile. */
 @Composable
 fun RoyalNavBar(selected: LiveTab, toCheck: Int, unread: Int, onSelect: (LiveTab) -> Unit) {
     Surface(Modifier.fillMaxWidth().height(68.dp), color = Color.White, shadowElevation = 14.dp) {
@@ -219,7 +177,7 @@ fun RoyalNavBar(selected: LiveTab, toCheck: Int, unread: Int, onSelect: (LiveTab
             NavItem(Icons.Filled.ShoppingCart, "Sell", selected == LiveTab.Sell, 0) { onSelect(LiveTab.Sell) }
             NavItem(Icons.AutoMirrored.Filled.ReceiptLong, "Bills", selected == LiveTab.Bills, 0) { onSelect(LiveTab.Bills) }
             NavItem(Icons.Filled.Inventory2, "Stock", selected == LiveTab.Stock, toCheck) { onSelect(LiveTab.Stock) }
-            NavItem(Icons.Filled.Person, "My page", selected == LiveTab.Me || selected == LiveTab.Reports, unread) { onSelect(LiveTab.Me) }
+            NavItem(Icons.Filled.Person, "My Profile", selected == LiveTab.Me, unread) { onSelect(LiveTab.Me) }
         }
     }
 }

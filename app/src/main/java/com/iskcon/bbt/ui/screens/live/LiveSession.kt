@@ -51,8 +51,8 @@ data class SavedSale(
 /** The order of the tiles, kept still while people sell: [inStock] = titles that were there when it was made. */
 class SellOrder(val key: String, val ids: List<String>, val inStock: Set<String>)
 
-/** Me = My page; Reports opens from it. */
-enum class LiveTab { Sell, Bills, Stock, Me, Reports }
+/** Me = My Profile. */
+enum class LiveTab { Sell, Bills, Stock, Me }
 
 enum class AdminTab { Home, Stock, Staff, Shifts, Books, Stalls, Reports, Profile, Payroll, Orders, Purchases }
 
@@ -60,7 +60,6 @@ enum class InventorySection(val label: String) {
     Stock("Stock"), Stalls("Stalls"), Receive("Receive"), Dispatch("Dispatch"), Challans("Challans"), Counts("Counts"), Changes("Changes"), Ledger("Ledger"), Barcodes("Barcodes")
 }
 
-enum class ReportsSection { Performance, Incentives }
 
 class LiveSession {
     var token by mutableStateOf("")
@@ -94,7 +93,6 @@ class LiveSession {
     var staff by mutableStateOf(emptyList<JSONObject>())
     var overview by mutableStateOf<JSONObject?>(null)
     var dashboard by mutableStateOf<JSONObject?>(null)
-    var incentiveEstimate by mutableStateOf<JSONObject?>(null)
     /** /payroll/me: this month's sales credit, threshold progress, incentive and salary. */
     var payrollMe by mutableStateOf<JSONObject?>(null)
     /** /attendance/me: my shifts today with Open / Close state. */
@@ -325,6 +323,7 @@ class LiveSession {
         attendance = null
         attendanceAction = null
         shiftDayOver = false
+        ProfileTabs.page = ProfileTabs.PERFORMANCE; ProfileTabs.unsaved = false
         ShiftPrompts.openLater.clear(); ShiftPrompts.closeLater.clear()
         razorpayEnabled = false
         emiEnabled = false
@@ -347,7 +346,6 @@ class LiveSession {
         staff = emptyList()
         overview = null
         dashboard = null
-        incentiveEstimate = null
         payrollMe = null
         incentives = emptyList()
         mySales = emptyList()

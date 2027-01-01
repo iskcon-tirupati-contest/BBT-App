@@ -94,10 +94,14 @@ fun StockTab(
     session: LiveSession,
     run: (suspend () -> Unit) -> Unit,
     submit: suspend (String, JSONObject) -> JSONObject,
-    refreshAll: suspend () -> Unit
+    refreshAll: suspend () -> Unit,
+    onSelectStall: (String) -> Unit
 ) {
     if (session.stallId.isEmpty()) {
-        RoyalEmpty(Icons.Filled.Inventory2, "Your stall shows here when the admin gives you a shift, or pick a stall on My page.")
+        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            RoyalEmpty(Icons.Filled.Inventory2, "Your stall shows here when you have a shift. To look at a stall now, tap it.")
+            StallPicker(session, onSelectStall)
+        }
         return
     }
     val challans = remember(session.transfers) { groupChallans(session.transfers) }
@@ -112,6 +116,7 @@ fun StockTab(
     }
 
     Column(Modifier.fillMaxSize()) {
+        if (session.stallLocations.size > 1 && session.shiftUnavailableReason != null) Box(Modifier.padding(start = 16.dp, end = 16.dp, top = 12.dp)) { StallPicker(session, onSelectStall) }
         Box(Modifier.padding(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 8.dp)) {
             RoyalSegmented(
                 StockView.values().map { if (it == StockView.Received && toCheck.isNotEmpty()) "${it.label} (${toCheck.size})" else it.label },
@@ -329,7 +334,7 @@ private data class Issue(val missing: Int = 0, val damaged: Int = 0)
 
 /** Tick every book, or report missing / damaged copies. All fine = approve; otherwise a ticket goes to the admin. */
 @Composable
-private fun CheckChallanCard(
+internal fun CheckChallanCard(
     session: LiveSession,
     header: JSONObject,
     lines: List<JSONObject>,

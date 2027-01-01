@@ -130,8 +130,9 @@ internal fun NotificationsHost(session: LiveSession, ready: Boolean, run: (suspe
 /** The screen a message is about, for the role that is logged in. */
 private fun openTarget(session: LiveSession, target: String) {
     session.showNotifications = false
-    session.showMyProfile = target == "profile"
-    if (target == "profile") return
+    val sells = !session.isSuperAdmin && !session.isGodownKeeper && !session.isBbtAdmin && !session.isAllocator // their profile is a page of the menu
+    session.showMyProfile = target == "profile" && !sells
+    if (session.showMyProfile) return
     when {
         session.isSuperAdmin -> session.adminTab = when (target) {
             "approvals" -> { session.showApprovals = true; AdminTab.Staff }
@@ -147,8 +148,7 @@ private fun openTarget(session: LiveSession, target: String) {
         session.isGodownKeeper -> if (target == "challans") session.inventorySection = InventorySection.Challans
         session.isBbtAdmin -> Unit // one screen: purchases
         target == "stock" -> session.selectedTab = LiveTab.Stock
-        target == "pay" -> { LiveReportsBridge.open(ReportsSection.Incentives); session.selectedTab = LiveTab.Reports }
-        else -> session.selectedTab = LiveTab.Me
+        else -> { ProfileTabs.page = if (target == "profile") ProfileTabs.DETAILS else ProfileTabs.PERFORMANCE; session.selectedTab = LiveTab.Me }
     }
 }
 

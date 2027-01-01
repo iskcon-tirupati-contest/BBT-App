@@ -51,6 +51,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
@@ -169,7 +170,10 @@ internal fun OutOfShift(session: LiveSession, s: SellShift?, reason: String, onS
     val n = notice(session, s, reason, now)
     val unsent = OfflineStore.unsent(session).size
     Column(Modifier.fillMaxSize()) {
-        BrandBar("Sell", s?.stall)
+        Text(
+            "Hare Krishna, ${session.displayName.ifBlank { session.username }.trim()} 🙏", color = Color.White, fontSize = 21.sp, lineHeight = 27.sp, fontWeight = FontWeight.Bold, fontFamily = FontFamily.Serif,
+            modifier = Modifier.fillMaxWidth().background(Navy).padding(horizontal = 16.dp, vertical = 15.dp)
+        )
         Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
             Column(Modifier.verticalScroll(rememberScrollState()).padding(horizontal = 28.dp, vertical = 20.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                 Box(Modifier.size(84.dp).background(n.color.copy(alpha = 0.12f), CircleShape), contentAlignment = Alignment.Center) { Icon(n.icon, contentDescription = null, tint = n.color, modifier = Modifier.size(42.dp)) }
@@ -204,7 +208,7 @@ private fun BigButton(text: String, solid: Boolean, enabled: Boolean = true, onC
 
 /** A question from the bottom of the page. Only its two buttons (or Back, the same as later) answer it. */
 @Composable
-private fun ShiftSheet(open: Boolean, icon: ImageVector, title: String, s: SellShift?, text: String, now: String, later: String, busy: Boolean, onNow: () -> Unit, onLater: () -> Unit) {
+private fun ShiftSheet(open: Boolean, icon: ImageVector, title: String, s: SellShift?, text: String, now: String, later: String, busy: Boolean, onNow: () -> Unit, onLater: () -> Unit, more: @Composable () -> Unit = {}) {
     BackHandler(enabled = open) { onLater() }
     // It comes where the books and Cash are: a finger already on its way must not answer it.
     var ready by remember { mutableStateOf(false) }
@@ -227,6 +231,7 @@ private fun ShiftSheet(open: Boolean, icon: ImageVector, title: String, s: SellS
                     Text(text, color = Ink.copy(alpha = 0.75f), fontSize = 15.sp, lineHeight = 21.sp)
                     BigButton(now, solid = true, enabled = !busy) { if (ready) onNow() }
                     BigButton(later, solid = false) { if (ready) onLater() }
+                    more()
                 }
             }
         }
@@ -247,14 +252,17 @@ internal fun OpenShiftSheet(session: LiveSession, s: SellShift?) {
 /** [quiet]: no books in the sale, nothing to undo, no search. A customer is never interrupted. */
 @Composable
 internal fun CloseShiftSheet(session: LiveSession, s: SellShift?, quiet: Boolean) {
+    var asking by remember { mutableStateOf(false) }
     fun later() { s?.let { ShiftPrompts.closeLater[it.id] = serverNow(session) + REMIND_MS } }
     ShiftSheet(
         s?.remind == true && quiet && session.attendanceAction == null, Icons.AutoMirrored.Filled.Logout, "Your shift time is over", s,
         "Close it before 11:59 PM, or today counts as absent. With Close Later you can go on selling; you are asked again in 30 minutes.",
         "Close Now", "Close Later", session.busy,
         onNow = { later(); s?.let { AttendanceRequests.close = it.shift } },
-        onLater = { later() }
+        onLater = { later() },
+        more = { if (s?.shift?.optJSONObject("extension")?.optString("status") != "pending") TextButton(enabled = !session.busy, onClick = { asking = true }, modifier = Modifier.fillMaxWidth()) { Text("Ask the admin for more time", color = Navy, fontWeight = FontWeight.Bold) } }
     )
+    if (asking && s != null) AskDialog(session, s.shift) { asking = false; later() }
 }
 
 /** After "Close Later": a thin line that keeps the button within reach. */

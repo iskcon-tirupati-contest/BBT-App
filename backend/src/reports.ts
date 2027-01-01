@@ -131,6 +131,19 @@ async function staffReport(id: string, q: any) {
     FROM live_sales s JOIN locations l ON l.id=s.location_id WHERE s.seller_id=$3 AND ${IST('s.created_at')} BETWEEN $1::date AND $2::date ORDER BY s.created_at`, [from, to, id])).rows
     .map((r: any) => ({ ...r, receiptNo: num(r.receiptNo), paise: num(r.paise), lines: r.lines ?? [] }));
 
+  // One day on its own: every title at the stall where it was sold (a person can work at two stalls in a day).
+  const stalls = from !== to ? null : (await pool.query(`SELECT l.id AS "locationId", l.name AS "locationName", count(*)::int AS sales, sum(s.discount_paise)::bigint AS discount,
+      sum((SELECT coalesce(sum(amount_paise),0) FROM sale_payments WHERE sale_id=s.id))::bigint AS paid
+    FROM live_sales s JOIN locations l ON l.id=s.location_id WHERE s.seller_id=$2 AND ${IST('s.created_at')}=$1::date GROUP BY 1,2 ORDER BY 2`, [from, id])).rows
+    .map((r: any) => ({ locationId: r.locationId, locationName: r.locationName, sales: r.sales, discountPaise: num(r.discount), salesPaise: num(r.paid), books: 0, titles: [] as any[] }));
+  if (stalls?.length) for (const { location_id, ...r } of (await pool.query(`SELECT x.location_id, x.book_id AS "bookId", b.title, b.language, x.price::int AS "pricePaise", x.free, sum(x.quantity)::int AS quantity, sum(x.quantity::bigint*x.price)::bigint AS paise FROM (
+      SELECT s.location_id, l.book_id, l.price_paise AS price, l.quantity, false AS free FROM live_sales s JOIN sale_lines l ON l.sale_id=s.id WHERE s.seller_id=$2 AND ${IST('s.created_at')}=$1::date
+      UNION ALL SELECT s.location_id, l.book_id, 0, l.quantity, true FROM live_sales s JOIN sale_offer_lines l ON l.sale_id=s.id WHERE s.seller_id=$2 AND ${IST('s.created_at')}=$1::date) x
+    JOIN books b ON b.id=x.book_id GROUP BY 1,2,3,4,5,6 ORDER BY x.free, quantity DESC, b.title, 5`, [from, id])).rows) {
+    const s = stalls.find((x: any) => x.locationId === location_id)!;
+    s.titles.push({ ...r, paise: num(r.paise) }); s.books += r.quantity;
+  }
+
   const days = new Map<string, any>();
   const at = (d: string) => {
     if (!days.has(d)) days.set(d, { day: d, shifts: [], present: false, absent: false, workedMinutes: 0, extraMinutes: 0, sales: 0, books: 0, salesPaise: 0, discountPaise: 0, titles: [], teamPaise: 0, creditPaise: 0, monthCreditPaise: 0, incentivePaise: 0 });
@@ -159,7 +172,7 @@ async function staffReport(id: string, q: any) {
     staff: { id: w.id, name: w.name, username: w.username, role: w.role, active: w.active, employeeCode: w.employee_code, mobile: w.mobile, dateOfJoining: w.joined, photoId: w.photo_id },
     totals: { daysPresent: list.filter(d => d.present).length, daysAbsent: list.filter(d => d.absent).length, workedMinutes: sum('workedMinutes'), extraMinutes: sum('extraMinutes'),
       sales: sum('sales'), books: sum('books'), salesPaise: sum('salesPaise'), discountPaise: sum('discountPaise'), teamPaise: sum('teamPaise'), creditPaise: sum('creditPaise'), incentivePaise: sum('incentivePaise'), incentiveTillNowPaise: mine?.total ?? 0 },
-    thresholdPaise: inc.thresholdPaise, creditDivisor: inc.creditDivisor, rateBps: w.incentive_rate_bps ?? inc.defaultRateBps, days: list, books, bills,
+    thresholdPaise: inc.thresholdPaise, creditDivisor: inc.creditDivisor, rateBps: w.incentive_rate_bps ?? inc.defaultRateBps, days: list, books, bills, stalls,
   };
 }
 

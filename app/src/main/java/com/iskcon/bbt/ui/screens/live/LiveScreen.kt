@@ -195,27 +195,11 @@ fun LiveScreen() {
         if (session.isSuperAdmin || session.isGodownKeeper || session.isAllocator) return
         if (session.stallId.isEmpty()) {
             session.dashboard = null
-            session.incentiveEstimate = null
             return
         }
         session.dashboard = JSONObject(
             request(queryPath("/seller/dashboard", mapOf("locationId" to session.stallId)), session.token)
         )
-        val shift = session.openShift
-        if (shift != null && session.assignedToShift) {
-            try {
-                session.incentiveEstimate = JSONObject(
-                    request(
-                        queryPath("/incentives/estimate", mapOf("shiftId" to shift.getString("id"))),
-                        session.token
-                    )
-                )
-            } catch (_: Exception) {
-                session.incentiveEstimate = null
-            }
-        } else {
-            session.incentiveEstimate = null
-        }
     }
 
     suspend fun refreshAll() {
@@ -469,7 +453,16 @@ fun LiveScreen() {
     }
 
     var scanning by remember { mutableStateOf(false) }
-    fun go(tab: LiveTab) { session.message = ""; session.selectedTab = tab }
+    var leavingTo by remember { mutableStateOf<LiveTab?>(null) }
+    fun go(tab: LiveTab) {
+        if (session.selectedTab == LiveTab.Me && tab != LiveTab.Me && ProfileTabs.unsaved) { leavingTo = tab; return }
+        session.message = ""; session.selectedTab = tab
+    }
+    leavingTo?.let { tab ->
+        RoyalDialog("My Profile", "Leave without saving?", { leavingTo = null }, "Leave", onConfirm = { leavingTo = null; ProfileTabs.unsaved = false; go(tab) }, dismiss = "Stay") {
+            Text("The details you typed are not saved yet.")
+        }
+    }
     // A payment uses the whole screen; while books are in the sale the payment bar takes the menu's place.
     val onSell = session.selectedTab == LiveTab.Sell
     val paying = onSell && LiveSellBridge.paying
@@ -488,11 +481,8 @@ fun LiveScreen() {
                 when {
                     paying -> BrandBar("Payment", stall)
                     onSell -> Unit // the Sell page has its own search bar
-                    session.selectedTab == LiveTab.Me -> RoyalHeader {
-                        NotificationBell(session)
-                        IconButton(enabled = !session.busy, onClick = { run { refreshAll() } }) { Icon(Icons.Filled.Refresh, contentDescription = "Refresh", tint = GoldSoft) }
-                    }
-                    else -> BrandBar(when (session.selectedTab) { LiveTab.Bills -> "Bills"; LiveTab.Stock -> "Stall stock"; else -> "My performance" }, stall)
+                    session.selectedTab == LiveTab.Me -> MyProfileHeader(session, { ProfileTabs.reload++; run { refreshAll() } }, { logout() })
+                    else -> BrandBar(when (session.selectedTab) { LiveTab.Bills -> "Bills"; else -> "Stall stock" }, stall)
                 }
                 PendingBanner(session, pendingActions)
                 OutboxBanner(
@@ -515,9 +505,9 @@ fun LiveScreen() {
                 .fillMaxSize()
                 .padding(padding)
         ) {
-            if (session.busy) LinearProgressIndicator(Modifier.fillMaxWidth(), color = Saffron, trackColor = GoldSoft)
-            // Back returns to Sell (from a report: to My page) instead of closing the app.
-            androidx.activity.compose.BackHandler(enabled = !onSell) { go(if (session.selectedTab == LiveTab.Reports) LiveTab.Me else LiveTab.Sell) }
+            if (session.busy && session.selectedTab != LiveTab.Me) LinearProgressIndicator(Modifier.fillMaxWidth(), color = Saffron, trackColor = GoldSoft)
+            // Back returns to Sell instead of closing the app.
+            androidx.activity.compose.BackHandler(enabled = !onSell) { go(LiveTab.Sell) }
             val pickStall: (String) -> Unit = { id ->
                 session.stallId = id
                 session.clearCart()
@@ -542,10 +532,10 @@ fun LiveScreen() {
                     session = session,
                     run = ::run,
                     submit = { path, body -> submit(path, body) },
-                    refreshAll = { refreshAll() }
+                    refreshAll = { refreshAll() },
+                    onSelectStall = pickStall
                 )
-                LiveTab.Me -> MyPageTab(session, pickStall, { go(it) }, { LiveReportsBridge.open(it); go(LiveTab.Reports) }, { logout() })
-                LiveTab.Reports -> ReportsTab(session, ::run)
+                LiveTab.Me -> MyProfileTab(session, ::run, { path, body -> submit(path, body) }, { refreshAll() }, pickStall)
             }
             }
             if (session.message.isNotEmpty()) {
@@ -577,16 +567,6 @@ fun LiveScreen() {
     }
     BarcodeBridge.ask?.let { a -> WhichBookDialog(session, a.code, a.canAddSecond, a.onClose, a.onLinked) }
     if (session.canSellRole) AttendanceHost(session = session, run = ::run, sendSales = { sendEverything("close the shift") }, refreshAll = { refreshAll() })
-    }
-}
-
-/** Tiny bridges so tabs can share one-shot navigation hints without ViewModel. */
-object LiveReportsBridge {
-    var initialSection by mutableStateOf(ReportsSection.Performance)
-    var navTick by mutableStateOf(0)
-    fun open(section: ReportsSection) {
-        initialSection = section
-        navTick++
     }
 }
 

@@ -104,7 +104,8 @@ fun Modifier.staggerIn(index: Int = 0, stepMs: Int = 60): Modifier = composed {
 fun AnimatedRupees(paise: Long, style: TextStyle, color: Color, modifier: Modifier = Modifier, fontWeight: FontWeight? = null) {
     val anim = remember { Animatable(0f) }
     LaunchedEffect(paise) { anim.animateTo(paise.toFloat(), tween(900, easing = FastOutSlowInEasing)) }
-    Text(formatRupees(anim.value.toLong()), style = style, color = color, modifier = modifier, fontWeight = fontWeight, maxLines = 1)
+    // At the end the exact figure: the moving number is rounded for large sums.
+    Text(formatRupees(if (anim.value == paise.toFloat()) paise else anim.value.toLong()), style = style, color = color, modifier = modifier, fontWeight = fontWeight, maxLines = 1)
 }
 
 /** Whole number that counts up to its value. */

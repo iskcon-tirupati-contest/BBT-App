@@ -146,6 +146,9 @@ test('reports: stall per day, staff, own day with bills, books', async () => {
   // Their day as a table, and how the stall's total is shared.
   assert.deepEqual(mine.days[0].titles.map(t => [t.bookId, t.quantity, t.pricePaise, t.paise, t.free]), [[S.gita, 2, 30000, 60000, false]]);
   assert.deepEqual([mine.days[0].teamPaise, mine.days[0].creditPaise, mine.days[0].monthCreditPaise, mine.days[0].shifts[0].teamPaise], [60000, 60000 / mine.creditDivisor, 60000 / mine.creditDivisor, 60000]);
+  // One day also says which book was sold at which stall; a longer period does not.
+  assert.deepEqual(mine.stalls.map(s => [s.locationName, s.sales, s.books, s.salesPaise, s.discountPaise, s.titles.map(x => [x.bookId, x.quantity, x.paise, x.free])]), [['Tm Stall', 1, 2, 60000, 0, [[S.gita, 2, 60000, false]]]]);
+  assert.equal((await ok(get(`/me/report?from=${istDay(-3)}&to=${day}`, S.seller))).stalls, null);
   assert.deepEqual([mine.totals.discountPaise, mine.totals.teamPaise, mine.rateBps > 0], [0, 60000, true]);
   await status(get(`/reports/staff/${S.sellerId}`, S.seller), 403);
 

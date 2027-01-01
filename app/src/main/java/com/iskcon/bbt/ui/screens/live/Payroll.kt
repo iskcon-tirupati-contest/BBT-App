@@ -155,7 +155,7 @@ internal fun MonthPayCard(p: JSONObject, modifier: Modifier = Modifier, title: S
                     }
                 }
             }
-            Text("My sales credit", color = Color.White.copy(alpha = 0.7f), style = MaterialTheme.typography.labelMedium)
+            Text("My share of sales", color = Color.White.copy(alpha = 0.7f), style = MaterialTheme.typography.labelMedium)
             AnimatedRupees(credit, MaterialTheme.typography.headlineMedium.copy(fontFamily = FontFamily.Serif, fontSize = 32.sp), Color.White, fontWeight = FontWeight.Bold)
             Spacer(Modifier.height(6.dp))
             Box(Modifier.fillMaxWidth().height(10.dp).clip(RoundedCornerShape(50)).background(Color.White.copy(alpha = 0.14f))) {
@@ -180,7 +180,7 @@ internal fun MonthPayCard(p: JSONObject, modifier: Modifier = Modifier, title: S
                     Box(Modifier.width(1.dp).height(28.dp).background(Color.White.copy(alpha = 0.25f)))
                     PayFigure("Incentive", incentive, Color(0xFFFFE08A), Modifier.weight(1f))
                     Box(Modifier.width(1.dp).height(28.dp).background(Color.White.copy(alpha = 0.25f)))
-                    PayFigure(if (p.optJSONObject("payslip") != null) "Payslip" else "Total so far", salary + incentive, Color.White, Modifier.weight(1f))
+                    PayFigure(if (p.optJSONObject("payslip") != null) "Payslip" else if (p.optString("month") == thisMonthIst()) "Total so far" else "Total", salary + incentive, Color.White, Modifier.weight(1f))
                 }
             }
         }
@@ -189,9 +189,11 @@ internal fun MonthPayCard(p: JSONObject, modifier: Modifier = Modifier, title: S
 
 @Composable
 private fun PayFigure(label: String, paise: Long, color: Color, modifier: Modifier) {
-    Column(modifier, horizontalAlignment = Alignment.CenterHorizontally) {
-        AnimatedRupees(paise, MaterialTheme.typography.titleMedium, color, fontWeight = FontWeight.Bold)
-        Text(label, color = Color.White.copy(alpha = 0.7f), style = MaterialTheme.typography.labelSmall)
+    FixedLetters {
+        Column(modifier, horizontalAlignment = Alignment.CenterHorizontally) {
+            AnimatedRupees(paise, MaterialTheme.typography.titleMedium.let { if (formatRupees(paise).length > 9) it.copy(fontSize = 14.sp) else it }, color, fontWeight = FontWeight.Bold)
+            Text(label, color = Color.White.copy(alpha = 0.7f), style = MaterialTheme.typography.labelSmall)
+        }
     }
 }
 
@@ -229,33 +231,11 @@ private fun MonthArrow(icon: androidx.compose.ui.graphics.vector.ImageVector, la
     ) { Icon(icon, contentDescription = label, tint = if (enabled) NavyDeep else Muted2) }
 }
 
-/** Shift-by-shift credit lines. */
 @Composable
-private fun CreditLines(p: JSONObject) {
-    val lines = p.optJSONArray("shifts").items()
-    if (lines.isEmpty()) { Text("No shifts this month yet", color = Muted2); return }
-    lines.asReversed().forEach { l ->
-        Row(Modifier.fillMaxWidth().padding(vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-            Icon(Icons.Filled.Storefront, contentDescription = null, tint = if (l.optBoolean("present")) Saffron else Muted2, modifier = Modifier.size(18.dp))
-            Column(Modifier.weight(1f).padding(start = 8.dp)) {
-                Text(l.optString("locationName"), color = Navy, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                Text(l.optString("day"), color = Muted2, style = MaterialTheme.typography.labelSmall)
-            }
-            when {
-                l.optBoolean("live") -> RoyalTag("Live", Success)
-                !l.optBoolean("present") -> RoyalTag("Absent", Danger)
-                else -> Unit
-            }
-            Text("  " + formatRupees(l.optLong("creditPaise")), color = Navy, fontWeight = FontWeight.Bold)
-        }
-    }
-}
-
-@Composable
-private fun PayslipCard(slip: JSONObject) {
-    PayPanel("Payslip") {
+internal fun PayslipCard(slip: JSONObject, modifier: Modifier = Modifier) {
+    PayPanel("Payslip", modifier = modifier) {
         SlipLine("Fixed salary", formatRupees(slip.optLong("salaryPaise")))
-        SlipLine("Sales credit", formatRupees(slip.optLong("creditPaise")))
+        SlipLine("My share of sales", formatRupees(slip.optLong("creditPaise")))
         SlipLine("Above ${shortRupees(slip.optLong("thresholdPaise"))}", formatRupees(slip.optLong("excessPaise")))
         SlipLine("Incentive (${pct(slip.optInt("rateBps"))})", formatRupees(slip.optLong("incentivePaise")))
         Box(Modifier.fillMaxWidth().padding(vertical = 4.dp).height(1.dp).background(GoldSoft))
@@ -279,41 +259,6 @@ private fun SlipLine(label: String, value: String, bold: Boolean = false) {
 @Composable
 internal fun PayPanel(title: String, action: (@Composable () -> Unit)? = null, modifier: Modifier = Modifier, icon: androidx.compose.ui.graphics.vector.ImageVector? = null, body: @Composable () -> Unit) {
     RoyalPanel(title, modifier, icon = icon, action = action) { body() }
-}
-
-/** Seller Reports → Incentives: any month's credit, incentive and payslip. */
-@Composable
-internal fun MyPayMonth(session: LiveSession) {
-    val now = remember { thisMonthIst() }
-    var month by remember { mutableStateOf(now) }
-    var data by remember { mutableStateOf<JSONObject?>(null) }
-    var error by remember { mutableStateOf("") }
-    LaunchedEffect(month, session.payrollMe) {
-        error = ""
-        val mine = session.payrollMe
-        if (month == now && mine != null && mine.optString("month") == now) { data = mine; return@LaunchedEffect }
-        runCatching { JSONObject(request(queryPath("/payroll/me", mapOf("month" to month)), session.token)) }
-            .onSuccess { data = it }.onFailure { error = it.message ?: "Could not load"; data = null }
-    }
-    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        MonthSwitcher(month, now, { month = it })
-        if (error.isNotEmpty()) Text(error, color = Danger)
-        val p = data
-        if (p == null && error.isEmpty()) Box(Modifier.fillMaxWidth().height(200.dp).clip(RoundedCornerShape(24.dp)).shimmer())
-        if (p != null) {
-            MonthPayCard(p, title = monthLabel(month))
-            p.optJSONObject("payslip")?.let { PayslipCard(it) }
-            PayPanel("How it works") {
-                Text(
-                    "Each shift's sales are divided by ${p.optInt("creditDivisor", 2)} and every present member gets that amount, " +
-                        "however many people are on the shift. Once your month's credit crosses ${shortRupees(p.optLong("thresholdPaise"))}, " +
-                        "you earn ${pct(p.optInt("rateBps"))} of everything above it, on top of your fixed salary.",
-                    color = Muted2, style = MaterialTheme.typography.bodySmall
-                )
-            }
-            PayPanel("Shifts this month") { CreditLines(p) }
-        }
-    }
 }
 
 // ------------------------------------------------------------------ admin

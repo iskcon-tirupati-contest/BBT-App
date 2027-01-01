@@ -88,30 +88,6 @@ private fun PeriodPicker(s: PeriodState) {
     }
 }
 
-/** My performance and my earnings, opened from My page. */
-@Composable
-fun ReportsTab(session: LiveSession, run: (suspend () -> Unit) -> Unit) {
-    var section by remember { mutableStateOf(LiveReportsBridge.initialSection) }
-    LaunchedEffect(LiveReportsBridge.navTick) { section = LiveReportsBridge.initialSection }
-    val dates = remember { PeriodState(todayIst()) }
-    var reload by remember { mutableStateOf(0) } // Performance loads its own figures; this makes it load them again
-    LaunchedEffect(section) { if (section == ReportsSection.Incentives) run { refreshPayrollMe(session) } }
-
-    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Row(Modifier.weight(1f), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                listOf(ReportsSection.Performance to "Performance", ReportsSection.Incentives to "Salary & incentive")
-                    .forEach { (s, label) -> FilterChip(selected = section == s, onClick = { section = s }, label = { Text(label) }) }
-            }
-            IconButton(enabled = !session.busy, onClick = { if (section == ReportsSection.Performance) reload++ else run { refreshPayrollMe(session) } }) { Icon(Icons.Filled.Refresh, contentDescription = "Refresh", tint = Navy) }
-        }
-        when (section) {
-            ReportsSection.Performance -> SellerPerformance(session, dates.from, dates.to, reload) { PeriodPicker(dates) }
-            ReportsSection.Incentives -> MyPayMonth(session)
-        }
-    }
-}
-
 /** Every bill of mine in [from]..[to]: the server gives at most 500 at a time. */
 private suspend fun myBills(session: LiveSession, from: String, to: String): List<JSONObject> {
     val all = mutableListOf<JSONObject>()

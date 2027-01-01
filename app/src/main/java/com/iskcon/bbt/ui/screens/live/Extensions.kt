@@ -49,7 +49,7 @@ internal fun ExtensionLine(session: LiveSession, s: JSONObject) {
 }
 
 @Composable
-private fun AskDialog(session: LiveSession, s: JSONObject, onClose: () -> Unit) {
+internal fun AskDialog(session: LiveSession, s: JSONObject, onClose: () -> Unit) {
     val scope = rememberCoroutineScope()
     val requestId = remember { newRequestId() }
     var minutes by remember { mutableIntStateOf(60) }

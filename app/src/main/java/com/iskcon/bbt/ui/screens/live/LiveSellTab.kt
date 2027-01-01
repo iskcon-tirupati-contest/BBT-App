@@ -365,7 +365,7 @@ fun SellTab(
     Box(Modifier.fillMaxSize()) {
         Column(Modifier.fillMaxSize()) {
             val waiting = OfflineStore.unsent(session).count { session.offline || it.optInt("tries") > 0 }
-            SellHeader(if (session.stallId.isEmpty()) "" else session.locationName(session.stallId), if (waiting > 0) "$waiting to send" else if (session.offline) "No network" else "", query, { query = it }, { handleCode(it) }, { LiveSellBridge.scanForOffer = false; onOpenScanner() }, { problem = it })
+            SellHeader(if (waiting > 0) "$waiting to send" else if (session.offline) "no network" else "", query, { query = it }, { handleCode(it) }, { LiveSellBridge.scanForOffer = false; onOpenScanner() }, { problem = it })
             CloseShiftLine(session, shift)
             kotlin.run {
                 val rows = remember(session.stock, session.stallId) { sellRows(session) }

@@ -31,7 +31,9 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
@@ -61,7 +63,7 @@ import org.json.JSONObject
  * The super admin has a short one: name, mobile, date of birth, photo, username and password.
  */
 @Composable
-internal fun MyProfileScreen(session: LiveSession, run: (suspend () -> Unit) -> Unit, onClose: () -> Unit) = BbtAdminTheme {
+internal fun MyProfileScreen(session: LiveSession, run: (suspend () -> Unit) -> Unit, embedded: Boolean = false, onClose: () -> Unit) = BbtAdminTheme {
     var data by remember { mutableStateOf<JSONObject?>(null) }
     var form by remember { mutableStateOf<StaffForm?>(null) }
     var saved by remember { mutableStateOf("") }
@@ -84,9 +86,10 @@ internal fun MyProfileScreen(session: LiveSession, run: (suspend () -> Unit) -> 
             password = ""
         }
     }
-    LaunchedEffect(attempt) {
+    LaunchedEffect(attempt, ProfileTabs.reload) {
         error = ""
-        try { load(true) } catch (e: CancellationException) { throw e } catch (e: Exception) { error = e.message ?: "Could not load your profile" }
+        try { load(form.let { it == null || it.putInto(JSONObject(), false).toString() == saved }) } // typed text stays
+        catch (e: CancellationException) { throw e } catch (e: Exception) { error = e.message ?: "Could not load your profile" }
     }
 
     val f = form
@@ -96,11 +99,15 @@ internal fun MyProfileScreen(session: LiveSession, run: (suspend () -> Unit) -> 
     val dirty = f != null && f.putInto(JSONObject(), false).toString() != saved
     val needsPassword = boss && f != null && f.mobile.trim() != savedMobile
     fun back() { if (dirty) leaving = true else { session.message = ""; onClose() } }
-    BackHandler { back() }
+    BackHandler(enabled = !embedded) { back() }
+    if (embedded) {
+        SideEffect { ProfileTabs.unsaved = dirty }
+        DisposableEffect(Unit) { onDispose { ProfileTabs.unsaved = false } }
+    }
 
-    Column(Modifier.fillMaxSize().background(Ivory).statusBarsPadding().navigationBarsPadding().imePadding()) {
-        MoreBackRow("My profile", { back() }, Modifier.padding(horizontal = 14.dp, vertical = 8.dp))
-        if (session.busy) LinearProgressIndicator(Modifier.fillMaxWidth(), color = Gold, trackColor = GoldSoft.copy(alpha = 0.4f))
+    Column(Modifier.fillMaxSize().background(Ivory).then(if (embedded) Modifier.padding(top = 12.dp) else Modifier.statusBarsPadding().navigationBarsPadding().imePadding())) {
+        if (!embedded) MoreBackRow("My profile", { back() }, Modifier.padding(horizontal = 14.dp, vertical = 8.dp))
+        if (session.busy && !embedded) LinearProgressIndicator(Modifier.fillMaxWidth(), color = Gold, trackColor = GoldSoft.copy(alpha = 0.4f))
         if (f == null || d == null) {
             Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
                 if (error.isEmpty()) CircularProgressIndicator(color = Navy)
@@ -162,7 +169,7 @@ internal fun MyProfileScreen(session: LiveSession, run: (suspend () -> Unit) -> 
                 needsPassword && password.isEmpty() -> f.problem(true) ?: "Type your current password to save this change"
                 else -> f.problem(true)
             }
-            val note = problem ?: session.message
+            val note = problem ?: if (embedded) "" else session.message // the page around it shows the message
             if (note.isNotEmpty()) Text(note, color = if (problem != null) Danger else Navy, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp))
             RoyalSaveBar(dirty, "Save", enabled = problem == null && !session.busy, onSave = {
                 run {

@@ -144,14 +144,10 @@ internal fun sellTabs(rows: List<JSONObject>): List<String> = rows.groupBy { tab
 // ---------------------------------------------------------------- header and tabs
 
 @Composable
-internal fun SellHeader(stall: String, toSend: String, query: String, onQuery: (String) -> Unit, onSubmit: (String) -> Unit, onScan: () -> Unit, onError: (String) -> Unit) {
+internal fun SellHeader(toSend: String, query: String, onQuery: (String) -> Unit, onSubmit: (String) -> Unit, onScan: () -> Unit, onError: (String) -> Unit) {
     Row(Modifier.fillMaxWidth().background(Navy).padding(horizontal = 12.dp, vertical = 7.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-        // Without network the news stands here: a banner would push the books down under the seller's finger.
-        Column(Modifier.widthIn(max = 84.dp)) {
-            if (stall.isNotEmpty()) Text(stall, color = Color.White, fontSize = if (stall.length > 8) 14.sp else 19.sp, lineHeight = 17.sp, fontWeight = FontWeight.Bold, maxLines = if (toSend.isEmpty()) 2 else 1, overflow = TextOverflow.Ellipsis)
-            if (toSend.isNotEmpty()) Text(toSend, color = Color(0xFFF2C14E), fontSize = 11.sp, lineHeight = 13.sp, fontWeight = FontWeight.Bold, maxLines = 2)
-        }
-        ScanInput(query, onQuery, onSubmit, "Find a book", onError, Modifier.weight(1f), onCamera = onScan, scanLabel = "Scan")
+        // Without network the news stands in the empty box: a banner would push the books down under the seller's finger.
+        ScanInput(query, onQuery, onSubmit, if (toSend.isEmpty()) "Find a book" else "Find a book ($toSend)", onError, Modifier.weight(1f), onCamera = onScan, scanLabel = "Scan")
     }
 }
 
