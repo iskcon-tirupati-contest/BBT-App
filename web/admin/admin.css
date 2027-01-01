@@ -290,3 +290,9 @@ tr.justSaved td{animation:justSaved 2.5s ease-out}@keyframes justSaved{from{back
 .scanBtn{border:0;border-radius:10px;padding:7px 14px;min-width:92px;font:inherit;font-size:.82rem;font-weight:600;cursor:pointer;background:#dfe7f3;color:#40597f}.scanBtn:hover{background:#cfdbec}
 .scanBtn.done{background:var(--navy);color:var(--gold-3)}.scanBtn.done:hover{background:var(--navy-deep)}
 .qrShot img{display:block;max-width:100%;max-height:340px;margin:0 0 12px;border:1px solid var(--line);border-radius:12px;background:#fff}
+/* the language button inside the search box, and its choices three in a row */
+.langFind{position:relative;display:block;width:100%}.langFind>input{width:100%;padding-right:150px}
+.langBtn{position:absolute;right:5px;top:5px;bottom:5px;border:0;border-radius:8px;background:var(--line);color:var(--navy-deep);font:inherit;font-size:.85rem;font-weight:600;padding:0 12px;cursor:pointer}.langBtn.on{background:var(--navy);color:#fff}
+.langGrid{position:absolute;right:0;top:calc(100% + 6px);z-index:30;width:min(440px,100%);display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;padding:12px;background:var(--card);border:1px solid var(--line);border-radius:var(--r);box-shadow:0 12px 32px rgba(16,32,60,.18)}.langGrid[hidden]{display:none}
+.langGrid button{border:1px solid var(--line);border-radius:10px;background:var(--card);color:var(--navy-deep);font:inherit;font-size:.88rem;font-weight:600;padding:8px 4px;cursor:pointer;overflow:hidden;text-overflow:ellipsis}.langGrid button i{display:block;font-style:normal;font-weight:400;color:var(--muted);font-size:.76rem}.langGrid button:hover{border-color:var(--navy)}.langGrid button.on{background:var(--navy);color:#fff}.langGrid button.on i{color:#fff}
+.dayTable{margin:0 0 18px}.dayTable h4{margin:0 0 6px}.dayTotal{text-align:right;margin:8px 0 0}

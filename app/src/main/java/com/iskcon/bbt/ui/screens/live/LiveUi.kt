@@ -126,7 +126,7 @@ private fun pendingLabel(pending: String): String = runCatching {
 
 @Composable
 fun PendingBanner(session: LiveSession, actions: PendingActions) {
-    if (session.pending.isEmpty()) return
+    if (session.pending.isEmpty() || session.sending) return
     var confirmDiscard by remember { mutableStateOf(false) }
     Surface(color = Danger.copy(alpha = 0.10f), modifier = Modifier.fillMaxWidth()) {
         Column(Modifier.padding(horizontal = 16.dp, vertical = 10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -232,7 +232,7 @@ fun ShiftBanner(session: LiveSession) {
             Icon(if (ok) Icons.Filled.CheckCircle else Icons.Filled.Info, contentDescription = null, tint = color)
             Column {
                 Text(if (ok) "Active shift" else reason!!, color = color, fontWeight = FontWeight.Bold)
-                if (ok) Text("Business date ${session.openShift?.optString("business_date").orEmpty()}", style = MaterialTheme.typography.bodySmall)
+                if (ok) Text("Business date ${prettyDate(asBusinessDay(session.openShift?.optString("business_date")))}", style = MaterialTheme.typography.bodySmall)
             }
         }
     }

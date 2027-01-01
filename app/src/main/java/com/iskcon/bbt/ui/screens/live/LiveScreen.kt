@@ -258,28 +258,33 @@ fun LiveScreen() {
         if (!prefs.edit().putString("body", saved.toString()).commit()) {
             throw IllegalStateException("Unable to save request")
         }
-        session.pending = saved.toString()
-        val result = try {
-            request(path, session.token, body)
-        } catch (e: ApiError) {
-            // The server answered and rolled back: nothing was recorded, so nothing needs retrying.
-            prefs.edit().remove("body").commit()
+        session.sending = true
+        try {
+            session.pending = saved.toString()
+            val result = try {
+                request(path, session.token, body)
+            } catch (e: ApiError) {
+                // The server answered and rolled back: nothing was recorded, so nothing needs retrying.
+                prefs.edit().remove("body").commit()
+                session.pending = ""
+                throw e
+            } catch (e: java.io.IOException) {
+                // No network: a cash / stall-QR sale is kept on the phone and synced later (same requestId, never doubled).
+                if (path != "/sales") throw e
+                val queued = OfflineStore.enqueueSale(offlinePrefs, session, body)
+                prefs.edit().remove("body").commit()
+                session.pending = ""
+                return queued
+            }
+            session.offline = false
+            if (!prefs.edit().remove("body").commit()) {
+                throw IllegalStateException("Request accepted; retry safely")
+            }
             session.pending = ""
-            throw e
-        } catch (e: java.io.IOException) {
-            // No network: a cash / stall-QR sale is kept on the phone and synced later (same requestId, never doubled).
-            if (path != "/sales") throw e
-            val queued = OfflineStore.enqueueSale(offlinePrefs, session, body)
-            prefs.edit().remove("body").commit()
-            session.pending = ""
-            return queued
+            return JSONObject(result)
+        } finally {
+            session.sending = false
         }
-        session.offline = false
-        if (!prefs.edit().remove("body").commit()) {
-            throw IllegalStateException("Request accepted; retry safely")
-        }
-        session.pending = ""
-        return JSONObject(result)
     }
 
     fun clearPending() {
@@ -605,7 +610,7 @@ fun LiveScreen() {
 
 /** Tiny bridges so tabs can share one-shot navigation hints without ViewModel. */
 object LiveReportsBridge {
-    var initialSection by mutableStateOf(ReportsSection.SalesHistory)
+    var initialSection by mutableStateOf(ReportsSection.Performance)
     var navTick by mutableStateOf(0)
     fun open(section: ReportsSection) {
         initialSection = section

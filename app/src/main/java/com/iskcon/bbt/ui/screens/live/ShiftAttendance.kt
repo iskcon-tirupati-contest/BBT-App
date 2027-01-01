@@ -1,5 +1,6 @@
 package com.iskcon.bbt.ui.screens.live
 
+import androidx.compose.material3.OutlinedButton
 import android.Manifest
 import android.annotation.SuppressLint
 import android.content.Context
@@ -272,10 +273,12 @@ fun AttendanceHost(session: LiveSession, run: (suspend () -> Unit) -> Unit, refr
     var cashFor by remember { mutableStateOf<Pair<JSONObject, JSONObject>?>(null) }
     var submitting by remember { mutableStateOf(false) }
     var done by remember { mutableStateOf<String?>(null) }
+    var cartFirst by remember { mutableStateOf<JSONObject?>(null) }
 
     LaunchedEffect(AttendanceRequests.close) {
         val req = AttendanceRequests.close ?: return@LaunchedEffect
         AttendanceRequests.close = null
+        if (session.cart.isNotEmpty()) { cartFirst = req; return@LaunchedEffect }
         run {
             refreshAttendance(session)
             val list = session.attendance?.optJSONArray("shifts")
@@ -283,6 +286,18 @@ fun AttendanceHost(session: LiveSession, run: (suspend () -> Unit) -> Unit, refr
             if (s.optBoolean("lastToClose")) {
                 cashFor = s to JSONObject(request("/attendance/expected/${s.optString("shiftId")}", session.token))
             } else session.attendanceAction = AttendanceAction(s, closing = true)
+        }
+    }
+
+    cartFirst?.let { req ->
+        val n = session.cart.sumOf { it.quantity }
+        RoyalDialog("Close shift", "Clear the cart first", { cartFirst = null }, "Clear cart & close shift", onConfirm = {
+            session.clearCart(); LiveSellBridge.showCart = false
+            cartFirst = null; AttendanceRequests.close = req
+        }, dismiss = "Cancel") {
+            Text("${if (n == 1) "1 book is" else "$n books are"} still in the cart (${formatRupees(session.cartEstimatePaise)}). The shift can be closed only when the cart is empty.", color = Navy)
+            Muted("Did the customer take the books? Then finish the sale first. If not, clear the cart.")
+            OutlinedButton(onClick = { cartFirst = null; session.message = ""; session.selectedTab = LiveTab.Sell; LiveSellBridge.showCart = true }, modifier = Modifier.fillMaxWidth()) { Text("Open the cart") }
         }
     }
 

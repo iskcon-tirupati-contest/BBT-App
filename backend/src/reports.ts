@@ -81,7 +81,7 @@ async function incentives(staffId: string | null) {
     WHERE $1::uuid IS NULL OR p.staff_id=$1`, [staffId])).rows.map((r: any) => [r.staff_id + r.month, num(r.incentive_paise)]));
   const live = new Map<string, bigint>();
   const threshold = BigInt(set.thresholdPaise);
-  const people = new Map<string, { byDay: Map<string, { credit: number; incentive: number }>; months: Map<string, { credit: bigint; earned: bigint }>; total: number }>();
+  const people = new Map<string, { byDay: Map<string, { credit: number; incentive: number; month: number }>; months: Map<string, { credit: bigint; earned: bigint }>; total: number }>();
   for (const r of rows) {
     let credit = BigInt(r.credit ?? 0);
     if (r.status === 'open') {
@@ -94,18 +94,18 @@ async function incentives(staffId: string | null) {
     const month = r.day.slice(0, 7), m = p.months.get(month) ?? { credit: 0n, earned: 0n };
     m.credit += credit;
     const earned = m.credit > threshold ? incentiveOf(m.credit - threshold, r.rate ?? set.defaultIncentiveBps) : 0n;
-    const d = p.byDay.get(r.day) ?? { credit: 0, incentive: 0 };
-    d.credit += Number(credit); d.incentive += Number(earned - m.earned);
+    const d = p.byDay.get(r.day) ?? { credit: 0, incentive: 0, month: 0 };
+    d.month = Number(m.credit); d.credit += Number(credit); d.incentive += Number(earned - m.earned);
     m.earned = earned;
     p.byDay.set(r.day, d); p.months.set(month, m);
   }
   for (const [id, p] of people) p.total = [...p.months].reduce((t, [month, m]) => t + (slips.get(id + month) ?? Number(m.earned)), 0);
-  return { people, thresholdPaise: set.thresholdPaise };
+  return { people, thresholdPaise: set.thresholdPaise, creditDivisor: set.creditDivisor, defaultRateBps: set.defaultIncentiveBps };
 }
 
 async function staffReport(id: string, q: any) {
   const { from, to } = period(q);
-  const w = (await pool.query(`SELECT w.id, w.username, w.role, w.active, w.employee_code, ${NAME} AS name, p.mobile, p.date_of_joining::text AS joined,
+  const w = (await pool.query(`SELECT w.id, w.username, w.role, w.active, w.employee_code, w.incentive_rate_bps, ${NAME} AS name, p.mobile, p.date_of_joining::text AS joined,
       (SELECT d.id FROM staff_documents d WHERE d.staff_id=w.id AND d.kind='photo' LIMIT 1) AS photo_id
     FROM staff w LEFT JOIN staff_profiles p ON p.staff_id=w.id WHERE w.id=$1`, [id])).rows[0];
   if (!w) throw new NotFoundException('Unknown employee');
@@ -115,6 +115,15 @@ async function staffReport(id: string, q: any) {
   const books = (await pool.query(`SELECT l.book_id AS "bookId", b.title, b.language, sum(l.quantity)::int AS quantity, sum(l.quantity::bigint*l.price_paise)::bigint AS paise
     FROM live_sales s JOIN sale_lines l ON l.sale_id=s.id JOIN books b ON b.id=l.book_id
     WHERE s.seller_id=$3 AND ${IST('s.created_at')} BETWEEN $1::date AND $2::date GROUP BY 1,2,3 ORDER BY quantity DESC, b.title`, [from, to, id])).rows.map((r: any) => ({ ...r, paise: num(r.paise) }));
+  // Every title of every day with its price; free items have price 0. Discounts are per bill, so they are apart.
+  const titles = (await pool.query(`SELECT x.day, x.book_id AS "bookId", b.title, b.language, x.price::int AS "pricePaise", x.free, sum(x.quantity)::int AS quantity, sum(x.quantity::bigint*x.price)::bigint AS paise FROM (
+      SELECT ${IST('s.created_at')}::text AS day, l.book_id, l.price_paise AS price, l.quantity, false AS free FROM live_sales s JOIN sale_lines l ON l.sale_id=s.id WHERE s.seller_id=$3 AND ${IST('s.created_at')} BETWEEN $1::date AND $2::date
+      UNION ALL SELECT ${IST('s.created_at')}::text, l.book_id, 0, l.quantity, true FROM live_sales s JOIN sale_offer_lines l ON l.sale_id=s.id WHERE s.seller_id=$3 AND ${IST('s.created_at')} BETWEEN $1::date AND $2::date) x
+    JOIN books b ON b.id=x.book_id GROUP BY 1,2,3,4,5,6 ORDER BY x.free, b.title, b.language, 5`, [from, to, id])).rows;
+  const discounts = (await pool.query(`SELECT ${IST('s.created_at')}::text AS day, sum(s.discount_paise)::bigint AS paise FROM live_sales s WHERE s.seller_id=$3 AND ${IST('s.created_at')} BETWEEN $1::date AND $2::date GROUP BY 1`, [from, to, id])).rows;
+  // What the whole stall sold in each of this person's shifts (less refunds): their share is this divided by the credit divisor.
+  const team = new Map<string, number>((await pool.query(`SELECT x.id, (SELECT coalesce(sum(p.amount_paise),0) FROM sale_payments p JOIN live_sales s ON s.id=p.sale_id WHERE s.shift_id=x.id)
+      - (SELECT coalesce(sum(r.refund_paise),0) FROM sale_returns r WHERE r.shift_id=x.id) AS paise FROM unnest($1::uuid[]) AS x(id)`, [shifts.map((s: any) => s.shift_id)])).rows.map((r: any) => [r.id, num(r.paise)]));
   // The single bills only for a short period, so they can be printed at the end of a day.
   const bills = (Date.parse(to) - Date.parse(from)) / 86400000 > 6 ? null : (await pool.query(`SELECT s.id, s.receipt_no AS "receiptNo", s.created_at AS at, s.payment_method AS method, l.name AS "locationName",
       (SELECT coalesce(sum(amount_paise),0)::bigint FROM sale_payments WHERE sale_id=s.id) AS paise,
@@ -124,17 +133,21 @@ async function staffReport(id: string, q: any) {
 
   const days = new Map<string, any>();
   const at = (d: string) => {
-    if (!days.has(d)) days.set(d, { day: d, shifts: [], present: false, absent: false, workedMinutes: 0, extraMinutes: 0, sales: 0, books: 0, salesPaise: 0, creditPaise: 0, incentivePaise: 0 });
+    if (!days.has(d)) days.set(d, { day: d, shifts: [], present: false, absent: false, workedMinutes: 0, extraMinutes: 0, sales: 0, books: 0, salesPaise: 0, discountPaise: 0, titles: [], teamPaise: 0, creditPaise: 0, monthCreditPaise: 0, incentivePaise: 0 });
     return days.get(d);
   };
   for (const s of shifts) {
     const d = at(s.day), p = personOut(s);
-    d.shifts.push({ ...p, locationId: s.location_id, locationName: s.location_name });
+    const teamPaise = team.get(s.shift_id) ?? 0;
+    d.shifts.push({ ...p, locationId: s.location_id, locationName: s.location_name, teamPaise });
+    d.teamPaise += teamPaise;
     d.present ||= here(p.status); d.absent ||= p.status.startsWith('absent');
     d.workedMinutes += p.workedMinutes; d.extraMinutes += p.extraMinutes;
   }
   for (const s of sold) Object.assign(at(s.day), { sales: s.sales, books: num(s.books) + num(s.free_books), salesPaise: num(s.cash) + num(s.upi) });
-  for (const [d, x] of mine?.byDay ?? []) if (d >= from && d <= to) Object.assign(at(d), { creditPaise: x.credit, incentivePaise: x.incentive });
+  for (const [d, x] of mine?.byDay ?? []) if (d >= from && d <= to) Object.assign(at(d), { creditPaise: x.credit, monthCreditPaise: x.month, incentivePaise: x.incentive });
+  for (const { day: d, ...t } of titles) at(d).titles.push({ ...t, paise: num(t.paise) });
+  for (const x of discounts) at(x.day).discountPaise = num(x.paise);
   // Days without a shift are in the list too, so the graph shows the real gaps.
   const last = new Date(Date.now() + 19800000).toISOString().slice(0, 10);
   for (let t = Date.parse(from); t <= Date.parse(to); t += 864e5) { const d = new Date(t).toISOString().slice(0, 10); if (d <= last) at(d); }
@@ -145,8 +158,8 @@ async function staffReport(id: string, q: any) {
     from, to,
     staff: { id: w.id, name: w.name, username: w.username, role: w.role, active: w.active, employeeCode: w.employee_code, mobile: w.mobile, dateOfJoining: w.joined, photoId: w.photo_id },
     totals: { daysPresent: list.filter(d => d.present).length, daysAbsent: list.filter(d => d.absent).length, workedMinutes: sum('workedMinutes'), extraMinutes: sum('extraMinutes'),
-      sales: sum('sales'), books: sum('books'), salesPaise: sum('salesPaise'), creditPaise: sum('creditPaise'), incentivePaise: sum('incentivePaise'), incentiveTillNowPaise: mine?.total ?? 0 },
-    thresholdPaise: inc.thresholdPaise, days: list, books, bills,
+      sales: sum('sales'), books: sum('books'), salesPaise: sum('salesPaise'), discountPaise: sum('discountPaise'), teamPaise: sum('teamPaise'), creditPaise: sum('creditPaise'), incentivePaise: sum('incentivePaise'), incentiveTillNowPaise: mine?.total ?? 0 },
+    thresholdPaise: inc.thresholdPaise, creditDivisor: inc.creditDivisor, rateBps: w.incentive_rate_bps ?? inc.defaultRateBps, days: list, books, bills,
   };
 }
 

@@ -48,7 +48,7 @@ export async function openShiftTx(c: PoolClient, s: any) {
  */
 export async function closeShiftTx(c: PoolClient, s: any, closedBy: string | null, cashPaise: number, upiPaise: number, notes: string | null, auto = false) {
   if ((await c.query("SELECT 1 FROM razorpay_orders WHERE shift_id=$1 AND status='pending' AND expires_at>now()", [s.id])).rowCount && !auto)
-    throw new ConflictException('Finish or cancel pending UPI payments first');
+    throw new ConflictException('Finish or cancel pending UPI payments first. An Online QR nobody paid ends by itself after 15 minutes');
   // Anyone still on duty when a person closes the stall is closed with them (they were there).
   if (!auto) await c.query('UPDATE shift_attendance SET checkout_at=now(), checkout_by=$2 WHERE shift_id=$1 AND checkout_at IS NULL AND NOT auto_closed', [s.id, closedBy]);
   const p = (await c.query(SHIFT_MONEY_SQL, [s.id])).rows[0];

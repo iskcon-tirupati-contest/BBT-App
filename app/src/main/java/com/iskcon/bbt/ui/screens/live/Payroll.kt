@@ -109,7 +109,7 @@ internal fun shortRupees(paise: Long): String {
         else -> formatRupees(paise)
     }
 }
-private fun pct(bps: Int): String = (bps / 100.0).let { if (it % 1.0 == 0.0) "%.0f%%".format(it) else "%.2f%%".format(it) }
+internal fun pct(bps: Int): String = (bps / 100.0).let { if (it % 1.0 == 0.0) "%.0f%%".format(it) else "%.2f%%".format(it) }
 private fun rupeesFieldToPaise(s: String): Long? = s.replace(",", "").trim().toDoubleOrNull()?.takeIf { it >= 0 }?.let { (it * 100).roundToLong() }
 private fun percentToBps(s: String): Int? = s.trim().toDoubleOrNull()?.takeIf { it in 0.0..100.0 }?.let { (it * 100).roundToLong().toInt() }
 private fun paiseToField(p: Long): String = (p / 100.0).let { if (it % 1.0 == 0.0) "%.0f".format(it) else "%.2f".format(it) }
@@ -197,7 +197,7 @@ private fun PayFigure(label: String, paise: Long, color: Color, modifier: Modifi
 
 /** Royal month pill: gold arrow discs either side, the month in serif sliding left or right as it changes. */
 @Composable
-private fun MonthSwitcher(month: String, max: String, onChange: (String) -> Unit) {
+internal fun MonthSwitcher(month: String, max: String, onChange: (String) -> Unit) {
     Surface(shape = RoundedCornerShape(50), color = Color.White, border = BorderStroke(1.dp, GoldSoft), shadowElevation = 2.dp, modifier = Modifier.fillMaxWidth()) {
         Row(Modifier.padding(4.dp), verticalAlignment = Alignment.CenterVertically) {
             MonthArrow(Icons.AutoMirrored.Filled.KeyboardArrowLeft, "Previous month", true) { onChange(nextMonth(month, -1)) }

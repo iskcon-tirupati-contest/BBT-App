@@ -21,8 +21,8 @@ android {
         applicationId = "com.iskcon.bbt"
         minSdk = 26
         targetSdk = 36
-        versionCode = 50
-        versionName = "2.22.0"
+        versionCode = 51
+        versionName = "2.23.0"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 
@@ -68,7 +68,9 @@ android {
     }
     buildTypes {
         release {
-            isMinifyEnabled = false
+            // Play asks for smaller, optimised code. Only code is shrunk: the Firebase values are texts looked up by name,
+            // so unused resources are not removed.
+            isMinifyEnabled = true
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro"

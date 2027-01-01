@@ -2,7 +2,6 @@ package com.iskcon.bbt.ui.screens.live
 
 import androidx.compose.animation.animateContentSize
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
@@ -12,25 +11,15 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.MenuBook
-import androidx.compose.material.icons.automirrored.filled.ReceiptLong
-import androidx.compose.material.icons.filled.CardGiftcard
-import androidx.compose.material.icons.filled.CheckCircle
-import androidx.compose.material.icons.filled.Groups
 import androidx.compose.material.icons.filled.Payments
-import androidx.compose.material.icons.filled.Percent
-import androidx.compose.material.icons.filled.PieChart
 import androidx.compose.material.icons.filled.QrCode2
 import androidx.compose.material.icons.filled.Refresh
-import androidx.compose.material.icons.filled.Schedule
-import androidx.compose.material.icons.filled.ShoppingBag
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -52,12 +41,9 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.unit.dp
 import com.iskcon.bbt.ui.theme.Danger
@@ -73,7 +59,7 @@ private enum class Period(val label: String) { Today("Today"), Yesterday("Yester
 
 private fun JSONArray?.objects(): List<JSONObject> = if (this == null) emptyList() else (0 until length()).map { getJSONObject(it) }
 
-/** Seller "Sales" tab: my sales (with void), my performance and my incentives, all for a chosen period (IST). */
+/** Seller "Performance" tab: sales by date with attendance and incentive, my bills (with void), and my salary, all for a chosen period (IST). */
 @Composable
 fun ReportsTab(
     session: LiveSession,
@@ -99,47 +85,49 @@ fun ReportsTab(
         }
     }
 
+    var reload by remember { mutableStateOf(0) } // Performance loads its own figures; this makes it load them again
     fun load() = run {
         when (section) {
             ReportsSection.SalesHistory -> {
                 session.mySales = rows(request(queryPath("/sales/mine", mapOf("from" to from, "to" to to, "locationId" to session.stallId.ifBlank { null })), session.token))
                 session.saleDetail = null
             }
-            ReportsSection.Performance ->
-                session.performance = JSONObject(request(queryPath("/reports/seller-performance", mapOf("from" to from, "to" to to)), session.token))
+            ReportsSection.Performance -> reload++
             ReportsSection.Incentives -> refreshPayrollMe(session)
             ReportsSection.Returns -> Unit
         }
     }
-    LaunchedEffect(section, from, to) { if (period != Period.Custom || (from.length == 10 && to.length == 10)) load() }
+    LaunchedEffect(section, from, to) { if (section != ReportsSection.Performance && (period != Period.Custom || (from.length == 10 && to.length == 10))) load() }
+
+    val periodPicker: @Composable () -> Unit = {
+        Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Period.values().forEach { p -> FilterChip(selected = period == p, onClick = { pick(p) }, label = { Text(p.label) }) }
+        }
+        if (period == Period.Custom) {
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                RoyalDateField("From", from, { f -> from = f; if (to < f) to = f }, Modifier.weight(1f), maxDate = today)
+                RoyalDateField("To", to, { t -> to = t; if (from > t) from = t }, Modifier.weight(1f), maxDate = today)
+            }
+        }
+    }
 
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Box(Modifier.weight(1f)) { OrnamentTitle("Sales") }
+            Box(Modifier.weight(1f)) { OrnamentTitle("My performance") }
             IconButton(enabled = !session.busy, onClick = { load() }) { Icon(Icons.Filled.Refresh, contentDescription = "Refresh", tint = Navy) }
         }
         Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            (listOf(ReportsSection.SalesHistory to "My sales", ReportsSection.Performance to "Performance", ReportsSection.Incentives to "Salary & incentive") +
+            (listOf(ReportsSection.Performance to "Performance", ReportsSection.SalesHistory to "My bills", ReportsSection.Incentives to "Salary & incentive") +
                 if (session.canTakeReturns) listOf(ReportsSection.Returns to "Receipts & returns") else emptyList())
                 .forEach { (s, label) -> FilterChip(selected = section == s, onClick = { section = s }, label = { Text(label) }) }
         }
-        if (section == ReportsSection.SalesHistory || section == ReportsSection.Performance) {
-            Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Period.values().forEach { p -> FilterChip(selected = period == p, onClick = { pick(p) }, label = { Text(p.label) }) }
-            }
-            if (period == Period.Custom) {
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    RoyalDateField("From", from, { f -> from = f; if (to < f) to = f }, Modifier.weight(1f), maxDate = today)
-                    RoyalDateField("To", to, { t -> to = t; if (from > t) from = t }, Modifier.weight(1f), maxDate = today)
-                }
-            }
-        }
         when (section) {
             ReportsSection.SalesHistory -> {
+                periodPicker()
                 MyReportButtons(session, from, to)
                 SalesHistory(session, run, submit, refreshAll, onReload = { load() })
             }
-            ReportsSection.Performance -> Performance(session.performance)
+            ReportsSection.Performance -> SellerPerformance(session, from, to, reload, periodPicker)
             ReportsSection.Incentives -> MyPayMonth(session)
             ReportsSection.Returns -> ReturnsSection(session, run, submit, refreshAll)
         }
@@ -263,56 +251,6 @@ private fun SaleActions(
 private fun RoundIcon(icon: ImageVector, gold: Boolean) {
     Box(Modifier.size(40.dp).clip(CircleShape).background(if (gold) Gold else Navy), contentAlignment = Alignment.Center) {
         Icon(icon, contentDescription = null, tint = Color.White, modifier = Modifier.size(22.dp))
-    }
-}
-
-@Composable
-private fun Performance(perf: JSONObject?) {
-    if (perf == null) { Muted("Loading…"); return }
-    val t = perf.optJSONObject("totals") ?: JSONObject()
-    Card(Modifier.fillMaxWidth(), colors = CardDefaults.cardColors(containerColor = Color.White), border = BorderStroke(0.5.dp, GoldSoft)) {
-        Column(Modifier.padding(12.dp)) {
-            listOf(
-                Triple(Icons.Filled.ShoppingBag, "Sales I recorded", formatRupees(t.optLong("personalRecordedPaise"))),
-                Triple(Icons.AutoMirrored.Filled.ReceiptLong, "Number of sales", t.optInt("txnCount").toString()),
-                Triple(Icons.AutoMirrored.Filled.MenuBook, "Books distributed", t.optInt("booksDistributed").toString()),
-                Triple(Icons.Filled.Groups, "Team sales in my shifts", formatRupees(t.optLong("assignedShiftSalesPaise"))),
-                Triple(Icons.Filled.PieChart, "My sales credit (shift sales ÷ 2)", formatRupees(t.optLong("allocatedCreditPaise")))
-            ).forEachIndexed { i, (icon, label, value) ->
-                if (i > 0) HorizontalDivider(color = GoldSoft.copy(alpha = 0.6f))
-                Row(Modifier.padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Icon(icon, contentDescription = null, tint = Navy, modifier = Modifier.size(20.dp))
-                    Text(label, modifier = Modifier.weight(1f))
-                    Text(value, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-                }
-            }
-        }
-    }
-
-    val days = perf.optJSONArray("daily").objects()
-    if (days.isEmpty()) return
-    SectionTitle("Daily")
-    Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
-        Box(Modifier.size(10.dp).background(Navy)); Muted("I recorded")
-        Box(Modifier.size(10.dp).background(Gold)); Muted("Team in my shifts")
-    }
-    val mine = days.map { it.optLong("personalRecordedPaise") }
-    val team = days.map { it.optLong("assignedShiftSalesPaise") }
-    val max = (mine + team).maxOrNull()?.coerceAtLeast(1L) ?: 1L
-    Canvas(Modifier.fillMaxWidth().height(140.dp)) {
-        val slot = size.width / days.size
-        val bar = (slot * 0.32f).coerceAtMost(28f)
-        days.indices.forEach { i ->
-            val x = i * slot + slot / 2
-            val h1 = mine[i].toFloat() / max * size.height
-            val h2 = team[i].toFloat() / max * size.height
-            drawRect(Navy, topLeft = Offset(x - bar - 1f, size.height - h1), size = Size(bar, h1))
-            drawRect(Gold, topLeft = Offset(x + 1f, size.height - h2), size = Size(bar, h2))
-        }
-        drawLine(GoldSoft, Offset(0f, size.height), Offset(size.width, size.height), strokeWidth = 2f)
-    }
-    Row(Modifier.fillMaxWidth()) {
-        days.forEach { d -> Text(d.optString("day").takeLast(2), modifier = Modifier.weight(1f), textAlign = TextAlign.Center, style = MaterialTheme.typography.labelSmall) }
     }
 }
 

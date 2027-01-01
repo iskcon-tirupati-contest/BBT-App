@@ -143,6 +143,10 @@ test('reports: stall per day, staff, own day with bills, books', async () => {
   const mine = await ok(get(`/me/report?from=${day}&to=${day}`, S.seller));
   assert.deepEqual([mine.totals.sales, mine.totals.books, mine.totals.salesPaise, mine.totals.daysPresent, mine.totals.daysAbsent], [1, 2, 60000, 1, 0]);
   assert.deepEqual([mine.bills[0].paise, mine.bills[0].lines[0].quantity, mine.books[0].quantity], [60000, 2, 2]);
+  // Their day as a table, and how the stall's total is shared.
+  assert.deepEqual(mine.days[0].titles.map(t => [t.bookId, t.quantity, t.pricePaise, t.paise, t.free]), [[S.gita, 2, 30000, 60000, false]]);
+  assert.deepEqual([mine.days[0].teamPaise, mine.days[0].creditPaise, mine.days[0].monthCreditPaise, mine.days[0].shifts[0].teamPaise], [60000, 60000 / mine.creditDivisor, 60000 / mine.creditDivisor, 60000]);
+  assert.deepEqual([mine.totals.discountPaise, mine.totals.teamPaise, mine.rateBps > 0], [0, 60000, true]);
   await status(get(`/reports/staff/${S.sellerId}`, S.seller), 403);
 
   // The day's incentive follows the monthly rule: only credit above the threshold earns.

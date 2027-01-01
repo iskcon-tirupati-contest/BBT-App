@@ -633,13 +633,17 @@ private fun RazorpayScreen(
     var qr by remember { mutableStateOf<Bitmap?>(null) }
     var secondsLeft by remember { mutableStateOf(0L) }
     var createError by remember { mutableStateOf<String?>(null) }
+    /** True from the first moment: the screen must not say "couldn't create" before it has even asked. */
+    var creating by remember { mutableStateOf(true) }
     val status = order?.optString("status").orEmpty()
     val hasStallQr = stallQr(session, session.stallId) != null
     val amount = order?.optLong("amountPaise")?.takeIf { it > 0 } ?: (session.cartEstimatePaise - cashPaise)
 
     fun startOrder() {
-        val shift = session.openShift ?: return
+        val shift = session.openShift
+        if (shift == null) { creating = false; return }
         createError = null
+        creating = true
         run {
             try {
                 val body = JSONObject().put("requestId", newRequestId()).put("locationId", session.stallId)
@@ -650,15 +654,18 @@ private fun RazorpayScreen(
                 createError = e.message?.substringBefore(" (HTTP")?.ifBlank { null }
                     ?: "Razorpay could not create a QR"
                 throw e
-            }
+            } finally { creating = false }
         }
     }
-    LaunchedEffect(Unit) { startOrder() }
-    val payload = order?.optString("qrPayload").orEmpty().takeIf { it.startsWith("upi://") }
+    // run() ignores a second job while one is going (stock refresh), so wait for it instead of losing the request.
+    LaunchedEffect(Unit) { while (session.busy) delay(50); startOrder() }
+    // Only the first answer carries the QR text; the status checks after it do not, so keep it or the drawn QR is thrown away.
+    var payload by remember { mutableStateOf<String?>(null) }
+    LaunchedEffect(order) { order?.optString("qrPayload").orEmpty().takeIf { it.startsWith("upi://") }?.let { payload = it } }
     val url = order?.optString("qrImageUrl").orEmpty()
     LaunchedEffect(payload, url) {
-        if (payload != null) {
-            qr = withContext(Dispatchers.Default) { runCatching { encodeQrBitmap(payload) }.getOrNull() }
+        payload?.let { text ->
+            qr = withContext(Dispatchers.Default) { runCatching { encodeQrBitmap(text) }.getOrNull() }
             return@LaunchedEffect
         }
         if (url.isBlank() || url == "null") return@LaunchedEffect
@@ -691,7 +698,7 @@ private fun RazorpayScreen(
     }
 
     when (status) {
-        "" -> if (session.busy) {
+        "" -> if (creating) {
             Column(Modifier.fillMaxWidth().padding(vertical = 48.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                 Text(formatRupees(amount), style = MaterialTheme.typography.displaySmall, fontWeight = FontWeight.Bold, color = Navy)
                 Spacer(Modifier.height(16.dp))
@@ -785,12 +792,16 @@ private fun EmiScreen(
     var qr by remember { mutableStateOf<Bitmap?>(null) }
     var secondsLeft by remember { mutableStateOf(0L) }
     var createError by remember { mutableStateOf<String?>(null) }
+    /** True from the first moment: the screen must not say "couldn't create" before it has even asked. */
+    var creating by remember { mutableStateOf(true) }
     val status = order?.optString("status").orEmpty()
     val amount = order?.optLong("amountPaise")?.takeIf { it > 0 } ?: session.cartEstimatePaise
 
     fun startOrder() {
-        val shift = session.openShift ?: return
+        val shift = session.openShift
+        if (shift == null) { creating = false; return }
         createError = null
+        creating = true
         run {
             try {
                 val body = JSONObject().put("requestId", newRequestId()).put("locationId", session.stallId)
@@ -800,10 +811,11 @@ private fun EmiScreen(
                 createError = e.message?.substringBefore(" (HTTP")?.ifBlank { null }
                     ?: "Could not create EMI payment link"
                 throw e
-            }
+            } finally { creating = false }
         }
     }
-    LaunchedEffect(Unit) { startOrder() }
+    // run() ignores a second job while one is going (stock refresh), so wait for it instead of losing the request.
+    LaunchedEffect(Unit) { while (session.busy) delay(50); startOrder() }
     val link = order?.optString("paymentLinkUrl").orEmpty().takeIf { it.startsWith("http") }
     LaunchedEffect(link) {
         if (link == null) return@LaunchedEffect
@@ -831,7 +843,7 @@ private fun EmiScreen(
     }
 
     when (status) {
-        "" -> if (session.busy) {
+        "" -> if (creating) {
             Column(Modifier.fillMaxWidth().padding(vertical = 48.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                 Text(formatRupees(amount), style = MaterialTheme.typography.displaySmall, fontWeight = FontWeight.Bold, color = Navy)
                 Spacer(Modifier.height(16.dp))

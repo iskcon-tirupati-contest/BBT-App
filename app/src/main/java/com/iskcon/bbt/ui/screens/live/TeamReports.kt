@@ -190,6 +190,7 @@ internal fun StaffReport(r: JSONObject) {
                 Muted("In ${clockText(w.clean("checkinAt"))} • Out ${clockText(w.clean("checkoutAt"))}" + if (w.optInt("extraMinutes") > 0) " • ${minutesText(w.optInt("extraMinutes"))} extra" else "")
             }
             Muted("${d.optInt("books")} books • incentive ${formatRupees(d.optLong("incentivePaise"))}")
+            if (d.optLong("teamPaise") > 0) Muted("Stall sold ${formatRupees(d.optLong("teamPaise"))} ÷ ${r.optInt("creditDivisor", 2)} = ${formatRupees(d.optLong("creditPaise"))} share")
         }
     }
     val books = r.optJSONArray("books").toObjectList()

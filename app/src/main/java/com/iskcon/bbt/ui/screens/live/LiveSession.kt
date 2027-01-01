@@ -48,6 +48,8 @@ class LiveSession {
     var message by mutableStateOf("")
     var busy by mutableStateOf(false)
     var pending by mutableStateOf("")
+    /** True while [pending] is on its way: only when it ends without an answer is it "didn't reach the server". */
+    var sending by mutableStateOf(false)
     var selectedTab by mutableStateOf(LiveTab.Home)
     var adminTab by mutableStateOf(AdminTab.Home)
     /** True while a full-screen admin page (e.g. one stall's allocation) is open: the bottom bar hides. */
@@ -74,7 +76,6 @@ class LiveSession {
     var incentives by mutableStateOf(emptyList<JSONObject>())
     var mySales by mutableStateOf(emptyList<JSONObject>())
     var saleDetail by mutableStateOf<JSONObject?>(null)
-    var performance by mutableStateOf<JSONObject?>(null)
 
     var inventorySection by mutableStateOf(InventorySection.Stock)
     /** Place whose hand-made stock changes are shown; empty = all. */
@@ -286,7 +287,6 @@ class LiveSession {
         incentives = emptyList()
         mySales = emptyList()
         saleDetail = null
-        performance = null
         directory = emptyList()
         stockCounts = emptyList()
         countDetail = null

@@ -1,5 +1,13 @@
 package com.iskcon.bbt.ui.screens.live
 
+import com.iskcon.bbt.ui.theme.NavyDeep
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.draw.clip
+import androidx.compose.material.icons.filled.KeyboardArrowDown
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.background
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
@@ -38,7 +46,7 @@ import org.json.JSONObject
 
 /*
  * Shop-style filters for a list of books, the same as the web admin (facets in team.js): a Filters button with counts,
- * and what is chosen as pills with an x. Ticks narrow the list together; several languages mean any of them.
+ * and what is chosen as pills with an x. Ticks narrow the list together. The language has its own button inside the search box.
  */
 
 internal enum class BookFlag(val label: String, val group: String) {
@@ -52,23 +60,18 @@ internal enum class BookFlag(val label: String, val group: String) {
     }
 }
 
-/** What is chosen, as one string, so it survives turning the phone or opening a book. */
-internal data class BookFilter(val flags: Set<BookFlag> = emptySet(), val languages: Set<String> = emptySet()) {
-    val count get() = flags.size + languages.size
-    fun save() = flags.joinToString(",") { it.name } + "|" + languages.joinToString(",")
+/** What is chosen; [save] gives it as one string, so it survives turning the phone or opening a book. */
+internal data class BookFilter(val flags: Set<BookFlag> = emptySet()) {
+    val count get() = flags.size
+    fun save() = flags.joinToString(",") { it.name }
     fun flip(f: BookFlag) = copy(flags = if (f in flags) flags - f else flags + f)
-    fun flip(l: String) = copy(languages = if (l in languages) languages - l else languages + l)
 
     /** [hideEmpty]: books with no copies are shown only when "No quantity" is chosen. */
     fun matches(row: JSONObject, hideEmpty: Boolean, quantity: (JSONObject) -> Int): Boolean =
-        flags.all { it.matches(row, quantity) } && (!hideEmpty || BookFlag.NoQuantity in flags || quantity(row) > 0) &&
-            (languages.isEmpty() || row.optString("language").trim() in languages)
+        flags.all { it.matches(row, quantity) } && (!hideEmpty || BookFlag.NoQuantity in flags || quantity(row) > 0)
 
     companion object {
-        fun read(s: String) = BookFilter(
-            s.substringBefore("|").split(",").mapNotNull { n -> BookFlag.values().find { it.name == n } }.toSet(),
-            s.substringAfter("|", "").split(",").filter { it.isNotBlank() }.toSet()
-        )
+        fun read(s: String) = BookFilter(s.split(",").mapNotNull { n -> BookFlag.values().find { it.name == n } }.toSet())
     }
 }
 
@@ -106,7 +109,6 @@ internal fun BookFilterPills(filter: BookFilter, onChange: (BookFilter) -> Unit)
 @Composable
 private fun FilterPills(filter: BookFilter, onChange: (BookFilter) -> Unit) {
     filter.flags.sortedBy { it.ordinal }.forEach { f -> ClosablePill(f.label) { onChange(filter.flip(f)) } }
-    filter.languages.sorted().forEach { l -> ClosablePill(l) { onChange(filter.flip(l)) } }
     if (filter.count > 0) TextButton(onClick = { onChange(BookFilter()) }) { Text("Clear filters", color = Navy) }
 }
 
@@ -114,17 +116,12 @@ private fun FilterPills(filter: BookFilter, onChange: (BookFilter) -> Unit) {
 private fun BookFilterDialog(rows: List<JSONObject>, filter: BookFilter, hideEmpty: Boolean, quantity: (JSONObject) -> Int, onChange: (BookFilter) -> Unit, onClose: () -> Unit) {
     fun count(f: BookFilter) = rows.count { f.matches(it, hideEmpty, quantity) }
     val shown = count(filter)
-    val languages = remember(rows) { rows.map { it.optString("language").trim() }.filter { it.isNotEmpty() }.distinct().sorted() }
     RoyalDialog("Filters", if (shown == 1) "1 book" else "%,d books".format(shown), onClose, "Show books", onConfirm = onClose, dismiss = "Close") {
         BookFlag.values().groupBy { it.group }.forEach { (group, flags) ->
             Column {
                 Text(group, color = Navy, fontWeight = FontWeight.Bold)
                 flags.forEach { f -> FilterTick(f.label, count(filter.copy(flags = filter.flags + f)), f in filter.flags) { onChange(filter.flip(f)) } }
             }
-        }
-        Column {
-            Text("Language", color = Navy, fontWeight = FontWeight.Bold)
-            (languages + (filter.languages - languages.toSet())).forEach { l -> FilterTick(l, count(filter.copy(languages = setOf(l))), l in filter.languages) { onChange(filter.flip(l)) } }
         }
         if (filter.count > 0) TextButton(onClick = { onChange(BookFilter()) }) { Text("Clear filters", color = Navy) }
     }
@@ -148,3 +145,43 @@ internal fun ClosablePill(label: String, onRemove: () -> Unit) {
         }
     }
 }
+
+/**
+ * The language button at the right end of a search box ("ALL", "EN", "TE"…). It opens all languages as tiles, three in a row;
+ * one tap chooses and closes. [counts]: titles per language, most first; null = all languages.
+ */
+@Composable
+internal fun LanguageButton(chosen: String?, counts: Map<String, Int>, onChoose: (String?) -> Unit) {
+    var open by remember { mutableStateOf(false) }
+    val on = chosen != null
+    Row(
+        Modifier.clip(RoundedCornerShape(50)).background(if (on) RoyalGold else SolidColor(Navy.copy(alpha = 0.06f)))
+            .bouncyClick { open = true }.padding(start = 12.dp, end = 6.dp, top = 8.dp, bottom = 8.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Text(languageShort(chosen), color = if (on) NavyDeep else Navy, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold, fontFamily = FontFamily.Serif)
+        Icon(Icons.Filled.KeyboardArrowDown, contentDescription = "Choose language", tint = if (on) NavyDeep else Navy, modifier = Modifier.size(18.dp))
+    }
+    if (open) RoyalDialog("Language", chosen ?: "All languages", { open = false }, dismiss = "Close") {
+        (listOf<String?>(null) + counts.keys).chunked(3).forEach { row ->
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                row.forEach { l -> LanguageTile(l ?: "All", if (l == null) counts.values.sum() else counts[l] ?: 0, l == chosen, Modifier.weight(1f)) { onChoose(l); open = false } }
+                repeat(3 - row.size) { Spacer(Modifier.weight(1f)) }
+            }
+        }
+    }
+}
+
+@Composable
+private fun LanguageTile(name: String, count: Int, on: Boolean, modifier: Modifier, onClick: () -> Unit) {
+    Surface(modifier.bouncyClick(onClick = onClick), shape = RoundedCornerShape(14.dp), color = if (on) Navy else MaterialTheme.colorScheme.surface, border = BorderStroke(1.dp, if (on) Gold else GoldSoft)) {
+        Column(Modifier.padding(horizontal = 4.dp, vertical = 10.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+            Text(name, color = if (on) GoldSoft else Navy, fontWeight = FontWeight.SemiBold, style = MaterialTheme.typography.labelLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text("%,d".format(count), color = if (on) GoldSoft else Muted2, style = MaterialTheme.typography.labelSmall)
+        }
+    }
+}
+
+/** Titles per language, most first, for [LanguageButton]. */
+internal fun languageCounts(rows: List<JSONObject>): Map<String, Int> =
+    rows.map { it.clean("language").trim() }.filter { it.isNotEmpty() }.groupingBy { it }.eachCount().entries.sortedByDescending { it.value }.associate { it.key to it.value }

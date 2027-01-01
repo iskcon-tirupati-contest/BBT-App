@@ -10,13 +10,16 @@ const noBarcode = b => !(b.barcodes || []).length && !b.isbn, noMinimum = b => !
 const PRICE_FLAGS = [{ key: 'nomin', label: 'No minimum price', group: 'Price', test: noMinimum }, { key: 'nomax', label: 'No maximum price', group: 'Price', test: noMaximum }, { key: 'nobarcode', label: 'No barcode', group: 'Barcode', test: noBarcode }];
 /**
  * Shop-style filters: a list with counts on the left, and what is chosen as pills with an x above the results.
- * Ticks narrow the list together; several languages mean any of them. flags: {key, label, group, test, off?}; off(row) must hold while the flag is not ticked.
+ * Ticks narrow the list together. The language is apart: langBox(search box) puts its button inside the box, as in the app. flags: {key, label, group, test, off?}; off(row) must hold while the flag is not ticked.
  */
 function facets(flags, params, onChange) {
-  const on = new Set((params.get('only') || '').split(',').filter(k => flags.some(f => f.key === k))), langs = new Set((params.get('lang') || '').split(',').filter(Boolean));
+  const on = new Set((params.get('only') || '').split(',').filter(k => flags.some(f => f.key === k))), langs = new Set((params.get('lang') || '').split(',').filter(Boolean).slice(0, 1));
   const side = h('aside', { class: 'facets' }), pills = h('div', { class: 'picked' }), list = h('div', { class: 'facetList' });
   const more = btn('Filters', () => side.classList.toggle('open'), 'ghost facetToggle');
   side.append(more, list);
+  const langBtn = h('button', { type: 'button', class: 'langBtn', 'aria-haspopup': 'true', 'aria-expanded': 'false', onclick: () => openLangs(grid.hidden) }), grid = h('div', { class: 'langGrid', hidden: true });
+  const openLangs = yes => { grid.hidden = !yes; langBtn.setAttribute('aria-expanded', yes); };
+  const pickLang = l => { openLangs(false); langBtn.focus(); change(() => { langs.clear(); if (l) langs.add(l); }); };
   const flagsOk = (r, chosen) => flags.every(f => (chosen.has(f.key) ? f.test(r) : !f.off || f.off(r)));
   const change = fn => { fn(); onChange(); };
   const flip = (set, k) => change(() => (set.has(k) ? set.delete(k) : set.add(k)));
@@ -24,18 +27,27 @@ function facets(flags, params, onChange) {
   const one = (label, set, k) => h('button', { type: 'button', class: 'pickedOne', 'aria-label': `Remove filter ${label}`, onclick: () => flip(set, k) }, label, h('span', { 'aria-hidden': 'true' }, '\u00d7'));
   return {
     side, pills,
+    langBox(input) {
+      const box = h('div', { class: 'langFind' }, input, langBtn, grid);
+      box.addEventListener('focusout', e => { if (!box.contains(e.relatedTarget)) openLangs(false); });
+      box.addEventListener('keydown', e => { if (e.key === 'Escape' && !grid.hidden) { openLangs(false); langBtn.focus(); } });
+      return box;
+    },
     query: () => [langs.size ? 'lang=' + [...langs].map(encodeURIComponent).join(',') : '', on.size ? 'only=' + [...on].join(',') : ''].filter(Boolean).join('&'),
     /** Gives the rows that match, and draws the counts for what each tick would show. */
     apply(rows) {
       const inLang = r => !langs.size || langs.has(r.language), byFlags = rows.filter(r => flagsOk(r, on));
       const names = [...new Set([...rows.map(r => r.language), ...langs])].filter(Boolean).sort();
       const groups = [...new Set(flags.map(f => f.group))].map(g => [g, flags.filter(f => f.group === g).map(f => tick(f.label, rows.filter(r => inLang(r) && flagsOk(r, new Set([...on, f.key]))).length, on, f.key))]);
-      groups.push(['Language', names.map(l => tick(l, byFlags.filter(r => r.language === l).length, langs, l))]);
+      const tile = (l, label, n) => h('button', { type: 'button', class: (l ? langs.has(l) : !langs.size) ? 'on' : '', onclick: () => pickLang(l) }, label, h('i', null, n0(n)));
+      langBtn.textContent = ([...langs][0] || 'All languages') + ' \u25be';
+      langBtn.classList.toggle('on', langs.size > 0);
+      grid.replaceChildren(tile('', 'All', byFlags.length), ...names.map(l => tile(l, l, byFlags.filter(r => r.language === l).length)));
       const focus = list.contains(document.activeElement) ? document.activeElement.dataset.k : null;
       list.replaceChildren(...groups.map(([g, items]) => h('fieldset', null, h('legend', null, g), items)));
       if (focus) [...list.querySelectorAll('input')].find(i => i.dataset.k === focus)?.focus();
       const n = on.size + langs.size;
-      more.textContent = n ? `Filters (${n})` : 'Filters';
+      more.textContent = on.size ? `Filters (${on.size})` : 'Filters';
       pills.replaceChildren(...flags.filter(f => on.has(f.key)).map(f => one(f.label, on, f.key)), ...[...langs].map(l => one(l, langs, l)), ...(n ? [h('button', { type: 'button', class: 'clearAll', onclick: () => change(() => { on.clear(); langs.clear(); }) }, 'Clear filters')] : []));
       pills.hidden = !n;
       return byFlags.filter(inLang);
@@ -217,7 +229,10 @@ function staffReportDrawer(id, from, to) {
     return h('div', null, h('div', { class: 'actions', style: 'margin:0 0 14px' }, btn('Print or save as PDF', () => printStaff(r, days), 'primary'), isAdmin() ? btn('Open profile', () => staffDrawer(id), 'ghost') : null),
       h('div', { class: 'kpis' }, kpi('Present', plural(t.daysPresent, 'day'), null, 'good'), kpi('Absent', plural(t.daysAbsent, 'day'), null, t.daysAbsent ? 'alert' : ''), kpi('Time worked', minutesText(t.workedMinutes), t.extraMinutes ? `${minutesText(t.extraMinutes)} extra` : null), kpi('Sales', rs(t.salesPaise), plural(t.sales, 'bill')), kpi('Books sold', n0(t.books)), kpi('Incentive', rs(t.incentivePaise), 'in this period'), kpi('Incentive till now', rs(t.incentiveTillNowPaise))),
       days.length > 1 ? panel('Sales by day', dayBars(days)) : null,
-      panel('Day by day', table(busy, [['Day', d => fmtDay(d.day)], ['Stall', d => d.shifts.map(s => s.locationName).join(', ')], ['Attendance', d => h('span', null, d.shifts.map(s => statusPill(s.status)))], ['In', d => d.shifts.map(s => time(s.checkinAt)).join(', ')], ['Out', d => d.shifts.map(s => time(s.checkoutAt)).join(', ')], ['Books', d => n0(d.books), 'num'], ['Sales', d => rs(d.salesPaise), 'num'], ['Incentive', d => rs(d.incentivePaise), 'num']], { empty: 'No shifts or sales in this period' })),
+      panel('Day by day', table(busy, [['Day', d => fmtDay(d.day)], ['Stall', d => d.shifts.map(s => s.locationName).join(', ')], ['Attendance', d => h('span', null, d.shifts.map(s => statusPill(s.status)))], ['In', d => d.shifts.map(s => time(s.checkinAt)).join(', ')], ['Out', d => d.shifts.map(s => time(s.checkoutAt)).join(', ')], ['Books', d => n0(d.books), 'num'], ['Sales', d => rs(d.salesPaise), 'num'], ['Stall sold', d => (d.teamPaise ? rs(d.teamPaise) : ''), 'num'], ['Share', d => (d.creditPaise ? rs(d.creditPaise) : ''), 'num'], ['Incentive', d => rs(d.incentivePaise), 'num']], { empty: 'No shifts or sales in this period' }),
+        h('p', { class: 'muted small' }, `Share = what the stall sold in the shift ÷ ${r.creditDivisor}, the same for everyone present. When the shares of a month pass ${rs(r.thresholdPaise)}, the incentive is ${r.rateBps / 100}% of everything above it.`)),
+      busy.some(d => d.titles.length) ? panel('Sales by date', busy.filter(d => d.titles.length).map(d => h('div', { class: 'dayTable' }, h('h4', null, fmtDay(d.day)), table(d.titles, [['Book', b => b.title], ['Language', b => b.language], ['Price', b => (b.free ? 'Free' : rs(b.pricePaise)), 'num'], ['Qty', b => n0(b.quantity), 'num'], ['Amount', b => (b.free ? '' : rs(b.paise)), 'num']]),
+        h('p', { class: 'dayTotal' }, d.discountPaise ? `Discount −${rs(d.discountPaise)} · ` : '', `${plural(d.books, 'book')} · `, h('b', null, 'Total ' + rs(d.salesPaise))))), h('p', { class: 'dayTotal' }, h('b', null, 'Grand total ' + rs(t.salesPaise)))) : null,
       r.books.length ? panel('Books sold', table(r.books, [['Book', b => b.title], ['Language', b => b.language], ['Books', b => n0(b.quantity), 'num'], ['Amount', b => rs(b.paise), 'num']])) : null);
   });
 }

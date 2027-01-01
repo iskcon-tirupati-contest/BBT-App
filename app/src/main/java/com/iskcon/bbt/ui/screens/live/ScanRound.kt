@@ -126,7 +126,7 @@ internal suspend fun unlinkBarcode(session: LiveSession, code: String) {
     BarcodeBridge.linked++
 }
 
-/** "Which book is this?": language buttons, search, and the titles still without a barcode. One tap links. */
+/** "Which book is this?": search with a language button, and the titles still without a barcode. One tap links. */
 @Composable
 internal fun WhichBookPanel(
     code: String,
@@ -145,8 +145,8 @@ internal fun WhichBookPanel(
     modifier: Modifier = Modifier
 ) {
     var q by remember(code) { mutableStateOf("") }
-    val languages = rows.map { it.optString("language") }.filter { it.isNotBlank() && it != "null" }.groupingBy { it }.eachCount().entries.sortedByDescending { it.value }
-    val chosen = if (languages.any { it.key == lang }) lang else "All"
+    val languages = languageCounts(rows)
+    val chosen = if (lang in languages) lang else "All"
     fun matches(r: JSONObject) = (chosen == "All" || r.optString("language") == chosen) &&
         q.trim().split(' ').filter { it.isNotBlank() }.all { w -> r.optString("title").contains(w, ignoreCase = true) }
     val hits = rows.filter(::matches).sortedBy { it.optString("title") }
@@ -162,12 +162,9 @@ internal fun WhichBookPanel(
             }
             note?.let { Text(it, color = Navy, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(horizontal = 16.dp)) }
             problem?.let { Text(it, color = Danger, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(horizontal = 16.dp)) }
-            if (languages.size > 1) Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                RoyalChip("All ${rows.size}", chosen == "All") { onLang("All") }
-                languages.forEach { (l, n) -> RoyalChip("$l $n", chosen == l) { onLang(l) } }
-            }
             OutlinedTextField(q, { q = it }, placeholder = { Text("Type part of the title") }, singleLine = true, shape = RoundedCornerShape(28.dp),
-                leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null, tint = Navy) }, modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp))
+                leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null, tint = Navy) },
+                trailingIcon = if (languages.size > 1) ({ Box(Modifier.padding(end = 6.dp)) { LanguageButton(chosen.takeIf { it != "All" }, languages) { onLang(it ?: "All") } } }) else null, modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp))
             LazyColumn(Modifier.fillMaxWidth().weight(1f), contentPadding = PaddingValues(16.dp, 4.dp, 16.dp, 16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 items(hits, key = { it.optString("book_id") }) { PickRow(it, null, busy) { onPick(it) } }
                 if (more.isNotEmpty()) item { Muted("Already have another barcode") }

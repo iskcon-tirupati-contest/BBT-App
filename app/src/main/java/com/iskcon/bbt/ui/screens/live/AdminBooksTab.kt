@@ -401,7 +401,7 @@ private fun NewBookButton(onClick: () -> Unit) {
 
 /**
  * 44dp search pill across the whole row: search icon, the text, an × to clear, and a language badge
- * ("ALL", "EN", "TE"…) that opens a royal language menu.
+ * ("ALL", "EN", "TE"…) that opens the languages, three in a row.
  */
 @Composable
 private fun BookSearch(
@@ -410,7 +410,6 @@ private fun BookSearch(
 ) {
     val focusManager = LocalFocusManager.current
     var focused by remember { mutableStateOf(false) }
-    var menu by remember { mutableStateOf(false) }
     val border by animateColorAsState(if (focused) Gold else GoldSoft, tween(220), label = "searchBorder")
     val lift by animateDpAsState(if (focused) 5.dp else 1.dp, label = "searchLift")
     Surface(shape = RoundedCornerShape(50), color = Color.White, border = BorderStroke(if (focused) 1.5.dp else 1.dp, border), shadowElevation = lift, modifier = Modifier.fillMaxWidth()) {
@@ -435,49 +434,9 @@ private fun BookSearch(
                 }
             }
             Box(Modifier.padding(horizontal = 4.dp).width(1.dp).height(24.dp).background(GoldSoft))
-            Box {
-                val on = language != null
-                Row(
-                    Modifier.clip(RoundedCornerShape(50)).background(if (on) GoldGradient else Brush.linearGradient(listOf(Navy.copy(alpha = 0.06f), Navy.copy(alpha = 0.06f))))
-                        .bouncyClick { menu = true }.padding(start = 10.dp, end = 4.dp, top = 6.dp, bottom = 6.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text(languageShort(language), color = if (on) NavyDeep else Navy, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold, fontFamily = FontFamily.Serif)
-                    Icon(Icons.Filled.KeyboardArrowDown, contentDescription = "Choose language", tint = if (on) NavyDeep else Navy, modifier = Modifier.size(18.dp))
-                }
-                DropdownMenu(
-                    menu, onDismissRequest = { menu = false },
-                    modifier = Modifier.width(260.dp).heightIn(max = 420.dp).background(Ivory).border(1.dp, GoldSoft, RoundedCornerShape(4.dp))
-                ) {
-                    Text(
-                        "Choose a language", color = Navy, fontFamily = FontFamily.Serif, fontWeight = FontWeight.Bold,
-                        style = MaterialTheme.typography.titleSmall, modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)
-                    )
-                    Box(Modifier.fillMaxWidth().height(1.dp).background(Brush.horizontalGradient(listOf(Color.Transparent, Gold, Color.Transparent))))
-                    LanguageMenuItem("All languages", "ALL", counts.values.sum(), language == null) { onLanguage(null); menu = false }
-                    languages.forEach { l -> LanguageMenuItem(l, languageShort(l), counts[l] ?: 0, l == language) { onLanguage(l); menu = false } }
-                }
-            }
+            LanguageButton(language, remember(languages, counts) { languages.associateWith { counts[it] ?: 0 } }, onLanguage)
         }
     }
-}
-
-@Composable
-private fun LanguageMenuItem(name: String, short: String, count: Int, chosen: Boolean, onClick: () -> Unit) {
-    DropdownMenuItem(
-        text = { Text(name, color = Navy, fontWeight = if (chosen) FontWeight.Bold else FontWeight.Normal, maxLines = 1, overflow = TextOverflow.Ellipsis) },
-        leadingIcon = {
-            Box(
-                Modifier.size(30.dp).clip(CircleShape).background(if (chosen) GoldGradient else Brush.linearGradient(listOf(GoldSoft.copy(alpha = 0.4f), GoldSoft.copy(alpha = 0.4f)))),
-                contentAlignment = Alignment.Center
-            ) {
-                if (chosen) Icon(Icons.Filled.Check, contentDescription = null, tint = NavyDeep, modifier = Modifier.size(16.dp))
-                else Text(short, color = Navy, style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold)
-            }
-        },
-        trailingIcon = { Text("%,d".format(count), color = Muted2, style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold) },
-        onClick = onClick
-    )
 }
 
 /** In stock / Out of stock / Not selling: one group, one choice; tap the chosen one again to clear it. */

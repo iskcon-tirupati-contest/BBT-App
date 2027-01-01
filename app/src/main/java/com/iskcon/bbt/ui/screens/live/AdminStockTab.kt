@@ -52,11 +52,12 @@ fun AdminStockTab(
     var search by rememberSaveable { mutableStateOf("") }
     var saved by rememberSaveable { mutableStateOf("") }
     val filter = remember(saved) { BookFilter.read(saved) }
+    var language by rememberSaveable { mutableStateOf<String?>(null) }
     val quantity = { row: JSONObject -> row.optInt("quantity") }
 
     val locationById = remember(session.locations) { session.locations.associateBy { it.optString("id") } }
     // Everything at the chosen place that matches the search; the filters narrow it.
-    val here = remember(session.stock, filterId, search, locationById) {
+    val found = remember(session.stock, filterId, search, locationById) {
         session.stock.filter { row ->
             val locId = row.optString("location_id")
             val ok = when (filterId) {
@@ -68,6 +69,8 @@ fun AdminStockTab(
                 row.optJSONArray("barcodes")?.let { a -> (0 until a.length()).any { a.optString(it).contains(search.trim(), ignoreCase = true) } } == true)
         }.sortedBy { it.optString("title") }
     }
+    val languages = remember(found, filter) { languageCounts(found.filter { filter.matches(it, hideEmpty = true, quantity) }) }
+    val here = remember(found, language) { found.filter { language == null || it.optString("language").trim() == language } }
     val filtered = remember(here, filter) { here.filter { filter.matches(it, hideEmpty = true, quantity) } }
     // The super admin changes stock here: tap a book for its quantity, or use the buttons when one place is chosen.
     val chosenPlace = locationById[filterId]
@@ -105,7 +108,7 @@ fun AdminStockTab(
                     }
                 }
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Column(Modifier.weight(1f)) { CompactSearch(search, "Search title or barcode") { search = it } }
+                    Column(Modifier.weight(1f)) { CompactSearch(search, "Search title or barcode", trailing = { LanguageButton(language, languages) { language = it } }) { search = it } }
                     BookFilterButton(here, filter, hideEmpty = true, quantity) { saved = it.save() }
                 }
                 BookFilterPills(filter) { saved = it.save() }

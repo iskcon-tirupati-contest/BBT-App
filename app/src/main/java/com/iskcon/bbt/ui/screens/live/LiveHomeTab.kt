@@ -136,7 +136,7 @@ fun HomeTab(
                         if (session.canTakeReturns) {
                             add { m -> QuickAction(Icons.AutoMirrored.Filled.AssignmentReturn, "Returns", CrimsonTile, m) { onGoReports(ReportsSection.Returns) } }
                         }
-                        add { m -> QuickAction(Icons.AutoMirrored.Filled.ReceiptLong, "Receipts", SaffronTile, m) { onGoReports(ReportsSection.Performance) } }
+                        add { m -> QuickAction(Icons.AutoMirrored.Filled.ReceiptLong, "Receipts", SaffronTile, m) { onGoReports(ReportsSection.SalesHistory) } }
                     }
                     QuickActionGrid(4, items)
                 }
@@ -184,7 +184,7 @@ private fun WalletCard(session: LiveSession, dash: JSONObject?, estimate: JSONOb
                     Text(
                         when {
                             session.stallId.isEmpty() -> "Tap your stall below"
-                            reason == null -> "Shift • " + session.openShift?.optString("business_date").orEmpty().take(10)
+                            reason == null -> "Shift • " + prettyDate(asBusinessDay(session.openShift?.optString("business_date")))
                             else -> reason
                         },
                         color = Color.White.copy(alpha = 0.85f), style = MaterialTheme.typography.bodySmall, maxLines = 2

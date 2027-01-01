@@ -962,12 +962,12 @@ private fun AssignedPill(name: String, editable: Boolean, modifier: Modifier, on
 
 /** 46dp search pill (lighter than a Material text field, so more of the list fits). */
 @Composable
-internal fun CompactSearch(query: String, hint: String = "Search staff by name, code, mobile", onChange: (String) -> Unit) {
+internal fun CompactSearch(query: String, hint: String = "Search staff by name, code, mobile", trailing: (@Composable () -> Unit)? = null, onChange: (String) -> Unit) {
     Surface(shape = RoundedCornerShape(50), color = Color.White, border = BorderStroke(1.dp, GoldSoft), shadowElevation = 1.dp) {
         Row(Modifier.fillMaxWidth().height(46.dp).padding(start = 14.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
             Icon(Icons.Filled.Search, contentDescription = null, tint = Navy, modifier = Modifier.size(20.dp))
             Box(Modifier.weight(1f).padding(horizontal = 10.dp), contentAlignment = Alignment.CenterStart) {
-                if (query.isEmpty()) Text(hint, color = Muted2, style = MaterialTheme.typography.bodyMedium)
+                if (query.isEmpty()) Text(hint, color = Muted2, style = MaterialTheme.typography.bodyMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 BasicTextField(
                     query, onChange, singleLine = true,
                     textStyle = MaterialTheme.typography.bodyLarge.copy(color = Navy),
@@ -976,6 +976,7 @@ internal fun CompactSearch(query: String, hint: String = "Search staff by name, 
                 )
             }
             if (query.isNotEmpty()) IconButton(onClick = { onChange("") }) { Icon(Icons.Filled.Close, contentDescription = "Clear", tint = Muted2) }
+            trailing?.invoke()
         }
     }
 }
@@ -1139,7 +1140,7 @@ private suspend fun allocateStall(
  */
 private fun businessDayIst(shift: JSONObject): String = asBusinessDay(shift.optString("business_date"))
 
-private fun asBusinessDay(raw: Any?): String {
+internal fun asBusinessDay(raw: Any?): String {
     if (raw == null) return ""
     val s = raw.toString().trim()
     if (Regex("""^\d{4}-\d{2}-\d{2}$""").matches(s)) return s

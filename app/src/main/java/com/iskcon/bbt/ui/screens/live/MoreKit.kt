@@ -339,7 +339,7 @@ internal fun RoyalDialog(
             shape = RoundedCornerShape(28.dp), color = Ivory, border = BorderStroke(1.dp, Gold.copy(alpha = 0.6f)), shadowElevation = 18.dp,
             modifier = Modifier.fillMaxWidth().graphicsLayer { scaleX = pop.value; scaleY = pop.value; alpha = ((pop.value - 0.88f) / 0.12f).coerceIn(0f, 1f) }
         ) {
-            Column(Modifier.verticalScroll(rememberScrollState())) {
+            Column {
                 Box(Modifier.fillMaxWidth().background(RoyalNavy)) {
                     // In a box of its own, so the drawing does not make the header taller than its text.
                     Box(Modifier.matchParentSize()) { RotatingMandala(Modifier.align(Alignment.TopEnd).offset(x = 60.dp, y = (-10).dp).requiredSize(170.dp), alpha = 0.12f) }
@@ -352,13 +352,12 @@ internal fun RoyalDialog(
                     }
                 }
                 Box(Modifier.fillMaxWidth().height(2.dp).background(Brush.horizontalGradient(listOf(Color.Transparent, Gold, Color.Transparent))))
-                Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                    body()
-                    Row(Modifier.fillMaxWidth().padding(top = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-                        TextButton(onClick = onDismiss) { Text(dismiss, color = Muted2) }
-                        Spacer(Modifier.weight(1f))
-                        if (confirm != null) GoldPill(confirm, Icons.Filled.Check, enabled = confirmEnabled, onClick = onConfirm)
-                    }
+                // Only the middle scrolls: the buttons below stay in sight however long it is.
+                Column(Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState()).padding(18.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) { body() }
+                Row(Modifier.fillMaxWidth().padding(start = 18.dp, end = 18.dp, bottom = 14.dp), verticalAlignment = Alignment.CenterVertically) {
+                    TextButton(onClick = onDismiss) { Text(dismiss, color = Muted2) }
+                    Spacer(Modifier.weight(1f))
+                    if (confirm != null) GoldPill(confirm, Icons.Filled.Check, enabled = confirmEnabled, onClick = onConfirm)
                 }
             }
         }

@@ -33,6 +33,7 @@ Claude must **not** run gradle/adb/phone install/server deploy loops. When code 
 - 2.20.0: Scan round (scan a book, tap its title, next; camera stays open) in the app and web admin; a seller who scans an unknown barcode picks the book once and it is linked for every stall; admin sees and undoes recent links.
 - 2.21.0: stall stock list has a scan button on every book (pale = no barcode, dark = done), in the app and web admin; after a scan the list, filters and scroll stay. App: foldable stall banner with symbol buttons, quantity and price in place of SKU, slimmer top bar.
 - 2.22.0: checkout pays Online (Razorpay), Offline (the stall's own QR picture, seller presses Received), Cash or Mixed. One QR picture per stall, uploaded under Stalls in the app and web admin (migration 026). EMI hidden: set `EMI_ENABLED=true` in the server settings to bring it back. Reports show Offline QR money apart from Online.
+- 2.23.0 (1 Jan 2027): language button inside the search box (3 per row) apart from the filters; QR screen no longer shows "didn't reach the server" while the request is on its way, and keeps the QR it drew; closing a shift with books in the cart offers to clear it; seller Performance = month card, sales by date as tables, attendance calendar, incentive per day with the split; same split and tables in the admin staff report (app, web); new icon; code shrinking on (keep each release's mapping.txt in git-ignored data/mappings).
 - Test places P10, P15, Test Stall A/B/C and Test Godown are switched off with zero stock.
 
 ## 1. One-line summary

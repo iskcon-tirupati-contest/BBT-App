@@ -481,7 +481,7 @@ route('books', { label: 'Books', roles: ['super_admin', 'auditor'], render: asyn
   };
   q.addEventListener('input', draw);
   draw();
-  return h('div', null, panel(null, h('div', { class: 'row' }, h('div', { class: 'grow wideInput' }, q),
+  return h('div', null, panel(null, h('div', { class: 'row' }, h('div', { class: 'grow wideInput' }, f.langBox(q)),
     isAdmin() ? btn('+ New book', newBookDrawer, 'primary') : null, isAdmin() ? btn('Not selling', inactiveBooksDrawer, 'ghost') : null)), h('div', { class: 'withFacets' }, f.side, out));
 } });
 function newBookDrawer() {
@@ -619,7 +619,7 @@ route('inventory', { label: 'Inventory', roles: ['super_admin', 'auditor', 'godo
     // The place is kept in the address, so Refresh and Back open the same stall.
     loc.addEventListener('change', () => { keep(); draw(); });
     q.addEventListener('input', () => draw()); draw(); setTimeout(() => out.classList.add('still'), 900);
-    return h('div', null, panel(null, h('div', { class: 'wideFind' }, field('Location', loc), field('Search', q))), h('div', { class: 'withFacets' }, f.side, out));
+    return h('div', null, panel(null, h('div', { class: 'wideFind' }, field('Location', loc), field('Search', f.langBox(q)))), h('div', { class: 'withFacets' }, f.side, out));
   },
   codes: async p => {
     const [r, recent, round] = await Promise.all([api('barcodes/coverage'), api('barcodes/recent'), scanRound(p)]);
